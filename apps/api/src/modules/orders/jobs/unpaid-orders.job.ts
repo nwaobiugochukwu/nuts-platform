@@ -1,5 +1,5 @@
 ﻿import { randomUUID } from 'node:crypto';
-import { Inject, Injectable, Logger } from '@nestjs/common';
+import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import { OrderStatus, PaymentStatus } from '@prisma/client';
 import Redis from 'ioredis';
@@ -7,6 +7,7 @@ import { PrismaService } from '@api/infrastructure/database/prisma.service';
 import { REDIS_CLIENT } from '@api/infrastructure/cache/redis.constants';
 import { OrdersService } from '@api/modules/orders/services/orders.service';
 import { UNPAID_ORDER_EXPIRATION } from '@api/common/constants';
+import { WorkflowClientService } from '@api/infrastructure/workflows/workflow-client.service';
 
 const RELEASE_LOCK_LUA = `
 if redis.call("get", KEYS[1]) == ARGV[1] then
@@ -25,6 +26,7 @@ export class UnpaidOrdersJob {
     private readonly prisma: PrismaService,
     private readonly ordersService: OrdersService,
     @Inject(REDIS_CLIENT) private readonly redis: Redis,
+    @Optional() private readonly temporal?: WorkflowClientService,
   ) {}
 
   @Cron(UNPAID_ORDER_EXPIRATION.CRON_SCHEDULE, {
@@ -32,6 +34,9 @@ export class UnpaidOrdersJob {
     timeZone: 'Africa/Lagos',
   })
   async handleExpiredUnpaidOrders(): Promise<void> {
+    // W1 handles per-order expiry via Temporal timers; this cron is redundant when enabled.
+    if (this.temporal?.enabled) return;
+
     const startedAt = Date.now();
     const now = new Date();
     const lockToken = randomUUID();

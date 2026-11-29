@@ -27,7 +27,14 @@ describe('sampleDelayedEchoWorkflow', () => {
       connection: env.nativeConnection,
       taskQueue: 'test',
       workflowsPath: require.resolve('./index'),
-      activities: buildActivities(new SampleActivities()),
+      activities: buildActivities(
+        new SampleActivities(),
+        {} as never,
+        {} as never,
+        {} as never,
+        {} as never,
+        {} as never,
+      ),
     });
     return worker.runUntil(fn());
   }

@@ -1,7 +1,9 @@
 import { EmailConsumer } from './consumers/email.consumer';
+import { WishlistAlertsConsumer } from './consumers/wishlist-alerts.consumer';
 import { Module } from '@nestjs/common';
 import { AuthModule } from '../auth/auth.module';
 import { RabbitMQModule } from '@api/infrastructure/messaging/rabbitmq/rabbitmq.module';
+import { PrismaModule } from '@api/infrastructure/database/prisma.module';
 import { NotificationsConsumer } from './consumers/notifications.consumer';
 import { OrderEventNotificationsService } from './services/order-event-notifications.service';
 import { OrderEventsConsumer } from './consumers/order-events.consumer';
@@ -18,7 +20,7 @@ import { WishlistAlertsJob } from './jobs/wishlist-alerts.job';
 import { VendorFollowConsumer } from './consumers/vendor-follow.consumer';
 
 @Module({
-  imports: [RabbitMQModule, AuthModule],
+  imports: [RabbitMQModule, AuthModule, PrismaModule],
   controllers: [
     NotificationPreferencesController,
     PushSubscriptionsController,
@@ -36,6 +38,7 @@ import { VendorFollowConsumer } from './consumers/vendor-follow.consumer';
     NotificationPreferencesService,
     NotificationRetentionJob,
     WishlistAlertsJob,
+    WishlistAlertsConsumer,
     EmailConsumer,
   ],
   exports: [

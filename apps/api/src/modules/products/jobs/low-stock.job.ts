@@ -71,6 +71,8 @@ export class LowStockJob {
     timeZone: 'Africa/Lagos',
   })
   async handleLowStock(): Promise<void> {
+    // LowStockConsumer handles per-event alerts when product events are enabled.
+    if (process.env['PRODUCT_EVENTS_ENABLED'] === 'true') return;
     // One instance at a time: the "already sent" check below is read-then-write,
     // so two instances running together would both send.
     await runWithCronLock(this.redis, 'cron:lock:low-stock', 10 * 60_000, () =>

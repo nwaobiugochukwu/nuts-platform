@@ -23,6 +23,7 @@ import type {
 } from '@api/infrastructure/messaging/events/event-payloads.types';
 import { RABBITMQ_ROUTING_KEYS } from '@api/infrastructure/messaging/rabbitmq/rabbitmq.constants';
 import { CART_CACHE_PREFIX } from '@api/modules/cart/services/cart.service';
+import { WorkflowClientService } from '@api/infrastructure/workflows/workflow-client.service';
 import {
   computeVendorEarnings,
   loadVendorFundedDiscounts,
@@ -52,6 +53,7 @@ export class PaymentConfirmationService {
     private readonly paystack: PaystackClientService,
     private readonly walletService: WalletService,
     @Optional() private readonly cacheService?: CacheService,
+    @Optional() private readonly temporal?: WorkflowClientService,
   ) {}
 
   /**
@@ -418,6 +420,16 @@ export class PaymentConfirmationService {
 
           await this.queueNotifications(ctx, payment, order);
           ctx.afterCommit(() => this.invalidateCartCache(payment.userId));
+          // W1: tell the order-payment-expiry workflow the order is paid so it
+          // exits without cancelling the order.
+          if (this.temporal?.enabled) {
+            ctx.afterCommit(() => {
+              void this.temporal!.signal(
+                `order-payment:${payment.orderId}`,
+                'orderPaid',
+              ).catch(() => undefined);
+            });
+          }
         }
 
         await ctx.audit({

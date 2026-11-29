@@ -13,6 +13,11 @@ import {
 import { portFor } from '../config/process-role.config';
 import { buildActivities } from '../infrastructure/workflows/activities';
 import { SampleActivities } from '../infrastructure/workflows/activities/sample.activities';
+import { OrderPaymentExpiryActivities } from '../infrastructure/workflows/activities/order-payment-expiry.activities';
+import { RefundReconcileActivities } from '../infrastructure/workflows/activities/refund-reconcile.activities';
+import { AnnouncementPublishActivities } from '../infrastructure/workflows/activities/announcement-publish.activities';
+import { CartRecoveryActivities } from '../infrastructure/workflows/activities/cart-recovery.activities';
+import { AccountDeletionActivities } from '../infrastructure/workflows/activities/account-deletion.activities';
 import {
   queuesToPoll,
   readWorkflowConfig,
@@ -60,7 +65,14 @@ async function bootstrap() {
   const workflowBundle = await bundleWorkflowCode({
     workflowsPath: require.resolve('./infrastructure/workflows/workflows'),
   });
-  const activities = buildActivities(app.get(SampleActivities));
+  const activities = buildActivities(
+    app.get(SampleActivities),
+    app.get(OrderPaymentExpiryActivities),
+    app.get(RefundReconcileActivities),
+    app.get(AnnouncementPublishActivities),
+    app.get(CartRecoveryActivities),
+    app.get(AccountDeletionActivities),
+  );
 
   const queues = queuesToPoll();
   const workers = await Promise.all(

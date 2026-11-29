@@ -4,6 +4,7 @@ import {
   Injectable,
   Logger,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
 import {
@@ -16,6 +17,8 @@ import {
 import { AuditLogService } from '@api/modules/audit/services/audit-log.service';
 import { PrismaService } from '@api/infrastructure/database/prisma.service';
 import { NotificationsService } from '@api/modules/notifications/services/notifications.service';
+import { WorkflowClientService } from '@api/infrastructure/workflows/workflow-client.service';
+import { TASK_QUEUES } from '@api/infrastructure/workflows/workflow.config';
 import {
   CreateAdminAnnouncementDto,
   QueryAdminAnnouncementsDto,
@@ -60,6 +63,7 @@ export class AdminAnnouncementsService {
     private readonly prisma: PrismaService,
     private readonly notifications: NotificationsService,
     private readonly auditLog: AuditLogService,
+    @Optional() private readonly temporal?: WorkflowClientService,
   ) {}
 
   async list(query: QueryAdminAnnouncementsDto) {
@@ -240,6 +244,19 @@ export class AdminAnnouncementsService {
       entityId: id,
       payload: { scheduledAt: scheduledAt.toISOString() },
     });
+
+    // W6: replace the per-minute cron poll with a durable Temporal timer.
+    if (this.temporal?.enabled) {
+      void this.temporal.startWorkflow({
+        workflowType: 'announcementPublishWorkflow',
+        workflowId: `announcement:${id}`,
+        taskQueue: TASK_QUEUES.comms,
+        args: [{ announcementId: id, scheduledAtMs: scheduledAt.getTime() }],
+      }).catch((err: unknown) => {
+        this.logger.error(`Failed to start announcement workflow for ${id}: ${err instanceof Error ? err.message : String(err)}`);
+      });
+    }
+
     return saved;
   }
 
@@ -336,6 +353,9 @@ export class AdminAnnouncementsService {
 
   @Cron(CronExpression.EVERY_MINUTE)
   async processScheduledAnnouncements(): Promise<void> {
+    // W6 handles scheduled announcements via Temporal timers; this cron is redundant when enabled.
+    if (this.temporal?.enabled) return;
+
     const now = new Date();
     const staleBefore = new Date(now.getTime() - PUBLISH_LEASE_MS);
     const [due, stale] = await Promise.all([
@@ -387,6 +407,11 @@ export class AdminAnnouncementsService {
       });
       if (claimed.count > 0) this.startDelivery(announcement.id);
     }
+  }
+
+  /** Public entry point used by the W6 Temporal activity. */
+  async deliverScheduled(id: string): Promise<void> {
+    await this.deliver(id);
   }
 
   private startDelivery(id: string): void {

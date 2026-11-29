@@ -1,4 +1,4 @@
-﻿import { Inject, Injectable, Logger } from '@nestjs/common';
+﻿import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import { NotificationPriority, NotificationType, ROLE } from '@prisma/client';
 import Redis from 'ioredis';
@@ -13,6 +13,7 @@ import {
   getErrorCode,
   getErrorMessage,
 } from '@api/common/utils/error-details.util';
+import { WorkflowClientService } from '@api/infrastructure/workflows/workflow-client.service';
 
 @Injectable()
 export class AbandonedCartJob {
@@ -24,6 +25,7 @@ export class AbandonedCartJob {
     private readonly rabbitmq: RabbitMQService,
     private readonly emailTemplates: EmailTemplatesService,
     @Inject(REDIS_CLIENT) private readonly redis: Redis,
+    @Optional() private readonly temporal?: WorkflowClientService,
   ) {}
 
   @Cron(ABANDONED_CART.CRON_SCHEDULE, {
@@ -31,6 +33,8 @@ export class AbandonedCartJob {
     timeZone: 'Africa/Lagos',
   })
   async handleAbandonedCarts(): Promise<void> {
+    // W7 handles per-cart recovery via Temporal timers; this cron is redundant when enabled.
+    if (this.temporal?.enabled) return;
     // One instance at a time: the "already sent" check below is read-then-write,
     // so two instances running together would both send.
     await runWithCronLock(

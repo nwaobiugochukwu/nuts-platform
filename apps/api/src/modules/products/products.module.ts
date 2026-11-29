@@ -1,9 +1,11 @@
 import { InventoryConsumer } from './consumers/inventory.consumer';
+import { LowStockConsumer } from './consumers/low-stock.consumer';
 import { Module } from '@nestjs/common';
 import { PrismaModule } from '@api/infrastructure/database/prisma.module';
 import { RedisModule } from '@api/infrastructure/cache/redis.module';
 import { SearchModule } from '@api/modules/search/search.module';
 import { NotificationsModule } from '@api/modules/notifications/notifications.module';
+import { RabbitMQModule } from '@api/infrastructure/messaging/rabbitmq/rabbitmq.module';
 import { ProductController } from './controllers/product.controller';
 import { DiscoverController } from './controllers/discover.controller';
 import { AdminProductsController } from './controllers/admin-products.controller';
@@ -17,7 +19,7 @@ import { ProductVariantsService } from './services/product-variants.service';
 import { LowStockJob } from './jobs/low-stock.job';
 
 @Module({
-  imports: [PrismaModule, RedisModule, SearchModule, NotificationsModule],
+  imports: [PrismaModule, RedisModule, SearchModule, NotificationsModule, RabbitMQModule],
   controllers: [
     ProductController,
     DiscoverController,
@@ -33,6 +35,7 @@ import { LowStockJob } from './jobs/low-stock.job';
     ProductVariantsService,
     LowStockJob,
     InventoryConsumer,
+    LowStockConsumer,
   ],
   exports: [
     ProductsService,
