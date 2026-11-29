@@ -394,7 +394,7 @@ describe('NotificationsService live-notification subscriber (connection budget)'
     },
   );
 
-  it.each(['worker', 'jobs'])(
+  it.each(['queue-worker', 'scheduler'])(
     'does not open it in the %s program',
     async (role) => {
       process.env.PROCESS_ROLE = role;

@@ -61,7 +61,7 @@ describe('ReviewAggregateConsumer', () => {
     expect(aggregate.recompute).not.toHaveBeenCalled();
   });
 
-  it.each(['api', 'jobs'])(
+  it.each(['api', 'scheduler'])(
     'does not consume in the %s program',
     async (role) => {
       await withRole(role, () => consumer.onModuleInit());
@@ -70,7 +70,7 @@ describe('ReviewAggregateConsumer', () => {
   );
 
   it('consumes in the worker program', async () => {
-    await withRole('worker', () => consumer.onModuleInit());
+    await withRole('queue-worker', () => consumer.onModuleInit());
     expect(harness.consume).toHaveBeenCalledTimes(1);
   });
 });

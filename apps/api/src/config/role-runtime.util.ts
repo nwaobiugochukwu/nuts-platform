@@ -4,13 +4,13 @@ import { roleCan, type ProcessRole } from './process-role.config';
 
 /**
  * Cron jobs are registered by the scheduler on startup in every process. Roles
- * that must not run them (api, worker) stop them right after startup. Jobs are
+ * that must not run them (api, queue-worker) stop them right after startup. Jobs are
  * idempotent and lock-protected, so the millisecond between registration and
  * stopping is harmless. The outbox relay's interval is deliberately left
  * running everywhere: its claims make duplicate sweeps safe, and it lets any
  * live process drain the outbox.
  */
-export function stopCronsUnlessJobsRole(
+export function stopCronsUnlessSchedulerRole(
   app: INestApplicationContext,
   env: NodeJS.ProcessEnv = process.env,
 ): number {

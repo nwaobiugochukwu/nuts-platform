@@ -4,7 +4,7 @@ Audit events are recorded **after** the work and never make a request wait. Desi
 
 ## How an event travels
 
-1. **Standard events** (`AuditLogService.log(...)`, `record(...)` or the `@Audit` decorator): published to RabbitMQ (`q.nuts.audit`, routing key `audit.event`) with publisher confirms. The `worker` role writes them to `audit_logs` in batches of up to 50 (or every 250 ms) and acknowledges a message only after its row is stored. If the broker is unavailable, the event is held in a bounded in-memory buffer (5,000 events) and written straight to the database every second; if the buffer overflows, the oldest event is dropped and an error is logged.
+1. **Standard events** (`AuditLogService.log(...)`, `record(...)` or the `@Audit` decorator): published to RabbitMQ (`q.nuts.audit`, routing key `audit.event`) with publisher confirms. The `queue-worker` role writes them to `audit_logs` in batches of up to 50 (or every 250 ms) and acknowledges a message only after its row is stored. If the broker is unavailable, the event is held in a bounded in-memory buffer (5,000 events) and written straight to the database every second; if the buffer overflows, the oldest event is dropped and an error is logged.
 2. **Critical events** (`ctx.audit(...)` inside `TransactionRunner.run`): written to the transactional outbox in the same database transaction as the change, so the audit event exists if and only if the change does. The outbox relay publishes it to the same queue.
 
 Every event has a unique `eventId`, so redelivery never creates duplicates (verified: re-publishing an event leaves one row).

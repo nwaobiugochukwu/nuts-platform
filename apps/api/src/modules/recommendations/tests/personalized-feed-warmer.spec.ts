@@ -28,7 +28,7 @@ describe('PersonalizedFeedService feed warming', () => {
     }
   };
 
-  it.each(['worker', 'all', undefined])(
+  it.each(['queue-worker', 'all', undefined])(
     'registers how to recompute a feed in the %s program, where the refresh runs',
     (role) => {
       const { service, refresh } = build();
@@ -39,7 +39,7 @@ describe('PersonalizedFeedService feed warming', () => {
     },
   );
 
-  it.each(['api', 'jobs'])(
+  it.each(['api', 'scheduler'])(
     'registers nothing in the %s program: the refresh never runs there',
     (role) => {
       const { service, refresh } = build();
@@ -53,7 +53,7 @@ describe('PersonalizedFeedService feed warming', () => {
   it('recomputes the feed for the shopper it is given, with ids passed through', async () => {
     const { service, refresh } = build();
     const forYou = jest.spyOn(service, 'forYou').mockResolvedValue([] as never);
-    withRole('worker', () => service.onModuleInit());
+    withRole('queue-worker', () => service.onModuleInit());
     const warm = refresh.registerWarmer.mock.calls[0][0] as (
       actor: unknown,
     ) => Promise<unknown>;
@@ -72,7 +72,7 @@ describe('PersonalizedFeedService feed warming', () => {
     );
 
     expect(() =>
-      withRole('worker', () => service.onModuleInit()),
+      withRole('queue-worker', () => service.onModuleInit()),
     ).not.toThrow();
   });
 });

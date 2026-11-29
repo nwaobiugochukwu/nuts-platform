@@ -19,7 +19,7 @@ import { NormalizeInputPipe } from './common/pipes/normalize-input.pipe';
 import { SanitizeHtmlPipe } from './common/pipes/sanitize-html.pipe';
 import { setupSwagger } from './bootstrap/swagger.setup';
 import { currentProcessRole } from './config/process-role.config';
-import { stopCronsUnlessJobsRole } from './config/role-runtime.util';
+import { stopCronsUnlessSchedulerRole } from './config/role-runtime.util';
 import { MetricsService } from './infrastructure/observability/metrics/metrics.service';
 import { startMetricsServer } from './infrastructure/observability/metrics/metrics-server.util';
 import { createHttpMetricsMiddleware } from './infrastructure/observability/metrics/http-metrics.middleware';
@@ -209,7 +209,7 @@ async function bootstrap() {
   await app.listen(port, '0.0.0.0');
   startMetricsServer(app.get(MetricsService));
   const role = currentProcessRole();
-  const stoppedCrons = stopCronsUnlessJobsRole(app);
+  const stoppedCrons = stopCronsUnlessSchedulerRole(app);
   if (stoppedCrons > 0) {
     logger.log(`Role "${role}": stopped ${stoppedCrons} cron job(s).`);
   }

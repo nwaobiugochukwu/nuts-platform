@@ -18,14 +18,14 @@ Most teams do not use one tool in every row. What matters is that **every settin
 
 ## Order of start
 
-Platforms start services independently and rely on health checks plus retries, so no service may assume another is already up. Locally, starting in a fixed order with a health check between steps makes the log readable and failures obvious. That is what `npm run dev` does: data services, compiler, api, worker, jobs, web. The order is a convenience, not a dependency: each service still copes with the others being slow or restarting.
+Platforms start services independently and rely on health checks plus retries, so no service may assume another is already up. Locally, starting in a fixed order with a health check between steps makes the log readable and failures obvious. That is what `npm run dev` does: data services, compiler, api, queue-worker, scheduler, web. The order is a convenience, not a dependency: each service still copes with the others being slow or restarting.
 
 ## Where this repository sits
 
 | Practice | Here |
 |---|---|
 | One image, many roles | one api image; `PM2_APP` picks web/api/worker/jobs (the Temporal worker uses its own image because its native library needs a different base) |
-| Health checks | api `/api/v1/health`, worker and jobs on their own ports, `scripts/verify-deploy.sh` |
+| Health checks | api `/api/v1/health`, queue-worker and scheduler on their own ports, `scripts/verify-deploy.sh` |
 | Restarts | PM2 in every environment |
 | Managed data | Supabase (Postgres), Redis Cloud, hosted RabbitMQ |
 | Observability | metrics, dashboard and alerts locally; Grafana Cloud on staging (to be set up) |

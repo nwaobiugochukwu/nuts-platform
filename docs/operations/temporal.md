@@ -9,7 +9,7 @@ Temporal runs the multi-step, long-running business processes (payment expiry, r
 | Piece | Where | Notes |
 |---|---|---|
 | Client | `WorkflowClientService` | Lazy connection, idempotent `startWorkflow` (the workflow id is the business key), `signalWithStart`, `signal`, `describe`. A logged no-op while `TEMPORAL_ENABLED` is not `true`. |
-| Start from a transaction | `ctx.startWorkflow(...)` | Written to the outbox in the same transaction as the change; the relay publishes `workflow.start`; the `worker` role's `WorkflowStartConsumer` starts it. Duplicates are harmless. |
+| Start from a transaction | `ctx.startWorkflow(...)` | Written to the outbox in the same transaction as the change; the relay publishes `workflow.start`; the `queue-worker` role's `WorkflowStartConsumer` starts it. Duplicates are harmless. |
 | Workflows | `infrastructure/workflows/workflows/` | Deterministic sandbox code: only `@temporalio/workflow` and pure modules (enforced by `npm run check:architecture`). Export each one from `index.ts`. |
 | Activities | `modules/<domain>/activities/` (generic ones in `infrastructure/workflows/activities/`) | All I/O (database, HTTP, messages). Must be idempotent; Temporal retries them. Each workflow declares its activity contract (an interface in the workflow file) and the module's activity class implements it, so `infrastructure/` never imports `modules/`. Register new providers in `bootstrap/workflow-worker.module.ts` and `bootstrap/build-activities.util.ts`. |
 | Worker | `workflow-worker.ts`, role `workflow-worker` | Polls the task queues in `TEMPORAL_TASK_QUEUES` (default all five). Health on `HEALTH_PORT` (default 3004); SDK metrics on `TEMPORAL_METRICS_PORT`. |
@@ -32,7 +32,7 @@ Workflow tests use Temporal's time-skipping test server (downloaded on first run
 
 ## The image
 
-The Temporal native core has **no musl build**, so the worker cannot run on the Alpine API image. The Dockerfile has a Debian target, `runner-workflow`, built from `builder-glibc`; compose service `workflow-worker-prod` (profile `workflow`, opt-in, not in `prod` or `staging`) uses it. A plain `docker build` still produces the Alpine `runner`, because that stage stays last.
+The Temporal native core has **no musl build**, so the worker cannot run on the Alpine API image. The Dockerfile has a Debian target, `runner-workflow`, built from `builder-glibc`; compose service `workflow-queue-worker-prod` (profile `workflow`, opt-in, not in `prod` or `staging`) uses it. A plain `docker build` still produces the Alpine `runner`, because that stage stays last.
 
 ## Production
 

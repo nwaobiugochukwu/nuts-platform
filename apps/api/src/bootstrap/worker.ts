@@ -9,14 +9,14 @@ import { AppModule } from '../app.module';
 import { currentProcessRole, portFor } from '../config/process-role.config';
 import {
   buildWorkerHealth,
-  stopCronsUnlessJobsRole,
+  stopCronsUnlessSchedulerRole,
 } from '../config/role-runtime.util';
 import { RabbitMQService } from '../infrastructure/messaging/rabbitmq/rabbitmq.service';
 import { MetricsService } from '../infrastructure/observability/metrics/metrics.service';
 import { startMetricsServer } from '../infrastructure/observability/metrics/metrics-server.util';
 
 /**
- * Entry point for the `worker` (queue consumers + outbox relay) and `jobs`
+ * Entry point for the `queue-worker` (queue consumers + outbox relay) and `scheduler`
  * (scheduled jobs) roles. No HTTP application is created; a tiny health
  * server reports liveness for the container healthcheck and PM2.
  */
@@ -33,7 +33,7 @@ async function bootstrap() {
   const logger = app.get(Logger);
   const config = app.get(ConfigService);
 
-  const stopped = stopCronsUnlessJobsRole(app);
+  const stopped = stopCronsUnlessSchedulerRole(app);
   if (stopped > 0)
     logger.log(`Role "${role}": stopped ${stopped} cron job(s).`);
 
@@ -51,7 +51,7 @@ async function bootstrap() {
     const health = buildWorkerHealth({
       role,
       uptimeSeconds: Math.round(process.uptime()),
-      brokerRequired: brokerRequired && role !== 'jobs',
+      brokerRequired: brokerRequired && role !== 'scheduler',
       brokerAvailable: rabbit?.isAvailable() ?? false,
       startedAt,
     });
@@ -77,6 +77,6 @@ async function bootstrap() {
 }
 
 bootstrap().catch((error) => {
-  console.error('Failed to start worker', error);
+  console.error('Failed to start process', error);
   process.exit(1);
 });

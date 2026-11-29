@@ -50,38 +50,38 @@
       "problemMatcher": []
     },
     {
-      "label": "dev: worker",
+      "label": "dev: queue-worker",
       "type": "shell",
-      "command": "npm run dev:worker",
+      "command": "npm run dev:queue-worker",
       "isBackground": true,
-      "presentation": { "panel": "dedicated", "group": "worker", "reveal": "always" },
+      "presentation": { "panel": "dedicated", "group": "queue-worker", "reveal": "always" },
       "problemMatcher": {
-        "owner": "worker",
+        "owner": "queue-worker",
         "pattern": { "regexp": "^$" },
         "background": { "activeOnStart": true, "beginsPattern": "pm2-runtime|PM2", "endsPattern": "." }
       }
     },
     {
-      "label": "dev: wait worker healthy",
+      "label": "dev: wait queue-worker healthy",
       "type": "shell",
       "command": "node scripts/wait-healthy.mjs http://localhost:3002/health --timeout 120",
       "presentation": { "panel": "dedicated", "group": "wait", "reveal": "silent", "clear": true },
       "problemMatcher": []
     },
     {
-      "label": "dev: jobs",
+      "label": "dev: scheduler",
       "type": "shell",
-      "command": "npm run dev:jobs",
+      "command": "npm run dev:scheduler",
       "isBackground": true,
-      "presentation": { "panel": "dedicated", "group": "jobs", "reveal": "always" },
+      "presentation": { "panel": "dedicated", "group": "scheduler", "reveal": "always" },
       "problemMatcher": {
-        "owner": "jobs",
+        "owner": "scheduler",
         "pattern": { "regexp": "^$" },
         "background": { "activeOnStart": true, "beginsPattern": "pm2-runtime|PM2", "endsPattern": "." }
       }
     },
     {
-      "label": "dev: wait jobs healthy",
+      "label": "dev: wait scheduler healthy",
       "type": "shell",
       "command": "node scripts/wait-healthy.mjs http://localhost:3003/health --timeout 120",
       "presentation": { "panel": "dedicated", "group": "wait", "reveal": "silent", "clear": true },
@@ -104,10 +104,10 @@
       "dependsOn": [
         "dev: api",
         "dev: wait api healthy",
-        "dev: worker",
-        "dev: wait worker healthy",
-        "dev: jobs",
-        "dev: wait jobs healthy",
+        "dev: queue-worker",
+        "dev: wait queue-worker healthy",
+        "dev: scheduler",
+        "dev: wait scheduler healthy",
         "dev: web"
       ],
       "dependsOrder": "sequence",

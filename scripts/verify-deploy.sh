@@ -5,7 +5,7 @@
 #   scripts/verify-deploy.sh http://localhost:3001        # local
 #
 # Fails (non-zero exit) if the API is down, its dependencies are unreachable, or
-# the worker / jobs programs are not running (the failures that otherwise show
+# the queue-worker / scheduler programs are not running (the failures that otherwise show
 # no error: queued emails and scheduled jobs simply stop).
 set -eu
 
@@ -37,11 +37,11 @@ check() {
 
 check "api is up"                      /api/v1/health
 check "database and cache reachable"   /api/v1/health/ready
-check "worker and jobs are running"    /api/v1/health/background
+check "queue-worker and scheduler are running"    /api/v1/health/background
 
 if [ "$fail" -ne 0 ]; then
   echo
-  echo "Deploy check FAILED. If worker or jobs is reported missing, start them:"
+  echo "Deploy check FAILED. If queue-worker or scheduler is reported missing, start them:"
   echo "  docker compose --profile <staging|prod> up -d     (or set PM2_APP=all on the api service to run everything in one)"
   exit 1
 fi

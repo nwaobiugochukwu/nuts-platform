@@ -56,7 +56,7 @@ groups:
         for: 5m
         labels: { severity: critical }
         annotations:
-          summary: "Queue {{ $labels.queue }} has no consumers (is the worker role running?)"
+          summary: "Queue {{ $labels.queue }} has no consumers (is the queue-worker role running?)"
 
       - alert: WorkflowQueueStalled
         # Workflow start requests are waiting and nothing is consuming them (Temporal worker down).
@@ -72,7 +72,7 @@ groups:
         labels: { severity: critical }
         annotations:
           summary: The oldest pending outbox event is older than 2 minutes
-          description: Events are not reaching the broker. Check the broker connection and the worker role.
+          description: Events are not reaching the broker. Check the broker connection and the queue-worker role.
 
       - alert: OutboxDeadEvents
         expr: max(nuts_outbox_dead_events) > 0
@@ -97,14 +97,14 @@ groups:
         labels: { severity: critical }
         annotations:
           summary: "The {{ $labels.target }} program is not running"
-          description: Emails, notifications and queued work (worker) or scheduled jobs (jobs) have stopped. Start the worker-prod and jobs-prod services, or set PROCESS_ROLE=all on the api.
+          description: Emails, notifications and queued work (queue-worker) or scheduled jobs (scheduler) have stopped. Start the queue-worker-prod and scheduler-prod services, or set PROCESS_ROLE=all on the api.
 
       - alert: RoleMissing
-        expr: absent(up{job=~"nuts-(api|worker|jobs)"} == 1)
+        expr: absent(up{job=~"nuts-(api|queue-worker|scheduler)"} == 1)
         for: 2m
         labels: { severity: critical }
         annotations:
-          summary: A NUTS role is not reporting metrics (api, worker or jobs)
+          summary: A NUTS role is not reporting metrics (api, queue-worker or scheduler)
 
       - alert: HighMemory
         expr: nuts_process_resident_memory_bytes > 500 * 1024 * 1024

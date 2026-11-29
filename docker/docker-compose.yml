@@ -11,19 +11,22 @@
 # ==============================================================================
 
 # One fixed project name, so networks and containers are always owned by the same project
-# no matter which folder the repository is cloned into.
-name: nuts
+# no matter which folder the repository is cloned into. The environment lives here, not in
+# every container: containers are named <project>-<service>-<n> (for example nuts-dev-api-1).
+# Run staging/production with a different project: docker compose -p nuts-staging --profile staging ...
+# Naming rules: docs/operations/processes-and-monitoring.md ("Naming").
+name: nuts-dev
 
 # ── Shared environment anchors ───────────────────────────────────────────────
 x-api-env: &api-env
   NODE_ENV: ${NODE_ENV:-development}
   PORT: 3001
 
-x-client-env: &client-env
+x-web-env: &web-env
   NODE_ENV: ${NODE_ENV:-development}
   INTERNAL_API_URL: http://api:3001
 
-# ── Shared by the three development backend containers (api, worker, jobs) ──
+# ── Shared by the development backend containers (api, queue-worker, scheduler, workflow-worker) ──
 x-api-dev-common: &api-dev-common
   restart: unless-stopped
   profiles: ["dev"]
@@ -59,7 +62,6 @@ services:
   # Production/staging use Temporal Cloud or a separate self-hosted cluster.
   temporal:
     image: temporalio/temporal:1.10.1
-    container_name: nuts_temporal
     restart: unless-stopped
     profiles: ["dev"]
     # The image runs as a non-root user that cannot write to a fresh named volume.
@@ -74,17 +76,18 @@ services:
       - nuts_net
 
   # ── Backend programs (Development) ─────────────────────────────────────────
-  # Same shape as staging: three separate containers from ONE image, each running
-  # one program (api, worker, jobs) with a TypeScript watcher and PM2. The image is
-  # built once by `api`; worker and jobs reuse it (they never build or pull).
+  # Same shape as staging: separate containers from ONE image, each running one program
+  # (api, queue-worker, scheduler) with a TypeScript watcher and PM2. The image is built
+  # once by `api`; queue-worker and scheduler reuse it (they never build or pull).
+  # The workflow-worker has its own Debian image (Temporal's native core has no musl build).
+  # DEV_LABEL is the PM2 program name each container runs (see ecosystem.dev.config.cjs).
   api:
     <<: *api-dev-common
     build:
       context: ..
       dockerfile: apps/api/Dockerfile
       target: dev
-    image: nuts-api-dev:latest
-    container_name: nuts_api
+    image: nuts/api:dev
     ports:
       - "${API_PORT:-3001}:3001"
       # Metrics for the local Prometheus (npm run obs:up), which reads these host ports.
@@ -105,17 +108,16 @@ services:
       retries: 12
       start_period: 60s
 
-  worker:
+  queue-worker:
     <<: *api-dev-common
-    image: nuts-api-dev:latest
+    image: nuts/api:dev
     pull_policy: never
-    container_name: nuts_worker_dev
     ports:
       - "9465:9465"
     environment:
       <<: *api-dev-env
-      PROCESS_ROLE: worker
-      DEV_LABEL: worker
+      PROCESS_ROLE: queue-worker
+      DEV_LABEL: queue-worker
       HEALTH_PORT: "3002"
     depends_on:
       api:
@@ -129,20 +131,19 @@ services:
       retries: 12
       start_period: 60s
 
-  jobs:
+  scheduler:
     <<: *api-dev-common
-    image: nuts-api-dev:latest
+    image: nuts/api:dev
     pull_policy: never
-    container_name: nuts_jobs_dev
     ports:
       - "9466:9466"
     environment:
       <<: *api-dev-env
-      PROCESS_ROLE: jobs
-      DEV_LABEL: jobs
+      PROCESS_ROLE: scheduler
+      DEV_LABEL: scheduler
       HEALTH_PORT: "3003"
     depends_on:
-      worker:
+      queue-worker:
         condition: service_healthy
     networks:
       - nuts_net
@@ -159,10 +160,11 @@ services:
       context: ..
       dockerfile: apps/api/Dockerfile
       target: dev-workflow
-    image: nuts-api-dev-workflow:latest
-    container_name: nuts_workflow_worker_dev
+    image: nuts/api-workflow:dev
     ports:
       - "3005:3005"
+      # Metrics for the local Prometheus (dev default port for the workflow-worker).
+      - "9467:9467"
     environment:
       <<: *api-dev-env
       PROCESS_ROLE: workflow-worker
@@ -191,8 +193,7 @@ services:
       context: ..
       dockerfile: apps/api/Dockerfile
       target: runner
-    image: nuts-api:latest
-    container_name: nuts_api_migrate
+    image: nuts/api:local
     restart: "no"
     profiles: ["prod", "staging"]
     entrypoint: ["dumb-init", "./docker-migrate.sh"]
@@ -211,8 +212,7 @@ services:
       context: ..
       dockerfile: apps/api/Dockerfile
       target: runner
-    image: nuts-api:latest
-    container_name: nuts_api
+    image: nuts/api:local
     restart: unless-stopped
     profiles: ["prod", "staging"]
     expose:
@@ -226,7 +226,7 @@ services:
       SWAGGER_ENABLED: "${SWAGGER_ENABLED:-false}"
       AUTO_MIGRATE: "false"
       # HTTP and SSE only. Queue consumers and scheduled jobs run in the
-      # worker-prod and jobs-prod services below, so a crash there cannot
+      # queue-worker-prod and scheduler-prod services below, so a crash there cannot
       # interrupt checkout.
       PROCESS_ROLE: api
       PM2_APP: api
@@ -257,9 +257,8 @@ services:
   # ── Queue consumers + outbox relay (Production) ────────────────────────────
   # Same image as the API, different role. Add replicas for throughput; the
   # queues use competing consumers and the outbox relay claims rows safely.
-  worker-prod:
-    image: nuts-api:latest
-    container_name: nuts_worker
+  queue-worker-prod:
+    image: nuts/api:local
     restart: unless-stopped
     profiles: ["prod", "staging"]
     env_file:
@@ -269,8 +268,8 @@ services:
       APP_ENV: ${APP_ENV:-production}
       NODE_ENV: ${NODE_ENV:-production}
       AUTO_MIGRATE: "false"
-      PROCESS_ROLE: worker
-      PM2_APP: worker
+      PROCESS_ROLE: queue-worker
+      PM2_APP: queue-worker
       # Internal Prometheus port (compose network only; never publish it).
       METRICS_PORT: "9464"
       HEALTH_PORT: "3002"
@@ -286,7 +285,9 @@ services:
           memory: 192M
           cpus: "0.1"
     networks:
-      - nuts_net
+      nuts_net:
+        aliases:
+          - queue-worker
     healthcheck:
       test: ["CMD-SHELL", "curl -fsS http://localhost:3002/health || exit 1"]
       interval: 30s
@@ -296,9 +297,8 @@ services:
 
   # ── Scheduled jobs (Production) ────────────────────────────────────────────
   # Exactly ONE instance: scheduled jobs must not be scaled out.
-  jobs-prod:
-    image: nuts-api:latest
-    container_name: nuts_jobs
+  scheduler-prod:
+    image: nuts/api:local
     restart: unless-stopped
     profiles: ["prod", "staging"]
     env_file:
@@ -308,8 +308,8 @@ services:
       APP_ENV: ${APP_ENV:-production}
       NODE_ENV: ${NODE_ENV:-production}
       AUTO_MIGRATE: "false"
-      PROCESS_ROLE: jobs
-      PM2_APP: jobs
+      PROCESS_ROLE: scheduler
+      PM2_APP: scheduler
       # Internal Prometheus port (compose network only; never publish it).
       METRICS_PORT: "9464"
       HEALTH_PORT: "3003"
@@ -325,7 +325,9 @@ services:
           memory: 192M
           cpus: "0.1"
     networks:
-      - nuts_net
+      nuts_net:
+        aliases:
+          - scheduler
     healthcheck:
       test: ["CMD-SHELL", "curl -fsS http://localhost:3003/health || exit 1"]
       interval: 30s
@@ -341,8 +343,7 @@ services:
       context: ..
       dockerfile: apps/api/Dockerfile
       target: runner-workflow
-    image: nuts-api-workflow:latest
-    container_name: nuts_workflow_worker
+    image: nuts/api-workflow:local
     restart: unless-stopped
     profiles: ["workflow"]
     env_file:
@@ -376,7 +377,6 @@ services:
   # opens with the NUTS dashboard and the Prometheus data source already set up.
   prometheus:
     image: prom/prometheus:v2.55.1
-    container_name: nuts_prometheus
     restart: unless-stopped
     profiles: ["dev", "observability"]
     ports:
@@ -391,7 +391,6 @@ services:
 
   grafana:
     image: grafana/grafana:11.3.0
-    container_name: nuts_grafana
     restart: unless-stopped
     profiles: ["dev", "observability"]
     ports:
@@ -407,13 +406,13 @@ services:
     networks:
       - nuts_net
 
-  # ── Next.js Client (Development) ───────────────────────────────────────────
-  client:
+  # ── Next.js web app (Development) ──────────────────────────────────────────
+  web:
     build:
       context: ..
       dockerfile: apps/web/Dockerfile
       target: dev
-    container_name: nuts_client
+    image: nuts/web:dev
     restart: unless-stopped
     profiles: ["dev"]
     ports:
@@ -421,7 +420,7 @@ services:
     env_file:
       - ../apps/web/.env.development
     environment:
-      <<: *client-env
+      <<: *web-env
       NODE_ENV: development
       NEXT_PUBLIC_BACKEND_URL: http://localhost:${API_PORT:-3001}
       NEXT_PUBLIC_API_URL: http://localhost:${API_PORT:-3001}/api/v1
@@ -440,8 +439,8 @@ services:
       retries: 5
       start_period: 15s
 
-  # ── Next.js Client (Production) ────────────────────────────────────────────
-  client-prod:
+  # ── Next.js web app (Production) ───────────────────────────────────────────
+  web-prod:
     build:
       context: ..
       dockerfile: apps/web/Dockerfile
@@ -453,8 +452,7 @@ services:
         # NEXT_PUBLIC_* is baked into the bundle at build time; the runtime
         # env_file cannot supply it. Set it in the root .env or shell.
         NEXT_PUBLIC_GOOGLE_CLIENT_ID: ${NEXT_PUBLIC_GOOGLE_CLIENT_ID:-}
-    image: nuts-client:latest
-    container_name: nuts_client
+    image: nuts/web:local
     restart: unless-stopped
     profiles: ["prod", "staging"]
     expose:
@@ -462,7 +460,7 @@ services:
     env_file:
       - ../apps/web/.env.${APP_ENV:-production}
     environment:
-      <<: *client-env
+      <<: *web-env
       NODE_ENV: ${NODE_ENV:-production}
     deploy:
       resources:
@@ -476,7 +474,9 @@ services:
       api-prod:
         condition: service_healthy
     networks:
-      - nuts_net
+      nuts_net:
+        aliases:
+          - web
     healthcheck:
       test: ["CMD-SHELL", "curl -fsS http://localhost:3000/health || exit 1"]
       interval: 15s
@@ -487,7 +487,6 @@ services:
   # ── Nginx Reverse Proxy (Production Only) ──────────────────────────────────
   nginx:
     image: nginx:1.27-alpine
-    container_name: nuts_nginx
     restart: unless-stopped
     profiles: ["prod", "staging"]
     ports:
@@ -514,7 +513,7 @@ services:
     depends_on:
       api-prod:
         condition: service_healthy
-      client-prod:
+      web-prod:
         condition: service_healthy
     networks:
       - nuts_net
@@ -527,7 +526,7 @@ services:
 
 networks:
   nuts_net:
-    name: nuts_network
+    name: nuts-dev-network
     driver: bridge
 
 volumes:
@@ -539,8 +538,8 @@ volumes:
 # ==============================================================================
 #
 # ── 1. DEVELOPMENT WORKFLOW (--profile dev) ──────────────────────────────────
-# The 'dev' profile launches the NestJS API ('nuts_api') and Next.js Client
-# ('nuts_client') with local source directory bind-mounts, hot-reloading (Turbopack
+# The 'dev' profile launches the NestJS programs (api, queue-worker, scheduler, workflow-worker) and the Next.js web app
+# (web) with local source directory bind-mounts, hot-reloading (Turbopack
 # & nest --watch), and direct port bindings (API: 3001, Client: 5173/3000).
 #
 # • Start dev stack in foreground (with real-time build and log output):
@@ -557,7 +556,7 @@ volumes:
 # • Stop dev stack and destroy attached Docker volumes (clean slate):
 #   docker compose --profile dev down -v
 #
-# • Stream real-time logs from both API and Client:
+# • Stream real-time logs from every service:
 #   docker compose --profile dev logs -f
 #   (or: npm run dev:logs)
 #
@@ -565,9 +564,9 @@ volumes:
 #   docker compose --profile dev logs -f api
 #   (or: npm run dev:logs:api)
 #
-# • Stream logs specifically for the Next.js Client container:
-#   docker compose --profile dev logs -f client
-#   (or: npm run dev:logs:client)
+# • Stream logs specifically for the Next.js web container:
+#   docker compose --profile dev logs -f web
+#   (or: npm run dev:logs:web)
 #
 #
 # ── 2. PRODUCTION WORKFLOW (--profile prod) ──────────────────────────────────
@@ -580,7 +579,7 @@ volumes:
 #   docker compose --profile prod up -d --build
 #   (or: npm run prod)
 #
-# • Gracefully stop and remove all production containers (API, Client, Nginx):
+# • Gracefully stop and remove all production containers (api, web, nginx, workers):
 #   docker compose --profile prod down
 #   (or: npm run prod:down)
 #
@@ -594,8 +593,8 @@ volumes:
 # • Stream production API logs (including database migration entrypoint logs):
 #   docker compose --profile prod logs -f api-prod
 #
-# • Stream production Client standalone logs:
-#   docker compose --profile prod logs -f client-prod
+# • Stream production web standalone logs:
+#   docker compose --profile prod logs -f web-prod
 #
 #
 # ── 3. SELECTIVE SERVICE BUILDS ──────────────────────────────────────────────
@@ -605,9 +604,9 @@ volumes:
 #   docker compose build api
 #   (or: npm run build:api)
 #
-# • Rebuild only the Next.js Client image:
-#   docker compose build client
-#   (or: npm run build:client)
+# • Rebuild only the Next.js web image:
+#   docker compose build web
+#   (or: npm run build:web)
 #
 # • Rebuild all defined service images:
 #   docker compose build
@@ -621,14 +620,14 @@ volumes:
 # Execute shell sessions directly inside live containers for troubleshooting.
 #
 # • Enter NestJS API container shell:
-#   docker exec -it nuts_api sh
+#   docker compose exec api sh
 #   (Inspect /app, environment variables via 'env', or test network connectivity)
 #
-# • Enter Next.js Client container shell:
-#   docker exec -it nuts_client sh
+# • Enter Next.js web container shell:
+#   docker compose exec web sh
 #
 # • Enter Nginx container shell:
-#   docker exec -it nuts_nginx sh
+#   docker compose --profile prod exec nginx sh
 #   (Test configuration via 'nginx -t', check /var/log/nginx/access.log)
 #
 #
@@ -636,13 +635,13 @@ volumes:
 # Run Prisma schema operations directly through the containerized runtime.
 #
 # • Deploy pending database migrations:
-#   docker exec -it nuts_api prisma migrate deploy --schema=/app/packages/database/schema.prisma
+#   docker compose exec api prisma migrate deploy --schema=/app/packages/database/schema.prisma
 #
 # • Check migration synchronization status:
-#   docker exec -it nuts_api prisma migrate status --schema=/app/packages/database/schema.prisma
+#   docker compose exec api prisma migrate status --schema=/app/packages/database/schema.prisma
 #
 # • Re-generate Prisma Client inside the container:
-#   docker exec -it nuts_api prisma generate --schema=/app/packages/database/schema.prisma
+#   docker compose exec api prisma generate --schema=/app/packages/database/schema.prisma
 #
 #
 # ── 6. MONITORING, DIAGNOSTICS & SYSTEM CLEANUP ──────────────────────────────
@@ -660,6 +659,3 @@ volumes:
 #   docker system prune -f
 # ==============================================================================
 
-#docker exec nuts_api prisma generate --schema=/app/packages/database/schema.prisma
-#docker restart nuts_client
-#docker logs --tail 25 nuts_client

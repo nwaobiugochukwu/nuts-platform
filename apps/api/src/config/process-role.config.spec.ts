@@ -15,7 +15,7 @@ describe('process role', () => {
   });
 
   it('is case-insensitive and rejects unknown roles', () => {
-    expect(parseProcessRole('Worker')).toBe('worker');
+    expect(parseProcessRole('Queue-Worker')).toBe('queue-worker');
     expect(() => parseProcessRole('cron')).toThrow(/Invalid PROCESS_ROLE/);
   });
 
@@ -25,17 +25,17 @@ describe('process role', () => {
     expect(roleCan('consumers', env('api'))).toBe(false);
     expect(roleCan('crons', env('api'))).toBe(false);
 
-    expect(roleCan('consumers', env('worker'))).toBe(true);
-    expect(roleCan('http', env('worker'))).toBe(false);
-    expect(roleCan('crons', env('worker'))).toBe(false);
+    expect(roleCan('consumers', env('queue-worker'))).toBe(true);
+    expect(roleCan('http', env('queue-worker'))).toBe(false);
+    expect(roleCan('crons', env('queue-worker'))).toBe(false);
 
-    expect(roleCan('crons', env('jobs'))).toBe(true);
-    expect(roleCan('consumers', env('jobs'))).toBe(false);
-    expect(roleCan('http', env('jobs'))).toBe(false);
+    expect(roleCan('crons', env('scheduler'))).toBe(true);
+    expect(roleCan('consumers', env('scheduler'))).toBe(false);
+    expect(roleCan('http', env('scheduler'))).toBe(false);
   });
 
   it('reads the role from the environment', () => {
-    expect(currentProcessRole({ PROCESS_ROLE: 'jobs' })).toBe('jobs');
+    expect(currentProcessRole({ PROCESS_ROLE: 'scheduler' })).toBe('scheduler');
   });
 });
 
@@ -43,8 +43,8 @@ describe('portFor', () => {
   const env = (vars: Record<string, string>) => vars as NodeJS.ProcessEnv;
 
   it('gives worker, jobs and the temporal worker their own health ports by default', () => {
-    expect(portFor('health', 'worker', env({}))).toBe(3002);
-    expect(portFor('health', 'jobs', env({}))).toBe(3003);
+    expect(portFor('health', 'queue-worker', env({}))).toBe(3002);
+    expect(portFor('health', 'scheduler', env({}))).toBe(3003);
     expect(portFor('health', 'workflow-worker', env({}))).toBe(3004);
     expect(portFor('health', 'api', env({}))).toBeNull();
   });
@@ -53,12 +53,12 @@ describe('portFor', () => {
     expect(portFor('metrics', 'api', env({ NODE_ENV: 'development' }))).toBe(
       9464,
     );
-    expect(portFor('metrics', 'worker', env({ NODE_ENV: 'development' }))).toBe(
-      9465,
-    );
-    expect(portFor('metrics', 'jobs', env({ NODE_ENV: 'development' }))).toBe(
-      9466,
-    );
+    expect(
+      portFor('metrics', 'queue-worker', env({ NODE_ENV: 'development' })),
+    ).toBe(9465);
+    expect(
+      portFor('metrics', 'scheduler', env({ NODE_ENV: 'development' })),
+    ).toBe(9466);
     expect(
       portFor('metrics', 'workflow-worker', env({ NODE_ENV: 'development' })),
     ).toBe(9467);
@@ -70,22 +70,22 @@ describe('portFor', () => {
 
   it('lets one env file give each program its own port', () => {
     const shared = env({
-      WORKER_HEALTH_PORT: '4002',
-      JOBS_HEALTH_PORT: '4003',
+      QUEUE_WORKER_HEALTH_PORT: '4002',
+      SCHEDULER_HEALTH_PORT: '4003',
     });
-    expect(portFor('health', 'worker', shared)).toBe(4002);
-    expect(portFor('health', 'jobs', shared)).toBe(4003);
+    expect(portFor('health', 'queue-worker', shared)).toBe(4002);
+    expect(portFor('health', 'scheduler', shared)).toBe(4003);
   });
 
   it('uses the plain {KIND}_PORT for a single deployed service, below the per-program value', () => {
-    expect(portFor('health', 'worker', env({ HEALTH_PORT: '8080' }))).toBe(
-      8080,
-    );
+    expect(
+      portFor('health', 'queue-worker', env({ HEALTH_PORT: '8080' })),
+    ).toBe(8080);
     expect(
       portFor(
         'health',
-        'worker',
-        env({ HEALTH_PORT: '8080', WORKER_HEALTH_PORT: '4002' }),
+        'queue-worker',
+        env({ HEALTH_PORT: '8080', QUEUE_WORKER_HEALTH_PORT: '4002' }),
       ),
     ).toBe(4002);
     expect(portFor('metrics', 'api', env({ METRICS_PORT: '9100' }))).toBe(9100);
@@ -95,7 +95,7 @@ describe('portFor', () => {
     expect(
       portFor(
         'metrics',
-        'worker',
+        'queue-worker',
         env({ NODE_ENV: 'production', METRICS_PORT: '9100' }),
       ),
     ).toBe(9100);
@@ -116,8 +116,12 @@ describe('portFor', () => {
 
   it('names the variable when a port is invalid', () => {
     expect(() =>
-      portFor('health', 'worker', env({ WORKER_HEALTH_PORT: 'abc' })),
-    ).toThrow(/WORKER_HEALTH_PORT/);
+      portFor(
+        'health',
+        'queue-worker',
+        env({ QUEUE_WORKER_HEALTH_PORT: 'abc' }),
+      ),
+    ).toThrow(/QUEUE_WORKER_HEALTH_PORT/);
     expect(() =>
       portFor('metrics', 'api', env({ METRICS_PORT: '70000' })),
     ).toThrow(/METRICS_PORT/);
@@ -127,8 +131,8 @@ describe('portFor', () => {
     expect(
       portFor(
         'health',
-        'worker',
-        env({ WORKER_HEALTH_PORT: '  ', HEALTH_PORT: '' }),
+        'queue-worker',
+        env({ QUEUE_WORKER_HEALTH_PORT: '  ', HEALTH_PORT: '' }),
       ),
     ).toBe(3002);
   });

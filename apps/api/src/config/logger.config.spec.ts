@@ -9,7 +9,7 @@ describe('logProgram', () => {
         PROCESS_ROLE: 'all',
       }),
     ).toBe('workflow-worker');
-    expect(logProgram({ PROCESS_ROLE: 'Worker' })).toBe('worker');
+    expect(logProgram({ PROCESS_ROLE: 'Queue-Worker' })).toBe('queue-worker');
     expect(logProgram({})).toBe('all');
   });
 });

@@ -6,7 +6,7 @@
 
 ## Implementation status (2026-11-25)
 
-Built and verified locally: **P1** transaction runner (cart converted; the other files are on a shrink-only list), **P2** `api` / `worker` / `jobs` programs under PM2, **P3** Prometheus metrics, alert rules (checked with `promtool`) and a Grafana dashboard, **P4** the audit pipeline, **P5** the Temporal foundation, request ids end to end, the dead-letter tool, heartbeats and the deploy check.
+Built and verified locally: **P1** transaction runner (cart converted; the other files are on a shrink-only list), **P2** `api` / `queue-worker` / `scheduler` programs under PM2, **P3** Prometheus metrics, alert rules (checked with `promtool`) and a Grafana dashboard, **P4** the audit pipeline, **P5** the Temporal foundation, request ids end to end, the dead-letter tool, heartbeats and the deploy check.
 
 Release 1 (on the `feat/release1-hardening` branch, not yet merged) adds: `PM2_APP` defaulting to `all` (the earlier safety net did not work under PM2), per-program ports and documented env files, the Redis connection budget, the Render guide and template, a local Prometheus and Grafana stack, PM2 for development with an `npm run dev` that shows every service independently, and audit declared with `@Audit` on 60 endpoints instead of written inline in services.
 
@@ -37,8 +37,8 @@ Not started: **P6** (W1-W8 workflows), **P7** (fulfillment on Temporal), moving 
 | Role | Runs | Instances | Mode | Notes |
 |---|---|---|---|---|
 | `api` | HTTP, SSE, auth, all request/response modules | 1 now, 2+ later | PM2 cluster | No crons, no consumers. Stateless, so it can scale. |
-| `worker` | RabbitMQ consumers (emails, notifications, analytics, vendor-events, inventory), outbox relay | 1 (more for throughput) | PM2 fork | Competing consumers make extra instances safe. Outbox relay uses `FOR UPDATE SKIP LOCKED` claiming (already claim-based) so duplicates are safe. |
-| `jobs` | Remaining scheduled jobs | exactly 1 | PM2 fork | Singleton by design. Each job keeps its Redis lock as a second guard. Shrinks as jobs move to Temporal. |
+| `queue-worker` | RabbitMQ consumers (emails, notifications, analytics, vendor-events, inventory), outbox relay | 1 (more for throughput) | PM2 fork | Competing consumers make extra instances safe. Outbox relay uses `FOR UPDATE SKIP LOCKED` claiming (already claim-based) so duplicates are safe. |
+| `scheduler` | Remaining scheduled jobs | exactly 1 | PM2 fork | Singleton by design. Each job keeps its Redis lock as a second guard. Shrinks as jobs move to Temporal. |
 | `workflow-worker` | Temporal workflows and activities | 1+ | PM2 fork | Added in P5. Scales horizontally. |
 | `web` | Next.js standalone | 1+ containers | PM2 fork (one process) | Scale by adding containers, not PM2 cluster; same supervision as the other roles. |
 
@@ -57,9 +57,9 @@ Isolation is two-layered: separate compose services (a container crash or OOM ki
 - Add `src/worker.ts`, `src/jobs.ts` and later `src/workflow-worker.ts` entry points built with `NestFactory.createApplicationContext` (no HTTP listener), and keep `main.ts` for `api`.
 - Compose modules by role: a `CoreModule` (config, Prisma, Redis, logging, outbox publisher) plus role modules. `AppModule` is split into `ApiModule`, `WorkerModule`, `JobsModule`. The architecture check gains a rule that `api` must not import consumer or cron providers.
 - Move every `@Cron` provider and consumer out of modules that `api` imports into role modules (feature modules keep their services; only the entry points move).
-- The notification consumer in `worker` publishes through the existing Redis broadcast, so SSE keeps working without the API process hosting the consumer.
+- The notification consumer in `queue-worker` publishes through the existing Redis broadcast, so SSE keeps working without the API process hosting the consumer.
 - Graceful shutdown per role: stop accepting new work, finish in-flight messages (`prefetch` bounded), close channels, flush audit buffer and Sentry, then exit. `api` also drains HTTP connections and SSE streams.
-- Health: `api` exposes liveness and readiness (database, Redis, broker); `worker` and `jobs` expose a tiny internal HTTP health port reporting last-heartbeat age, broker connection and queue consumer status. Compose healthchecks use them.
+- Health: `api` exposes liveness and readiness (database, Redis, broker); `queue-worker` and `scheduler` expose a tiny internal HTTP health port reporting last-heartbeat age, broker connection and queue consumer status. Compose healthchecks use them.
 
 ## 4. Logging and monitoring
 
@@ -137,7 +137,7 @@ An interceptor runs after the handler returns (a `tap` on the response stream), 
 | **Critical** | money movement, refunds, payouts, login and session events, role or permission changes, vendor approval and suspension, admin deletions | The service method appends the audit event to the outbox **inside the same database transaction** as the change; the relay publishes it | Exactly as durable as the change itself, at-least-once delivery, de-duplicated by event id |
 | **Standard** | everything else (catalog edits, settings, views of sensitive data) | Decorator publishes to RabbitMQ after the response with publisher confirms | At-least-once while the broker is up; if the publish fails the event goes to a small bounded local buffer that retries and, past a limit, is logged to Sentry so loss is visible |
 
-A single `audit` consumer in `worker` batches inserts (for example every second or 200 events), idempotent on `eventId` (unique index), so redelivery never duplicates.
+A single `audit` consumer in `queue-worker` batches inserts (for example every second or 200 events), idempotent on `eventId` (unique index), so redelivery never duplicates.
 
 ### 5.3 Data and safety
 
@@ -185,7 +185,7 @@ The **outbox** stays as the reliable bridge: a relay consumer starts workflows f
 | W10 | **ReferralReward** | Fire-and-forget after DELIVERED | After the dispute window, grant the reward once | Revoke on refund |
 | W11 | **PeriodicDigests** as Temporal Schedules: wishlist alerts (15 min), low-stock alerts, vendor summaries | Crons with Redis locks | Schedule with overlap policy "skip"; each run is a workflow of batch activities | None |
 
-**Deliberately not workflows:** the retention purges (analytics, recommendation events, recent views, notification retention, voucher-claim cleanup) are idempotent batch deletes. They move to the `jobs` role and stay cron-based; migrating them adds cost without benefit. Notifications, emails, analytics ingestion and cache invalidation stay on RabbitMQ. Login, token refresh and single-request operations stay synchronous.
+**Deliberately not workflows:** the retention purges (analytics, recommendation events, recent views, notification retention, voucher-claim cleanup) are idempotent batch deletes. They move to the `scheduler` role and stay cron-based; migrating them adds cost without benefit. Notifications, emails, analytics ingestion and cache invalidation stay on RabbitMQ. Login, token refresh and single-request operations stay synchronous.
 
 ### 6.4 RabbitMQ improvements that go with it
 
@@ -205,7 +205,7 @@ The **outbox** stays as the reliable bridge: a relay consumer starts workflows f
 
 - **PM2 and containers overlap.** With one container per role, Docker already restarts a crashed role; PM2 mostly adds backoff, crash-loop protection, cluster mode and one declarative description. We accept the small redundancy for consistency.
 - **Cluster mode and memory.** Each cluster worker holds its own copy of the app; with 768 MB and 1 CPU one instance is correct. Raise limits before raising instances.
-- **Cron on `api` replicas.** Until the move to `jobs` is complete, `api` must run as a single instance. This is why P2 comes early.
+- **Cron on `api` replicas.** Until the move to `scheduler` is complete, `api` must run as a single instance. This is why P2 comes early.
 - **Audit loss window.** Standard-tier events can be lost if the process dies between the response and the broker confirm. This is accepted and made visible; critical events have no such window.
 - **Audit volume.** Success-only logging keeps volume manageable; read-audits are limited to sensitive screens; batching and partitioning by month keep inserts cheap.
 - **Temporal operations.** It adds a stateful service to run, back up, upgrade and monitor, plus determinism rules and workflow versioning discipline. For a practice project start with dev and staging only; decide production hosting before the first money workflow ships there.
@@ -220,7 +220,7 @@ The **outbox** stays as the reliable bridge: a relay consumer starts workflows f
 | Phase | Scope | Size | Exit criteria |
 |---|---|---|---|
 | **P1. Transaction runner** | `TransactionRunner` in `infrastructure/database`, retry and timeout presets, after-commit hooks, outbox and critical-audit helpers, test fake, lint rule, migration of the 33 existing `$transaction` sites (money paths first) | S-M | No raw `$transaction` outside the runner; Serializable paths retry on conflict; events are announced only after commit |
-| **P2. Process isolation and PM2** | `PROCESS_ROLE` entry points (`api`, `worker`, `jobs`), module split, `ecosystem.config.cjs`, compose services per role, graceful shutdown, per-role health, architecture-check rules | M | Killing `worker` or `jobs` does not interrupt checkout; `api` can run two instances without duplicate jobs; every role restarts with backoff and drains cleanly |
+| **P2. Process isolation and PM2** | `PROCESS_ROLE` entry points (`api`, `queue-worker`, `scheduler`), module split, `ecosystem.config.cjs`, compose services per role, graceful shutdown, per-role health, architecture-check rules | M | Killing `worker` or `jobs` does not interrupt checkout; `api` can run two instances without duplicate jobs; every role restarts with backoff and drains cleanly |
 | **P3. Observability** | Prometheus metrics on every role, RabbitMQ and outbox metrics, correlation ids through HTTP/AMQP, log shipping, alerts, three dashboards | M | A stuck outbox, dead-lettered message or silent worker raises an alert within minutes |
 | **P4. Audit pipeline** | `@Audit` decorator and interceptor, merged `AuditService`, `audit_events` table (additive migration), outbox path for critical events, `audit` consumer with batching and idempotency, shim for old call sites, migration of critical call sites | M | No request waits on an audit write; killing the broker mid-request loses no critical audit event; viewer shows old and new events |
 | **P5. Temporal foundation** | Temporal in compose (dev, staging), `WorkflowModule`, `workflow-worker` role, correlation interceptors, time-skipping test setup, outbox `workflow-start` consumer, RabbitMQ DLQ tooling | M | A sample workflow starts from an outbox event, survives a worker restart and is visible in the UI and metrics |

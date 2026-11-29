@@ -18,36 +18,36 @@ Requires Docker (databases and broker run in containers) and Node 22. Environmen
 npm run dev
 ```
 
-`npm run dev` runs everything with **Docker Compose**, the way most teams run a service together locally. The data services (PostgreSQL, Redis, RabbitMQ) come from `npm run db:up`, which waits until they are healthy. Every program is then its own container (`api`, `worker`, `jobs`, `client` for the web app, plus Temporal), and Compose starts them **in health order**: the api, then the worker, then the jobs, then the web app. Each waits until the previous reports healthy. The command runs in the background (`up -d --wait`), so your terminal shows a short status line per container as it becomes healthy and then a status table. It does **not** stream every service's logs into one terminal.
+`npm run dev` runs everything with **Docker Compose**, the way most teams run a service together locally. The data services (PostgreSQL, Redis, RabbitMQ) come from `npm run db:up`, which waits until they are healthy. Every program is then its own container (`api`, `queue-worker`, `scheduler`, `web` for the web app, plus Temporal), and Compose starts them **in health order**: the api, then the queue-worker, then the scheduler, then the web app (the workflow-worker starts once the api is healthy). Each waits until the previous reports healthy. The command runs in the background (`up -d --wait`), so your terminal shows a short status line per container as it becomes healthy and then a status table. It does **not** stream every service's logs into one terminal.
 
 To watch one service's logs, open a terminal per service (or use Docker Desktop's Containers view, which has a log tab per container):
 
 | Command | Shows |
 |---|---|
 | `npm run dev:logs:api` | the api's logs |
-| `npm run dev:logs:worker` | the worker's logs |
-| `npm run dev:logs:jobs` | the jobs runner's logs |
+| `npm run dev:logs:queue-worker` | the queue-worker's logs |
+| `npm run dev:logs:scheduler` | the scheduler's logs |
 | `npm run dev:logs:web` | the web app's logs |
 | `npm run dev:logs` | all of them together (the mixed view, only if you want it) |
 | `npm run dev:status` | which containers are up and healthy |
-| `docker compose --profile dev restart worker` | restart just one service |
+| `docker compose --profile dev restart queue-worker` | restart just one service |
 | `npm run dev:down` | stop the containers (the databases keep running; `npm run db:down` stops them) |
 
 Code edits reload inside the containers because the source folders are mounted into them.
 
 ### Running the programs directly on your machine (optional)
 
-`npm run dev:local` is the same ordered start without Docker for the api, worker, jobs and web (the data services still run in Docker). It starts them one after another, each waiting for the previous to be healthy, and writes each service's full output to `.logs/dev/<service>.log`. `npm run dev:local:quiet` shows only the start, ready and failed lines; `npm run dev:local:skip-infra` skips the data services when they are already up. The VS Code task **dev: all (in order)** (`ctrl+shift+B`) does the same with one terminal tab per service. These local options have not been exercised in an editor by the person who wrote them.
+`npm run dev:local` is the same ordered start without Docker for the api, queue-worker, scheduler and web (the data services still run in Docker). It starts them one after another, each waiting for the previous to be healthy, and writes each service's full output to `.logs/dev/<service>.log`. `npm run dev:local:quiet` shows only the start, ready and failed lines; `npm run dev:local:skip-infra` skips the data services when they are already up. The VS Code task **dev: all (in order)** (`ctrl+shift+B`) does the same with one terminal tab per service. These local options have not been exercised in an editor by the person who wrote them.
 
 | Service | What it does | Where |
 |---|---|---|
 | compile | the TypeScript compiler, watching your code | |
 | api | answers requests | `http://localhost:3001/api/v1/health`, metrics `:9464` |
-| worker | emails, notifications, analytics, stock updates, audit writing | health `:3002`, metrics `:9465` |
-| jobs | scheduled jobs (exactly one) | health `:3003`, metrics `:9466` |
+| queue-worker | emails, notifications, analytics, stock updates, audit writing | health `:3002`, metrics `:9465` |
+| scheduler | scheduled jobs (exactly one) | health `:3003`, metrics `:9466` |
 | web | the screens | `http://localhost:5173` |
 
-The api, worker and jobs only *run* what the compiler builds; they wait for the first build and restart automatically when it rebuilds, and PM2 (the same supervisor staging uses) restarts any of them that crashes. They never depend on each other, only on the databases and broker, so stopping the worker leaves the api and web serving. Ready after roughly 30 to 60 seconds.
+The api, queue-worker and scheduler only *run* what the compiler builds; they wait for the first build and restart automatically when it rebuilds, and PM2 (the same supervisor staging uses) restarts any of them that crashes. They never depend on each other, only on the databases and broker, so stopping the queue-worker leaves the api and web serving. Ready after roughly 30 to 60 seconds.
 
 ### Starting services separately
 
@@ -57,9 +57,9 @@ Every service also has its own command, for when you want a service in its own t
 |---|---|
 | `npm run db:up` | PostgreSQL, Redis and RabbitMQ, then waits until healthy |
 | `npm run dev:compile` | the compiler (start this first or alongside; the others wait for its first build) |
-| `npm run dev:api` / `dev:worker` / `dev:jobs` | that program only |
+| `npm run dev:api` / `dev:queue-worker` / `dev:scheduler` | that program only |
 | `npm run dev:web` | the web app only |
-| `npm run dev:backend` | compiler, api, worker and jobs under one PM2 in one terminal |
+| `npm run dev:backend` | compiler, api, queue-worker and scheduler under one PM2 in one terminal |
 | `npm run dev:single` | one backend program doing everything. For debugging only; **not** how staging runs |
 
 `npm run db:down` stops the databases. If a command says a port is in use, an old run is still alive (look for leftover `node` processes).
@@ -70,7 +70,7 @@ Every service also has its own command, for when you want a service in its own t
 scripts/verify-deploy.sh http://localhost:3001
 ```
 
-Checks that the api is up, the database and cache are reachable, and that the **worker and jobs programs are running** (heartbeats plus a consumer on every queue). Without the worker or jobs, the site still loads but emails, notifications and scheduled jobs silently stop; this check turns that into a visible failure and says what is missing. Run it after every deploy, against staging and production URLs too.
+Checks that the api is up, the database and cache are reachable, and that the **queue-worker and scheduler programs are running** (heartbeats plus a consumer on every queue). Without the queue-worker or scheduler, the site still loads but emails, notifications and scheduled jobs silently stop; this check turns that into a visible failure and says what is missing. Run it after every deploy, against staging and production URLs too.
 
 ## 3. What changed and how to check it
 
@@ -95,8 +95,8 @@ npm run build --prefix apps/api
 cd apps/api
 export NODE_ENV=development
 PM2_HOME=/tmp/pm2-api    PORT=3001 METRICS_PORT=9466 npx pm2-runtime ecosystem.config.cjs --only api
-PM2_HOME=/tmp/pm2-worker HEALTH_PORT=3002 METRICS_PORT=9464 npx pm2-runtime ecosystem.config.cjs --only worker
-PM2_HOME=/tmp/pm2-jobs   HEALTH_PORT=3003 npx pm2-runtime ecosystem.config.cjs --only jobs
+PM2_HOME=/tmp/pm2-queue-worker HEALTH_PORT=3002 METRICS_PORT=9464 npx pm2-runtime ecosystem.config.cjs --only queue-worker
+PM2_HOME=/tmp/pm2-scheduler   HEALTH_PORT=3003 npx pm2-runtime ecosystem.config.cjs --only scheduler
 ```
 
 Run each in its own terminal, each with its own `PM2_HOME` (in production each role is its own container, so they never share one). Check `curl localhost:3002/health` and `localhost:3003/health`. Do not run these at the same time as `npm run dev` (same ports).

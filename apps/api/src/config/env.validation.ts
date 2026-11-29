@@ -161,12 +161,12 @@ export class EnvironmentVariables {
 
   // ─── Process role (see docs/architecture/platform-reliability-plan.md) ──────
 
-  /** all (default) | api | worker | jobs. Unknown values fail startup. */
+  /** all (default) | api | queue-worker | scheduler | workflow-worker. Unknown values fail startup. */
   @IsString()
   @IsOptional()
   PROCESS_ROLE?: string;
 
-  /** Health port for the worker and jobs roles (they have no HTTP API). */
+  /** Health port for the queue-worker, scheduler and workflow-worker roles (they have no HTTP API). */
   @IsString()
   @IsOptional()
   HEALTH_PORT?: string;
@@ -182,15 +182,15 @@ export class EnvironmentVariables {
    */
   @IsString()
   @IsOptional()
-  WORKER_HEALTH_PORT?: string;
+  QUEUE_WORKER_HEALTH_PORT?: string;
 
   @IsString()
   @IsOptional()
-  JOBS_HEALTH_PORT?: string;
+  SCHEDULER_HEALTH_PORT?: string;
 
   @IsString()
   @IsOptional()
-  TEMPORAL_WORKER_HEALTH_PORT?: string;
+  WORKFLOW_WORKER_HEALTH_PORT?: string;
 
   @IsString()
   @IsOptional()
@@ -198,13 +198,13 @@ export class EnvironmentVariables {
 
   @IsString()
   @IsOptional()
-  WORKER_METRICS_PORT?: string;
+  QUEUE_WORKER_METRICS_PORT?: string;
 
   @IsString()
   @IsOptional()
-  JOBS_METRICS_PORT?: string;
+  SCHEDULER_METRICS_PORT?: string;
 
-  /** Which program a container runs under PM2: all (default), api, worker or jobs. */
+  /** Which program a container runs under PM2: all (default), api, queue-worker, scheduler or workflow-worker. */
   @IsString()
   @IsOptional()
   PM2_APP?: string;
@@ -238,12 +238,12 @@ export class EnvironmentVariables {
   @IsOptional()
   TEMPORAL_TLS?: string;
 
-  /** Comma-separated task queues the worker polls (default: all). */
+  /** Comma-separated task queues the workflow-worker polls (default: all). */
   @IsString()
   @IsOptional()
   TEMPORAL_TASK_QUEUES?: string;
 
-  /** Prometheus port for the Temporal SDK metrics (worker only; off when unset). */
+  /** Prometheus port for the Temporal SDK metrics (workflow-worker only; off when unset). */
   @IsString()
   @IsOptional()
   TEMPORAL_METRICS_PORT?: string;

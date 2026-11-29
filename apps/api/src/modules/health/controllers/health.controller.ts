@@ -111,9 +111,9 @@ export class HealthController {
 
   @Get('background')
   @ApiOperation({
-    summary: 'Are the worker and jobs programs running?',
+    summary: 'Are the queue-worker and scheduler programs running?',
     description:
-      'Fails (503) when the worker or jobs program has stopped sending heartbeats or a queue has no consumer, which would otherwise be a silent failure: queued emails and scheduled jobs would simply stop. Run after every deploy (scripts/verify-deploy.sh). Not used as a container health check, so a missing worker never takes the API out of rotation.',
+      'Fails (503) when the queue-worker or scheduler program has stopped sending heartbeats or a queue has no consumer, which would otherwise be a silent failure: queued emails and scheduled jobs would simply stop. Run after every deploy (scripts/verify-deploy.sh). Not used as a container health check, so a missing worker never takes the API out of rotation.',
   })
   @ApiResponse({
     status: 503,
@@ -129,8 +129,8 @@ export class HealthController {
       : {
           ok: false,
           heartbeats: {
-            worker: { state: 'missing', ageSeconds: null },
-            jobs: { state: 'missing', ageSeconds: null },
+            'queue-worker': { state: 'missing', ageSeconds: null },
+            scheduler: { state: 'missing', ageSeconds: null },
           },
           queuesWithoutConsumers: [],
           problems: ['heartbeat service unavailable'],

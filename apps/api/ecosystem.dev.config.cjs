@@ -8,8 +8,8 @@
  *
  *   tsc     TypeScript compiler in watch mode (writes dist/)
  *   api     HTTP requests, login, checkout, live notifications
- *   worker  queue consumers + outbox relay
- *   jobs    scheduled jobs
+ *   queue-worker     queue consumers + outbox relay
+ *   scheduler        scheduled jobs
  *   workflow-worker  Temporal workflows and activities (glibc dev image)
  *   all     everything in one process (debugging only, not how staging runs)
  *   debug   like `all`, with the Node inspector on port 9229
@@ -58,15 +58,15 @@ module.exports = {
     },
     {
       ...common,
-      name: 'worker',
+      name: 'queue-worker',
       script: 'dist/bootstrap/worker.js',
-      env: { ...common.env, PROCESS_ROLE: 'worker' },
+      env: { ...common.env, PROCESS_ROLE: 'queue-worker' },
     },
     {
       ...common,
-      name: 'jobs',
+      name: 'scheduler',
       script: 'dist/bootstrap/worker.js',
-      env: { ...common.env, PROCESS_ROLE: 'jobs' },
+      env: { ...common.env, PROCESS_ROLE: 'scheduler' },
     },
     {
       ...common,

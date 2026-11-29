@@ -10,12 +10,12 @@ Related: [how the system works](how-it-works.md), [how production teams run serv
 
 | Area | Decision | Why |
 |---|---|---|
-| Programs | **Staging today: one Render service for the backend running everything as one process (`PM2_APP=all`), plus one for web.** The target is api, worker and jobs as three separate processes (`PM2_APP=api,worker,jobs`), then each as its own service. | Measured on 2026-11-26: the three processes need about 980 MB together (api about 390 MB, worker about 400 MB, jobs starting at 120 MB). The free 512 MB instance cannot hold them, and Render kept restarting it. Three processes need an instance of about 1 to 2 GB; until then staging stays on `all`. |
+| Programs | **Staging today: one Render service for the backend running everything as one process (`PM2_APP=all`), plus one for web.** The target is api, queue-worker and scheduler as three separate processes (`PM2_APP=api,worker,jobs`), then each as its own service. | Measured on 2026-11-26: the three processes need about 980 MB together (api about 390 MB, worker about 400 MB, jobs starting at 120 MB). The free 512 MB instance cannot hold them, and Render kept restarting it. Three processes need an instance of about 1 to 2 GB; until then staging stays on `all`. |
 | One image | One image per commit, started in different roles (`PM2_APP`); the Temporal worker has its own image because its native library needs a different base. | Build once, run the same thing everywhere. |
 | Supervisor | PM2 stays inside each container in every environment. | Same restart behaviour in development and on the platform. |
 | Environments | Development and staging only until launch. | There is no production yet. |
 | Local development | **Docker Compose** is the main way (`npm run dev`): one container per program, started in health order, a log view and a restart per service. The no-Docker launcher stays as `npm run dev:local`. | It is the most common practice and the closest to staging. |
-| Hosting | **Render.** The backend must be an always-on paid instance for the worker and jobs to be reliable (free services sleep after 15 minutes without traffic). Exactly one copy must run, because jobs must never run twice. | Free web services sleep and Render's free plan does not include background workers. |
+| Hosting | **Render.** The backend must be an always-on paid instance for the queue-worker and scheduler to be reliable (free services sleep after 15 minutes without traffic). Exactly one copy must run, because jobs must never run twice. | Free web services sleep and Render's free plan does not include background workers. |
 | Data | Managed Postgres (Supabase), Redis (Redis Cloud), hosted RabbitMQ, Temporal Cloud for staging and production. | Teams do not run their own data stores at this size. |
 | Observability | Metrics, dashboard and alerts locally; Grafana Cloud on staging; an uptime monitor; Sentry alerts. | Silent failure is the worst failure. |
 
@@ -27,8 +27,8 @@ Related: [how the system works](how-it-works.md), [how production teams run serv
 |---|---|---|
 | **web** | The storefront, vendor and admin screens (Next.js) | its own service |
 | **api** | Answers requests: data for pages, checkout, login | its own service |
-| **worker** | Emails, notifications, analytics, stock updates, audit writing | its own service |
-| **jobs** | Scheduled jobs. Exactly one copy | its own service |
+| **queue-worker** | Emails, notifications, analytics, stock updates, audit writing | its own service |
+| **scheduler** | Scheduled jobs. Exactly one copy | its own service |
 | workflow-worker | Long-running workflows, when Temporal is on | its own service, own image |
 
 Plus PostgreSQL, Redis, RabbitMQ (and Temporal). All environments run the same programs from the same code and differ only in configuration. The one-process setting (`PM2_APP=all`, the current default) exists only as an emergency rollback; staging services set `PM2_APP` explicitly.
@@ -39,7 +39,7 @@ Everything on `feat/release1-hardening`:
 
 - Platform foundation: transaction runner, PM2 roles, metrics, alerts and dashboard, asynchronous audit pipeline (60 endpoints declare `@Audit`), Temporal foundation, request ids, the dead-letter queue tool.
 - Per-program ports and env examples, the Redis connection budget, the Render guide and template, local Prometheus and Grafana.
-- Local development: `npm run dev` runs everything in Docker Compose, one container per program, started in health order (data services, api, worker, jobs, web), with one log command per service (`npm run dev:logs:api` and so on). The ordered no-Docker launcher remains as `npm run dev:local`, with a VS Code task per service.
+- Local development: `npm run dev` runs everything in Docker Compose, one container per program, started in health order (data services, api, queue-worker, scheduler, web), with one log command per service (`npm run dev:logs:api` and so on). The ordered no-Docker launcher remains as `npm run dev:local`, with a VS Code task per service.
 - Fixes: the "Not interested" save failed because the database rule did not allow that event type (new migration); the discount tags on cards no longer vanish when a product is dismissed.
 - Docs: how it works, ADR 0004, how production teams run services, this roadmap.
 
@@ -81,7 +81,7 @@ Status key: **done**, **todo**, **you** (an action only you can take), **decide*
 | 1.7 | Scope the `QueueWithoutConsumers` alert so it ignores `q.nuts.workflows` while Temporal is off [H3] | done |
 | 1.8 | Warm the caches on start (campaigns, discover, category previews, categories) [H4] | done |
 | 1.9 | Paystack IP filter: use the proxy-aware `req.ip`, not the client header; keep the HMAC check as the real protection [H6] | done |
-| 1.10 | Process-level `unhandledRejection` and `uncaughtException` handlers in api, worker, jobs (log, report to Sentry, flush, exit) [H7] | done |
+| 1.10 | Process-level `unhandledRejection` and `uncaughtException` handlers in api, queue-worker, scheduler (log, report to Sentry, flush, exit) [H7] | done |
 | 1.11 | Fix the root README quickstart (storefront is 5173; the new `npm run dev`); prune and group the ~60 root scripts [H9] | done |
 | 1.12 | The lint warning in `request-context.ts`; the hard-coded `poolMax: 0` in the startup log (log the real `DB_CONNECTION_LIMIT`) [H11] | done |
 | 1.13 | Timing breakdown in the slow-request log; investigate `auth/refresh` (bcrypt on 4 threads, `UV_THREADPOOL_SIZE`) and the `for-you` feed with a signed-in session [H10] | done (the breakdown is live; `auth/refresh` uses HMAC, bcrypt only for legacy hashes, so read its real database time from `Server-Timing`) |
@@ -232,7 +232,7 @@ Read-only audit of fault isolation, independent scaling, database connections, m
 | S4 | Collector that sends staging metrics to Grafana Cloud, dashboard import, alerts | me |
 | S5 | GitHub Action that runs `verify-deploy.sh` after each merge to `staging`; one image built per commit and promoted, not rebuilt | me |
 | S6 | Add the staging outbound addresses to Brevo's authorised IPs (or turn the block off) | you |
-| S7 | A paid instance of 1 to 2 GB, then `PM2_APP=api,worker,jobs`, then each program as its own service; `AUTO_MIGRATE=false` on worker and jobs | you decide the size, me the config |
+| S7 | A paid instance of 1 to 2 GB, then `PM2_APP=api,worker,jobs`, then each program as its own service; `AUTO_MIGRATE=false` on queue-worker and scheduler | you decide the size, me the config |
 | S8 | Temporal Cloud worker image, service entry, smoke check | me, then you |
 | S9 | Log destination decision | you |
 
@@ -257,7 +257,7 @@ Each was weighed and **not adopted for now**. The last column is the signal that
 
 | Direction | Why not now | Revisit when |
 |---|---|---|
-| **Each program as its own service** | Needs more paid services than the budget allows; for now the backend runs in one service (one process, or three once the instance has about 1 to 2 GB) | When the budget allows: then api, worker and jobs each get their own service |
+| **Each program as its own service** | Needs more paid services than the budget allows; for now the backend runs in one service (one process, or three once the instance has about 1 to 2 GB) | When the budget allows: then api, queue-worker and scheduler each get their own service |
 | **Free hosting tiers** (Render free, others) | Free services sleep when idle, background workers are not part of Render's free plan, and instance hours run out. A sleeping worker does no work | Only for throwaway demos |
 | **AWS (ECS on Fargate or EC2)** | New accounts get credits and a six-month plan, then it is paid; the setup work (networking, load balancer, registry) is large for a team this size | When staging outgrows the first host, or a requirement (region, compliance, private networking) demands it |
 | **Kubernetes** | Operational weight far beyond the need | Many services, many teams, or autoscaling needs |

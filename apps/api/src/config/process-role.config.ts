@@ -6,8 +6,8 @@
  *
  *   all     everything in one process (the default, and what local dev uses)
  *   api     HTTP and SSE only; no scheduled jobs, no queue consumers
- *   worker  RabbitMQ consumers and the outbox relay; no HTTP, no scheduled jobs
- *   jobs    scheduled (cron) jobs only; no HTTP, no queue consumers
+ *   queue-worker  RabbitMQ consumers and the outbox relay; no HTTP, no scheduled jobs
+ *   scheduler     scheduled (cron) jobs only; no HTTP, no queue consumers
  *   workflow-worker  Temporal workflows and activities only; no HTTP, no consumers, no crons
  *
  * Every role loads the whole module graph so in-process domain events keep
@@ -16,8 +16,8 @@
 export const PROCESS_ROLES = [
   'all',
   'api',
-  'worker',
-  'jobs',
+  'queue-worker',
+  'scheduler',
   'workflow-worker',
 ] as const;
 export type ProcessRole = (typeof PROCESS_ROLES)[number];
@@ -27,8 +27,8 @@ export type ProcessCapability = 'http' | 'consumers' | 'crons';
 const CAPABILITIES: Record<ProcessRole, readonly ProcessCapability[]> = {
   all: ['http', 'consumers', 'crons'],
   api: ['http'],
-  worker: ['consumers'],
-  jobs: ['crons'],
+  'queue-worker': ['consumers'],
+  scheduler: ['crons'],
   'workflow-worker': [],
 };
 
@@ -62,8 +62,8 @@ export type PortKind = 'health' | 'metrics';
 
 /** Health ports for programs that have no HTTP API of their own. */
 const DEFAULT_HEALTH_PORTS: Partial<Record<PortProgram, number>> = {
-  worker: 3002,
-  jobs: 3003,
+  'queue-worker': 3002,
+  scheduler: 3003,
   'workflow-worker': 3004,
 };
 
@@ -71,8 +71,8 @@ const DEFAULT_HEALTH_PORTS: Partial<Record<PortProgram, number>> = {
 const DEV_METRICS_PORTS: Record<PortProgram, number> = {
   all: 9464,
   api: 9464,
-  worker: 9465,
-  jobs: 9466,
+  'queue-worker': 9465,
+  scheduler: 9466,
   'workflow-worker': 9467,
 };
 
@@ -91,10 +91,10 @@ function parsePort(name: string, raw: string | undefined): number | null {
 /**
  * The port a program uses for its health or metrics endpoint.
  *
- * Lookup order: `{PROGRAM}_{KIND}_PORT` (for example `WORKER_HEALTH_PORT`, which
+ * Lookup order: `{PROGRAM}_{KIND}_PORT` (for example `QUEUE_WORKER_HEALTH_PORT`, which
  * lets one local env file serve every program), then `{KIND}_PORT` (the form a
  * single deployed service uses), then a default. Health has defaults for
- * worker, jobs and workflow-worker; metrics has a default only when
+ * queue-worker, scheduler and workflow-worker; metrics has a default only when
  * NODE_ENV=development, so staging exposes nothing until you set a port.
  * Returns null when there is nothing to listen on.
  */

@@ -11,10 +11,13 @@ const env = (role?: string) => ({ PROCESS_ROLE: role }) as NodeJS.ProcessEnv;
 describe('heartbeatTargets', () => {
   it('maps each role to the programs it provides', () => {
     expect(heartbeatTargets(env('api'))).toEqual([]);
-    expect(heartbeatTargets(env('worker'))).toEqual(['worker']);
-    expect(heartbeatTargets(env('jobs'))).toEqual(['jobs']);
-    expect(heartbeatTargets(env('all'))).toEqual(['worker', 'jobs']);
-    expect(heartbeatTargets(env(undefined))).toEqual(['worker', 'jobs']);
+    expect(heartbeatTargets(env('queue-worker'))).toEqual(['queue-worker']);
+    expect(heartbeatTargets(env('scheduler'))).toEqual(['scheduler']);
+    expect(heartbeatTargets(env('all'))).toEqual(['queue-worker', 'scheduler']);
+    expect(heartbeatTargets(env(undefined))).toEqual([
+      'queue-worker',
+      'scheduler',
+    ]);
   });
 });
 
@@ -34,7 +37,7 @@ describe('evaluateBackground', () => {
 
   it('is ok when both programs beat and every work queue has a consumer', () => {
     const status = evaluateBackground({
-      ages: { worker: 5, jobs: 12 },
+      ages: { 'queue-worker': 5, scheduler: 12 },
       queueStats: healthyQueues,
     });
     expect(status.ok).toBe(true);
@@ -43,7 +46,7 @@ describe('evaluateBackground', () => {
 
   it('does not require a consumer on queues that are off on purpose', () => {
     const status = evaluateBackground({
-      ages: { worker: 1, jobs: 1 },
+      ages: { 'queue-worker': 1, scheduler: 1 },
       queueStats: [
         { queue: 'q.nuts.emails', consumers: 1 },
         { queue: 'q.nuts.workflows', consumers: 0 },
@@ -56,7 +59,7 @@ describe('evaluateBackground', () => {
   it('never counts the dead-letter queue as needing a consumer', () => {
     expect(
       evaluateBackground({
-        ages: { worker: 1, jobs: 1 },
+        ages: { 'queue-worker': 1, scheduler: 1 },
         queueStats: healthyQueues,
       }).queuesWithoutConsumers,
     ).toEqual([]);
@@ -64,25 +67,25 @@ describe('evaluateBackground', () => {
 
   it('says plainly what is not running when a program is missing', () => {
     const status = evaluateBackground({
-      ages: { worker: null, jobs: 5 },
+      ages: { 'queue-worker': null, scheduler: 5 },
       queueStats: [{ queue: 'q.nuts.emails', consumers: 0 }],
     });
     expect(status.ok).toBe(false);
-    expect(status.heartbeats.worker.state).toBe('missing');
-    expect(status.problems.join(' ')).toMatch(/worker is missing/);
+    expect(status.heartbeats['queue-worker'].state).toBe('missing');
+    expect(status.problems.join(' ')).toMatch(/queue-worker is missing/);
     expect(status.problems.join(' ')).toMatch(
       /no consumer on: q\.nuts\.emails/,
     );
   });
 
-  it('flags jobs separately and ignores queue stats when the broker is unreachable', () => {
+  it('flags the scheduler separately and ignores queue stats when the broker is unreachable', () => {
     const status = evaluateBackground({
-      ages: { worker: 3, jobs: 500 },
+      ages: { 'queue-worker': 3, scheduler: 500 },
       queueStats: null,
     });
     expect(status.ok).toBe(false);
     expect(status.problems).toHaveLength(1);
-    expect(status.problems[0]).toMatch(/jobs is stale.*scheduled jobs/);
+    expect(status.problems[0]).toMatch(/scheduler is stale.*scheduled jobs/);
   });
 });
 
@@ -108,16 +111,16 @@ describe('HeartbeatService', () => {
     service.onApplicationBootstrap();
     await new Promise((resolve) => setImmediate(resolve));
     expect([...store.keys()].sort()).toEqual([
-      'nuts:heartbeat:jobs',
-      'nuts:heartbeat:worker',
+      'nuts:heartbeat:queue-worker',
+      'nuts:heartbeat:scheduler',
     ]);
     expect(redis.set).toHaveBeenCalledWith(
-      'nuts:heartbeat:worker',
+      'nuts:heartbeat:queue-worker',
       expect.any(String),
       'EX',
       120,
     );
-    expect(await service.age('worker')).toBeLessThan(2);
+    expect(await service.age('queue-worker')).toBeLessThan(2);
     service.onModuleDestroy();
   });
 
@@ -129,13 +132,13 @@ describe('HeartbeatService', () => {
     expect(redis.set).not.toHaveBeenCalled();
     const status = await service.status();
     expect(status.ok).toBe(false);
-    expect(status.heartbeats.worker.state).toBe('missing');
+    expect(status.heartbeats['queue-worker'].state).toBe('missing');
     service.onModuleDestroy();
   });
 
   it('degrades quietly when Redis is unreachable', async () => {
     const redis = { get: jest.fn().mockRejectedValue(new Error('down')) };
     const service = new HeartbeatService(redis as never, undefined);
-    expect(await service.age('jobs')).toBeNull();
+    expect(await service.age('scheduler')).toBeNull();
   });
 });

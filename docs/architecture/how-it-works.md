@@ -10,9 +10,9 @@ The application is several independent **programs**. They are built from one cod
 |---|---|---|
 | **web** | the screens: storefront, vendor and admin (Next.js) | pages stop loading |
 | **api** | answers requests: login, catalogue, cart, checkout, live notification streams | nothing can be bought or changed |
-| **worker** | background tasks taken from a queue: send emails and notifications, record analytics, update stock, write audit records, start workflows | the site works, but emails, notifications and similar work wait in the queue |
-| **jobs** | work on a timer: cancel unpaid orders, cart and wishlist reminders, cleanups. **Exactly one copy** | the site works, but timed work stops |
-| workflow-worker | long multi-step processes (only when Temporal is turned on; none are moved onto it yet) | those processes pause |
+| **queue-worker** | background tasks taken from a queue: send emails and notifications, record analytics, update stock, write audit records, start workflows | the site works, but emails, notifications and similar work wait in the queue |
+| **scheduler** | work on a timer: cancel unpaid orders, cart and wishlist reminders, cleanups. **Exactly one copy** | the site works, but timed work stops |
+| **workflow-worker** | long multi-step processes (only when Temporal is turned on; none are moved onto it yet) | those processes pause |
 | api-migrate | a one-off job that updates the database schema before a deploy | the deploy waits |
 
 They share these services (none are our code): **PostgreSQL** (all data), **Redis** (cache, rate limits, job locks, heartbeats, live-notification fan-out), **RabbitMQ** (the message queues) and, later, **Temporal**. They also call outside services: Paystack (payments), Brevo (email), Cloudinary (images), Google (sign-in), web push, Sentry (errors).
@@ -23,7 +23,7 @@ They share these services (none are our code): **PostgreSQL** (all data), **Redi
 
 | Environment | How it starts | What runs |
 |---|---|---|
-| Your machine | `npm run dev` | the data services from `db:up`, then Docker Compose runs web, api, worker, jobs and Temporal as separate containers, started in health order, logs per service |
+| Your machine | `npm run dev` | the data services from `db:up`, then Docker Compose runs web, api, queue-worker, scheduler and Temporal as separate containers, started in health order, logs per service |
 | Your machine, without Docker for the programs | `npm run dev:local` | the same programs started one after another on your machine |
 | Staging (Render) | two services | service 1 runs the backend as one process today (`PM2_APP=all`; three separate processes need an instance of about 1 to 2 GB, measured at about 980 MB together); service 2 runs web |
 
@@ -48,14 +48,14 @@ The api answers at step 2; everything after it happens in the background, so a s
 |---|---|---|
 | **Request id** | one id given to a request, carried through logs, queue messages, worker logs and audit rows | to follow one request across programs |
 | **Audit trail** | `@Audit` on a controller method says what happened; the service attaches the details with `auditDetails`; an interceptor records it after the response | the request never waits for audit, and no service writes audit by hand |
-| **Heartbeats and the deploy check** | worker and jobs report in every 30 s; `GET /api/v1/health/background` fails if either is missing or a queue has no consumer; `scripts/verify-deploy.sh` runs it after a deploy | without these, a missing worker shows no error: emails and timed jobs just stop |
+| **Heartbeats and the deploy check** | queue-worker and scheduler report in every 30 s; `GET /api/v1/health/background` fails if either is missing or a queue has no consumer; `scripts/verify-deploy.sh` runs it after a deploy | without these, a missing worker shows no error: emails and timed jobs just stop |
 | **Metrics and alerts** | each program serves Prometheus metrics on an internal port; alert rules cover the dead-letter queue, stuck outbox, missing programs, errors and slow requests; a Grafana dashboard shows them | to notice problems before users do |
 | **Transaction helper** | one function opens database transactions, retries conflicts and runs follow-up work only after commit | the same safe behaviour everywhere, instead of copies that drift |
 | **Connection budget** | per-service database pool sizes; only the api opens the notification subscriber | three programs share the limits of hosted Supabase, Redis and RabbitMQ plans |
 
 ## 5. Worker versus workflow-worker
 
-The **worker** does quick, independent tasks from RabbitMQ: send an email, create a notification. Each takes milliseconds and does not remember anything afterwards.
+The **queue-worker** does quick, independent tasks from RabbitMQ: send an email, create a notification. Each takes milliseconds and does not remember anything afterwards.
 
 The **workflow-worker** runs long, multi-step processes from Temporal, for example "wait 30 minutes for payment, then check, then cancel and restore stock". Temporal remembers where each process is, across restarts, deploys and waits of days.
 

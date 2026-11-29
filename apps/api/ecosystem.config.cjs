@@ -9,8 +9,8 @@
  *   all     everything in one process (PROCESS_ROLE=all): the DEFAULT when PM2_APP is unset,
  *           and the one-service fallback for hosts that run a single container
  *   api     HTTP + SSE (PROCESS_ROLE=api)
- *   worker  RabbitMQ consumers + outbox relay (PROCESS_ROLE=worker)
- *   jobs    scheduled jobs, exactly one instance (PROCESS_ROLE=jobs)
+ *   queue-worker     RabbitMQ consumers + outbox relay (PROCESS_ROLE=queue-worker)
+ *   scheduler        scheduled jobs, exactly one instance (PROCESS_ROLE=scheduler)
  *   workflow-worker  Temporal workflows and activities (glibc image only)
  *
  * Tunables (all optional):
@@ -68,11 +68,11 @@ module.exports = {
     },
     {
       ...common,
-      name: 'worker',
+      name: 'queue-worker',
       script: 'dist/bootstrap/worker.js',
       exec_mode: 'fork',
       instances: 1,
-      env: { ...common.env, PROCESS_ROLE: 'worker' },
+      env: { ...common.env, PROCESS_ROLE: 'queue-worker' },
     },
     {
       // Temporal workflows and activities. Needs a glibc image (see Dockerfile
@@ -86,11 +86,11 @@ module.exports = {
     },
     {
       ...common,
-      name: 'jobs',
+      name: 'scheduler',
       script: 'dist/bootstrap/worker.js',
       exec_mode: 'fork',
       instances: 1,
-      env: { ...common.env, PROCESS_ROLE: 'jobs' },
+      env: { ...common.env, PROCESS_ROLE: 'scheduler' },
     },
   ],
 };

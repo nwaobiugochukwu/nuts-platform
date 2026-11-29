@@ -84,7 +84,7 @@ describe('VendorFollowConsumer', () => {
   });
 
   it('does not consume in the jobs program', async () => {
-    await withRole('jobs', () => consumer.onModuleInit());
+    await withRole('scheduler', () => consumer.onModuleInit());
     expect(harness.consume).not.toHaveBeenCalled();
   });
 });

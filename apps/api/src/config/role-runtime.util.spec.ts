@@ -2,7 +2,7 @@ import { buildWorkerHealth } from './role-runtime.util';
 
 describe('buildWorkerHealth', () => {
   const base = {
-    role: 'worker' as const,
+    role: 'queue-worker' as const,
     uptimeSeconds: 12,
     startedAt: new Date('2026-11-25T10:00:00.000Z'),
   };
@@ -31,7 +31,7 @@ describe('buildWorkerHealth', () => {
     expect(
       buildWorkerHealth({
         ...base,
-        role: 'jobs',
+        role: 'scheduler',
         brokerRequired: false,
         brokerAvailable: false,
       }),

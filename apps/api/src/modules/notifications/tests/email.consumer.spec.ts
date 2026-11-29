@@ -98,7 +98,7 @@ describe('EmailConsumer', () => {
     );
   });
 
-  it.each(['api', 'jobs'])(
+  it.each(['api', 'scheduler'])(
     'does not consume in the %s program',
     async (role) => {
       await withRole(role, () => consumer.onModuleInit());
@@ -106,7 +106,7 @@ describe('EmailConsumer', () => {
     },
   );
 
-  it.each(['worker', 'all', undefined])(
+  it.each(['queue-worker', 'all', undefined])(
     'consumes in the %s program',
     async (role) => {
       await withRole(role, () => consumer.onModuleInit());

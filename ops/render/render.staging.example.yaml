@@ -11,7 +11,7 @@
 # file never contains it.
 
 envVarGroups:
-  # One group, linked to api + worker + jobs, so shared values cannot drift apart.
+  # One group, linked to api + queue-worker + scheduler, so shared values cannot drift apart.
   - name: nuts-staging-api
     envVars:
       - { key: NODE_ENV, value: production }
@@ -71,9 +71,9 @@ services:
       - { key: DB_CONNECTION_LIMIT, value: "10" }
       # Only the api applies database migrations on start (the default).
 
-  # --- Worker: queue consumers (emails, notifications, analytics, stock, audit) ---
+  # --- Queue worker: queue consumers (emails, notifications, analytics, stock, audit) ---
   - type: worker
-    name: nutsonline-worker
+    name: nutsonline-queue-worker
     runtime: docker
     dockerfilePath: ./apps/api/Dockerfile
     dockerContext: .
@@ -81,13 +81,13 @@ services:
     numInstances: 1
     envVars:
       - fromGroup: nuts-staging-api
-      - { key: PM2_APP, value: worker }
+      - { key: PM2_APP, value: queue-worker }
       - { key: DB_CONNECTION_LIMIT, value: "5" }
       - { key: AUTO_MIGRATE, value: "false" }
 
-  # --- Jobs: scheduled jobs. EXACTLY ONE instance, never more. ---
+  # --- Scheduler: scheduled jobs. EXACTLY ONE instance, never more. ---
   - type: worker
-    name: nutsonline-jobs
+    name: nutsonline-scheduler
     runtime: docker
     dockerfilePath: ./apps/api/Dockerfile
     dockerContext: .
@@ -95,6 +95,6 @@ services:
     numInstances: 1
     envVars:
       - fromGroup: nuts-staging-api
-      - { key: PM2_APP, value: jobs }
+      - { key: PM2_APP, value: scheduler }
       - { key: DB_CONNECTION_LIMIT, value: "3" }
       - { key: AUTO_MIGRATE, value: "false" }

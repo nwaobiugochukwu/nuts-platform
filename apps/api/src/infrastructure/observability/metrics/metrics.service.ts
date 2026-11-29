@@ -214,12 +214,12 @@ export class MetricsService implements OnModuleDestroy {
 
     const background = new Gauge({
       name: 'nuts_background_up',
-      help: '1 when the worker or jobs program has a fresh heartbeat; 0 when it is stale or missing',
+      help: '1 when the queue-worker or scheduler program has a fresh heartbeat; 0 when it is stale or missing',
       labelNames: ['target'],
       registers,
       collect: async () => {
         if (!this.heartbeat) return;
-        for (const target of ['worker', 'jobs'] as const) {
+        for (const target of ['queue-worker', 'scheduler'] as const) {
           const age = await this.heartbeat.age(target);
           background.set({ target }, stateFromAge(age) === 'up' ? 1 : 0);
         }

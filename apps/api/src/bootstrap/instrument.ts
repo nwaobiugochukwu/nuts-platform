@@ -85,7 +85,7 @@ if (dsn) {
   });
 }
 
-// Every program imports this file first, so one call here covers api, worker, jobs and the Temporal worker.
+// Every program imports this file first, so one call here covers api, queue-worker, scheduler and workflow-worker.
 installProcessErrorHandlers({
   program: process.env.PM2_APP_NAME ?? process.env.PROCESS_ROLE ?? 'api',
 });

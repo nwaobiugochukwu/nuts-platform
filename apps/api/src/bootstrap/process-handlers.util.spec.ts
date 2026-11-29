@@ -7,7 +7,7 @@ function setup(
   const target = new EventEmitter();
   const exit = jest.fn();
   installProcessErrorHandlers({
-    program: 'worker',
+    program: 'queue-worker',
     target,
     exit,
     report,
@@ -30,7 +30,7 @@ describe('installProcessErrorHandlers', () => {
     expect(report).toHaveBeenCalledWith(
       expect.objectContaining({ message: 'boom' }),
       {
-        program: 'worker',
+        program: 'queue-worker',
         kind: 'uncaughtException',
       },
     );
@@ -46,7 +46,7 @@ describe('installProcessErrorHandlers', () => {
 
     expect(report).toHaveBeenCalledWith(
       expect.objectContaining({ message: 'plain string' }),
-      { program: 'worker', kind: 'unhandledRejection' },
+      { program: 'queue-worker', kind: 'unhandledRejection' },
     );
     expect(exit).toHaveBeenCalledWith(1);
   });

@@ -4,7 +4,7 @@ Date: 2026-11-28. Every scheduled task in the API, what it does, whether it shou
 
 **Rule used:** a cron is right for housekeeping that is fine running late and is safe to repeat (deleting old rows). Work that belongs to one business object and has a deadline (expire *this* order after 30 minutes, remind *this* cart after 2 hours, publish *this* announcement at 09:00) is a timer for that object: a delayed event or, better, a Temporal timer, because it needs to survive restarts, be visible per object, and be cancelled when the object changes.
 
-All tasks run in the `jobs` role (one instance) and every one now holds a distributed lock, so a second instance, or `all` next to `jobs`, cannot run them twice.
+All tasks run in the `scheduler` role (one instance) and every one now holds a distributed lock, so a second instance, or `all` next to `scheduler`, cannot run them twice.
 
 ## Stay as they are: plain housekeeping
 
@@ -42,4 +42,4 @@ All tasks run in the `jobs` role (one instance) and every one now holds a distri
 
 ## Verified, no change needed: announcement delivery (finding E12)
 
-`deliver` in the announcements service sends in chunks of 200 recipients, walking users by id (no offset scan), and stamps a lease after each chunk. A scheduled announcement is claimed with a conditional update (`SCHEDULED` to `PUBLISHING`), so two instances cannot both take it; if the process dies mid-delivery the 15-minute lease expires and the next minute's run takes it over and continues. Each recipient's notification has the key `announcement:<id>:<role>:<recipient>`, so repeating a chunk creates nothing twice. It runs in the `jobs` role, not through the queue, and that is enough: it is chunked, resumable, exclusive and idempotent.
+`deliver` in the announcements service sends in chunks of 200 recipients, walking users by id (no offset scan), and stamps a lease after each chunk. A scheduled announcement is claimed with a conditional update (`SCHEDULED` to `PUBLISHING`), so two instances cannot both take it; if the process dies mid-delivery the 15-minute lease expires and the next minute's run takes it over and continues. Each recipient's notification has the key `announcement:<id>:<role>:<recipient>`, so repeating a chunk creates nothing twice. It runs in the `scheduler` role, not through the queue, and that is enough: it is chunked, resumable, exclusive and idempotent.

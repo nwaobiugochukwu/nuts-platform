@@ -109,8 +109,8 @@ Outbox delivery is at least once, so inbox persistence uses deduplication. Consu
 
 ## Operational notes: programs, tracing and recovery
 
-- **Which program does what.** Queue consumers run only in the `worker` program (or in `all`); the `api` serves requests and the live notification streams; scheduled jobs run only in `jobs`. They share Redis, RabbitMQ and PostgreSQL and never call each other. See [How the system works](../architecture/how-it-works.md).
-- **Live notifications across programs.** A notification created by the worker is published through Redis; only the `api` holds the subscriber that feeds open browser streams, so the worker and jobs hold one fewer Redis connection.
+- **Which program does what.** Queue consumers run only in the `queue-worker` program (or in `all`); the `api` serves requests and the live notification streams; scheduled jobs run only in `jobs`. They share Redis, RabbitMQ and PostgreSQL and never call each other. See [How the system works](../architecture/how-it-works.md).
+- **Live notifications across programs.** A notification created by the worker is published through Redis; only the `api` holds the subscriber that feeds open browser streams, so the queue-worker and scheduler hold one fewer Redis connection.
 - **Tracing.** The request id travels with every outbox event and queue message (`x-request-id` header) and appears in worker logs, so one order can be followed from the request to its email.
 - **Recovery.** Failed messages land in the dead-letter queue; `npm run dlq -- list | replay | purge` inspects and replays them (original routing key, acknowledged after broker confirmation, at most three replays unless forced, bodies shown redacted). An alert fires when the queue is not empty, and `GET /api/v1/health/background` plus `scripts/verify-deploy.sh` report a worker that is not running.
 

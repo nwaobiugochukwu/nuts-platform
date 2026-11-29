@@ -9,8 +9,8 @@ The architecture stays a modular monolith. One image runs as separate roles, and
 | Role | Entry point | Starts | Health | Metrics | May have replicas? |
 |---|---|---|---|---|---|
 | api | `main.ts` | HTTP, SSE | `:3001/api/v1/health` (liveness), `/health/ready` (database and Redis) | 9464 | Yes |
-| worker | `bootstrap/worker.ts` | RabbitMQ consumers, outbox relay | `:3002/health` (heartbeat plus broker state) | 9465 | Yes, with the caveats in section 3 |
-| jobs | `bootstrap/worker.ts` | every scheduled job | `:3003/health` | 9466 | **No**, exactly one |
+| queue-worker | `bootstrap/worker.ts` | RabbitMQ consumers, outbox relay | `:3002/health` (heartbeat plus broker state) | 9465 | Yes, with the caveats in section 3 |
+| scheduler | `bootstrap/worker.ts` | every scheduled job | `:3003/health` | 9466 | **No**, exactly one |
 | workflow-worker | `bootstrap/workflow-worker.ts` | Temporal workflows and activities | `:3004/health` | 9467 | Yes (Temporal supports it), dev only today |
 | all | `main.ts` | everything in one process | api health | 9464 | No (it includes crons) |
 
@@ -20,7 +20,7 @@ The architecture stays a modular monolith. One image runs as separate roles, and
 
 ## 2. Already correct (keep)
 
-- Roles are separate processes from one image, started by `PROCESS_ROLE`; non-jobs roles stop their crons (`stopCronsUnlessJobsRole`).
+- Roles are separate processes from one image, started by `PROCESS_ROLE`; non-scheduler roles stop their crons (`stopCronsUnlessSchedulerRole`).
 - Statelessness: no in-memory session or shared state was found. The `Map`s in services are local to one request. Authentication is a token plus a database refresh session. Rate limiting is in Redis (`RedisThrottlerStorage`, with a bounded in-memory fallback). Live notifications fan out through a Redis subscriber. Images go to Cloudinary, not local disk.
 - Outbox: rows are claimed with `FOR UPDATE SKIP LOCKED`, so two relays cannot take the same row; stale claims are reclaimed after 5 minutes.
 - RabbitMQ: durable queues, persistent messages, a confirm channel with a publisher buffer, manual acknowledgements, a dead-letter queue, reconnect with backoff, and re-binding of consumers after reconnect.
@@ -38,12 +38,12 @@ Severity is judged against what happens when you scale a role or when a dependen
 
 | ID | Finding | Evidence | Why it matters | Fix lands in |
 |---|---|---|---|---|
-| I1 | Production compose services cannot be scaled: `api-prod`, `worker-prod` and `jobs-prod` set `container_name`, which makes `docker compose up --scale` fail. nginx names a single upstream (`server api-prod:3001`) and resolves it once at start, so new api replicas would not receive traffic until nginx reloads. | `docker/docker-compose.yml` lines 174, 221, 260; `nginx/nginx.conf` 40–43 | You cannot scale the api or worker independently without editing files. | Phase 7 (scaling recipe), small |
+| I1 | (Partly resolved: `container_name` is no longer set on any service, and nginx now resolves the `api` and `web` network aliases; the single-upstream reload issue remains.) Production compose services could not be scaled: `api-prod`, `queue-worker-prod` and `scheduler-prod` set `container_name`, which made `docker compose up --scale` fail. nginx names a single upstream (`server api:3001`) and resolves it once at start, so new api replicas would not receive traffic until nginx reloads. | `docker/docker-compose.yml` lines 174, 221, 260; `nginx/nginx.conf` 40–43 | You cannot scale the api or worker independently without editing files. | Phase 7 (scaling recipe), small |
 | I2 | Four scheduled jobs had no lock at all: low-stock, abandoned-cart reminders, vendor weekly summary (each checks an "already sent" key, then sends: read-then-write, so two instances both send) and the refund reconciler (its per-refund claim is not exclusive, so two instances both ask Paystack). **Correction to the first version of this audit:** five other jobs have their own hand-written Redis locks and the announcements publisher uses a database lease, so they were already protected, only inconsistently (audit H15). | Unlocked jobs listed above; hand-written locks in `notification-retention`, `wishlist-alerts`, `unpaid-orders`, `recommendation-events-retention`, `analytics-event-retention` | A second jobs container, or `all` running next to `jobs`, would send duplicate customer emails and duplicate Paystack calls. | Phase 4 (4.3), **done**: the four jobs use `runWithCronLock`; the hand-written locks stay as they are, and new jobs use the shared helper |
 | I3 | Worker shutdown does not drain. On SIGTERM the worker closes the health and metrics servers, and the RabbitMQ service then closes the channel straight away: consumers are not cancelled first and in-flight handlers are not awaited, so their acknowledgements fail and the broker redelivers. | `worker.ts` 66–72, `rabbitmq.service.ts` 59–66 and 298 | Every deploy or scale-down redelivers up to 10 messages per replica. Without idempotent consumers (R8, still open) that means duplicate emails and double side effects. | Phase 4 (4.6, 4.9) |
 | I4 | Docker's stop timeout does not match PM2's. PM2 allows 30 s to drain (`PM2_KILL_TIMEOUT_MS`), but no `stop_grace_period` is set in compose, so Docker's 10 s default kills the container first. | `ecosystem.config.cjs` line 32; no `stop_grace_period` in `docker/docker-compose.yml` | Graceful shutdown is cut short on every compose deploy. | Phase 7 (one line per service), verify in 7.4 |
 | I5 | The inventory consumer reads stock, computes the new value and writes it (read, modify, write) instead of an atomic increment. With more than one worker replica, or prefetch 10 on one, two adjustments to one product can overwrite each other. | `inventory.consumer.ts` 43–57 (audit R21) | Lost stock updates under concurrency. | Phase 4 (4.10) |
-| I6 | Database connection budget is not enforced per role. One `env_file` and one default pool (15) apply to every service, so api, worker and jobs each may open up to 15 connections, 45 for one set, multiplied by every replica. The advice for api 10, worker 5, jobs 3 exists only as a comment. | `prisma.service.ts` 101; `.env.example` 150–158; no `DB_CONNECTION_LIMIT` in the production services | Scaling replicas can exhaust the database (or the Supabase pooler) before it exhausts CPU. | Phase 7 (set per service, add the formula and a startup warning) |
+| I6 | Database connection budget is not enforced per role. One `env_file` and one default pool (15) apply to every service, so api, queue-worker and scheduler each may open up to 15 connections, 45 for one set, multiplied by every replica. The advice for api 10, worker 5, jobs 3 exists only as a comment. | `prisma.service.ts` 101; `.env.example` 150–158; no `DB_CONNECTION_LIMIT` in the production services | Scaling replicas can exhaust the database (or the Supabase pooler) before it exhausts CPU. | Phase 7 (set per service, add the formula and a startup warning) |
 
 ### Medium
 
@@ -62,7 +62,7 @@ Severity is judged against what happens when you scale a role or when a dependen
 
 | ID | Finding | Fix lands in |
 |---|---|---|
-| I15 | The compose file mixes the dev and production profiles with a shared `nuts_api` name (production `api-prod` and the dev api). Fine for now, but another reason to remove `container_name` (I1). | Phase 7 |
+| I15 | The compose file mixes the dev and production profiles with a shared `nuts_api` container name (production `api-prod` and the dev api). Resolved: no service sets `container_name` any more (see "Naming" in processes-and-monitoring.md). | Phase 7 |
 | I16 | The worker health port and the metrics port are different servers per role. Keep, but document one table of ports (this document's section 1). | done here |
 
 ## 4. Capacity formulas (no test evidence yet)
@@ -124,7 +124,7 @@ Never against staging or production data. Manual scripted drills, not part of CI
 
 ## 8. Answers to your direct questions
 
-- **Can API, worker and jobs scale independently?** The code allows it for the api and worker (stateless, queue competing consumers, SKIP LOCKED outbox). The deployment files do not yet (I1, I6), and jobs must never be scaled (I2 protects against a mistake).
+- **Can API, queue-worker and scheduler scale independently?** The code allows it for the api and worker (stateless, queue competing consumers, SKIP LOCKED outbox). The deployment files do not yet (I1, I6), and jobs must never be scaled (I2 protects against a mistake).
 - **What assumptions block scale today?** `container_name` and the single nginx upstream (I1), per-role pool sizes not set (I6), no drain on shutdown (I3, I4), unlocked crons if two jobs run (I2), the read-modify-write inventory consumer (I5).
 - **Do PM2, Docker and the app overlap?** PM2 restarts a crashed process with backoff and a graceful memory restart; Docker restarts the container if PM2 gives up, runs health checks and limits resources; the app handles drain and readiness. Keep all three; align the timeouts (I4).
 - **Microservices?** Not needed. Nothing found requires splitting the code.

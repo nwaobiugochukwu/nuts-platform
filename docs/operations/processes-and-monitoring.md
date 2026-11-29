@@ -1,18 +1,41 @@
 # Processes, health and monitoring
 
-The API image runs as three independent roles. Each role is its own container and runs under PM2 (`pm2-runtime`), so a crash in one does not stop the others. Design and rationale: [ADR 0003](../architecture/adr/0003-process-model-audit-pipeline-and-durable-workflows.md) and the [platform reliability plan](../architecture/platform-reliability-plan.md).
+The API image runs as independent roles (api, queue-worker, scheduler, plus the workflow-worker on its own image). Each role is its own container and runs under PM2 (`pm2-runtime`), so a crash in one does not stop the others. Design and rationale: [ADR 0003](../architecture/adr/0003-process-model-audit-pipeline-and-durable-workflows.md) and the [platform reliability plan](../architecture/platform-reliability-plan.md).
 
 ## Roles
 
 | Role | Compose service | Starts | Health | Metrics port |
 |---|---|---|---|---|
 | `api` | `api-prod` | HTTP, SSE | `GET :3001/api/v1/health` (liveness), `/api/v1/health/ready` | 9464 |
-| `worker` | `worker-prod` | RabbitMQ consumers, outbox relay sweep | `GET :3002/health` | 9464 |
-| `jobs` | `jobs-prod` | Scheduled (cron) jobs. **Run exactly one.** | `GET :3003/health` | 9464 |
+| `queue-worker` | `queue-worker-prod` | RabbitMQ consumers, outbox relay sweep | `GET :3002/health` | 9464 |
+| `scheduler` | `scheduler-prod` | Scheduled (cron) jobs. **Run exactly one.** | `GET :3003/health` | 9464 |
+| `workflow-worker` | `workflow-worker-prod` (profile `workflow`) | Temporal workflows and activities | `GET :3004/health` | 9465 |
 
-Under PM2 (every container) the program is chosen by **`PM2_APP`**: `all`, `api`, `worker` or `jobs`. The PM2 file then sets `PROCESS_ROLE` itself, so setting `PROCESS_ROLE` in an environment has no effect there; it only matters when PM2 is disabled. **`PM2_APP` defaults to `all`** (everything in one process, exactly as before the split), so a service nobody has configured keeps working; split environments set it explicitly on each service.
+In local development the same programs are the Compose services `api`, `queue-worker`, `scheduler`, `workflow-worker` and `web` (no `-prod` suffix: the suffix exists only because the dev and production variants share one compose file, where service keys must be unique).
 
-**Deploy order matters.** Crons and queue consumers run only in `worker-prod` and `jobs-prod`. The repository does not deploy to a host, so the host's compose file must contain all three services before `api-prod` moves to the `api` role; otherwise nothing consumes queues or runs jobs. To run everything in one container temporarily, set `PM2_APP=all` on `api-prod` (this is also the default).
+## Naming
+
+One name per component, used identically everywhere: the Compose service, the PM2 program, the `PROCESS_ROLE` value, the image, the per-program env vars (`QUEUE_WORKER_HEALTH_PORT`, `SCHEDULER_METRICS_PORT`), the `npm run dev:<name>` script, dashboards and docs.
+
+| Component | Name | What it does |
+|---|---|---|
+| HTTP | `api` | requests, login, checkout, live notifications |
+| Queue consumer | `queue-worker` | consumes RabbitMQ, runs the outbox relay |
+| Workflow engine worker | `workflow-worker` | runs Temporal workflows and activities |
+| Scheduler | `scheduler` | cron-style scheduled jobs (exactly one) |
+| Frontend | `web` | Next.js app |
+| Data and tools | `postgres`, `redis`, `rabbitmq`, `temporal`, `prometheus`, `grafana` | |
+
+Rules:
+
+1. Names say what the thing does; never a bare `worker` or `jobs`.
+2. The environment lives in the Compose **project name** (`nuts-dev`; use `-p nuts-staging` for staging), not in every container. Containers are therefore called `<project>-<service>-<n>`, for example `nuts-dev-api-1`.
+3. No hardcoded `container_name`, so a service can be scaled (`docker compose up --scale queue-worker=3`). Use `docker compose exec <service> ...` instead of `docker exec <container>`.
+4. Images are `nuts/<component>:<tag>`: `nuts/api:dev` (reused by `queue-worker` and `scheduler`), `nuts/api-workflow:dev` (the Debian build the Temporal worker needs), `nuts/web:dev`. Local production-profile builds use the tag `local`; releases should be tagged with the git SHA, never `latest`.
+5. Volumes keep fixed names (`nuts_dev_postgres_data`, ...) so changing the project name never touches data.
+Under PM2 (every container) the program is chosen by **`PM2_APP`**: `all`, `api`, `queue-worker`, `scheduler` or `workflow-worker`. The PM2 file then sets `PROCESS_ROLE` itself, so setting `PROCESS_ROLE` in an environment has no effect there; it only matters when PM2 is disabled. **`PM2_APP` defaults to `all`** (everything in one process, exactly as before the split), so a service nobody has configured keeps working; split environments set it explicitly on each service.
+
+**Deploy order matters.** Crons and queue consumers run only in `queue-worker-prod` and `scheduler-prod`. The repository does not deploy to a host, so the host's compose file must contain all three services before `api-prod` moves to the `api` role; otherwise nothing consumes queues or runs jobs. To run everything in one container temporarily, set `PM2_APP=all` on `api-prod` (this is also the default).
 
 **Rollback:** set `PM2_ENABLED=false` to start one plain Node process instead of PM2 (the role then comes from `PROCESS_ROLE`, default `all`).
 
@@ -40,14 +63,14 @@ Alert rules are in [`ops/prometheus/alerts.yml`](../../ops/prometheus/alerts.yml
 ## Common checks
 
 - Is the pipeline healthy? `nuts_outbox_oldest_pending_age_seconds` near 0 and `nuts_rabbitmq_queue_messages{queue="q.nuts.dlq"}` equal to 0.
-- A queue is not draining: confirm `worker-prod` is up (`curl :3002/health` inside the network) and the queue's consumer count is above 0.
-- Scheduled jobs did not run: confirm `jobs-prod` is up; its logs show each job. Never start a second `jobs` container.
+- A queue is not draining: confirm `queue-worker-prod` is up (`curl :3002/health` inside the network) and the queue's consumer count is above 0.
+- Scheduled jobs did not run: confirm `scheduler-prod` is up; its logs show each job. Never start a second `scheduler` container.
 
 ## Silent failures: heartbeats and `verify-deploy`
 
-If the worker or jobs program is not running, nothing errors: queued emails, notifications and scheduled jobs simply stop. To make that loud:
+If the queue-worker or scheduler program is not running, nothing errors: queued emails, notifications and scheduled jobs simply stop. To make that loud:
 
-- The worker and jobs programs write a heartbeat to Redis every 30 s (`nuts:heartbeat:worker`, `nuts:heartbeat:jobs`); a program that is `all` writes both.
+- The queue-worker and scheduler programs write a heartbeat to Redis every 30 s (`nuts:heartbeat:queue-worker`, `nuts:heartbeat:scheduler`); a program that is `all` writes both.
 - `GET /api/v1/health/background` returns 503 with a plain-language explanation if a heartbeat is stale or missing, or if any work queue has no consumer (the queue for workflows is ignored while Temporal is disabled). It is **not** used as a container health check, so a missing worker never takes the API out of rotation.
 - `scripts/verify-deploy.sh <base-url>` runs the three health checks and exits non-zero on any failure. Run it after every deploy.
 - The API logs an error 90 s after starting if the programs it relies on are missing.

@@ -14,7 +14,7 @@ import { RABBITMQ_QUEUES } from '../../messaging/rabbitmq/rabbitmq.constants';
 import { readWorkflowConfig } from '../../workflows/workflow.config';
 
 /** The background programs whose absence would otherwise go unnoticed. */
-export type BackgroundTarget = 'worker' | 'jobs';
+export type BackgroundTarget = 'queue-worker' | 'scheduler';
 
 export const HEARTBEAT_INTERVAL_MS = 30_000;
 export const HEARTBEAT_TTL_SECONDS = 120;
@@ -30,8 +30,8 @@ export function heartbeatTargets(
   env: NodeJS.ProcessEnv = process.env,
 ): BackgroundTarget[] {
   const targets: BackgroundTarget[] = [];
-  if (roleCan('consumers', env)) targets.push('worker');
-  if (roleCan('crons', env)) targets.push('jobs');
+  if (roleCan('consumers', env)) targets.push('queue-worker');
+  if (roleCan('crons', env)) targets.push('scheduler');
   return targets;
 }
 
@@ -65,13 +65,13 @@ export function evaluateBackground(input: {
   ignoreQueues?: readonly string[];
 }): BackgroundStatus {
   const heartbeats = {
-    worker: {
-      state: stateFromAge(input.ages.worker),
-      ageSeconds: input.ages.worker,
+    'queue-worker': {
+      state: stateFromAge(input.ages['queue-worker']),
+      ageSeconds: input.ages['queue-worker'],
     },
-    jobs: {
-      state: stateFromAge(input.ages.jobs),
-      ageSeconds: input.ages.jobs,
+    scheduler: {
+      state: stateFromAge(input.ages.scheduler),
+      ageSeconds: input.ages.scheduler,
     },
   };
   const queuesWithoutConsumers = (input.queueStats ?? [])
@@ -84,14 +84,14 @@ export function evaluateBackground(input: {
     .map((stat) => stat.queue);
 
   const problems: string[] = [];
-  if (heartbeats.worker.state !== 'up') {
+  if (heartbeats['queue-worker'].state !== 'up') {
     problems.push(
-      `worker is ${heartbeats.worker.state}: emails, notifications and other queued work are not being processed`,
+      `queue-worker is ${heartbeats['queue-worker'].state}: emails, notifications and other queued work are not being processed`,
     );
   }
-  if (heartbeats.jobs.state !== 'up') {
+  if (heartbeats.scheduler.state !== 'up') {
     problems.push(
-      `jobs is ${heartbeats.jobs.state}: scheduled jobs (unpaid-order cancellation, reminders, cleanups) are not running`,
+      `scheduler is ${heartbeats.scheduler.state}: scheduled jobs (unpaid-order cancellation, reminders, cleanups) are not running`,
     );
   }
   if (queuesWithoutConsumers.length > 0) {
@@ -106,7 +106,7 @@ export function evaluateBackground(input: {
 }
 
 /**
- * Makes the worker and jobs programs observable. Each sends a heartbeat to
+ * Makes the queue-worker and scheduler programs observable. Each sends a heartbeat to
  * Redis every 30 s; any process can read them. This turns "nothing shows an
  * error" into a visible failure (health endpoint, metric, alert, startup log).
  */
@@ -177,13 +177,13 @@ export class HeartbeatService
   }
 
   async status(): Promise<BackgroundStatus> {
-    const [worker, jobs, queueStats] = await Promise.all([
-      this.age('worker'),
-      this.age('jobs'),
+    const [queueWorker, scheduler, queueStats] = await Promise.all([
+      this.age('queue-worker'),
+      this.age('scheduler'),
       this.rabbitmq ? this.rabbitmq.getQueueStats() : Promise.resolve([]),
     ]);
     return evaluateBackground({
-      ages: { worker, jobs },
+      ages: { 'queue-worker': queueWorker, scheduler },
       queueStats: this.rabbitmq?.isAvailable() ? queueStats : null,
       // The workflow-start consumer only runs when Temporal is enabled.
       ignoreQueues: readWorkflowConfig().enabled
@@ -197,7 +197,7 @@ export class HeartbeatService
     if (status.ok) return;
     this.logger.error(
       `Background programs are not running: ${status.problems.join('; ')}. ` +
-        'Start worker and jobs (docker compose --profile <env> up -d), or set PROCESS_ROLE=all on the api.',
+        'Start queue-worker and scheduler (docker compose --profile <env> up -d), or set PROCESS_ROLE=all on the api.',
     );
   }
 

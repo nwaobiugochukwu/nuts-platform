@@ -389,7 +389,7 @@
       "id": 8,
       "type": "timeseries",
       "title": "Consumers, by queue",
-      "description": "A queue at 0 has nobody consuming it (is the worker role running?).",
+      "description": "A queue at 0 has nobody consuming it (is the queue-worker role running?).",
       "datasource": {
         "type": "prometheus",
         "uid": "${DS_PROMETHEUS}"

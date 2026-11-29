@@ -341,7 +341,7 @@ describe('TrackingConsumer', () => {
     });
 
     it('consumes the analytics queue in the worker', async () => {
-      await withRole('worker', () => consumer.onModuleInit());
+      await withRole('queue-worker', () => consumer.onModuleInit());
 
       expect(harness.consumers).toHaveLength(1);
     });
