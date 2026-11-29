@@ -233,6 +233,7 @@ jobs:
       matrix:
         include:
           - { image: api, file: apps/api/Dockerfile, target: dev }
+          - { image: api, file: apps/api/Dockerfile, target: dev-workflow }
           - { image: api, file: apps/api/Dockerfile, target: runner }
           - { image: api, file: apps/api/Dockerfile, target: runner-workflow }
           - { image: web, file: apps/web/Dockerfile, target: dev }

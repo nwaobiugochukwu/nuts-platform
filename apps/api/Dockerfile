@@ -1,6 +1,6 @@
 # ==============================================================================
 # Multi-stage Dockerfile — NestJS API (Monorepo)
-# Stages: builder → dev | runner (prod, Alpine) ; builder-glibc → runner-workflow (Temporal worker, Debian)
+# Stages: builder → dev | runner (prod, Alpine) ; dev-workflow (Temporal worker, dev, Debian) ; builder-glibc → runner-workflow (Temporal worker, Debian)
 # ==============================================================================
 
 # ─── Stage 1: Builder ─────────────────────────────────────────────────────────
@@ -56,6 +56,37 @@ WORKDIR /app/apps/api
 ENV NODE_ENV=development
 ENV PORT=3001
 EXPOSE 3001
+
+CMD ["npm", "run", "dev"]
+
+# ─── Stage 2a: Dev (glibc) for the Temporal worker ────────────────────────────
+# Same as `dev` but on Debian: the Temporal native core has no musl build, so the
+# workflow-worker cannot run on the Alpine `dev` image.
+FROM node:22-bookworm-slim AS dev-workflow
+
+WORKDIR /app
+
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends python3 make g++ openssl curl ca-certificates \
+  && rm -rf /var/lib/apt/lists/*
+
+COPY package*.json ./
+COPY apps/api/package.json ./apps/api/
+COPY packages/database/package.json ./packages/database/
+COPY tsconfig.base.json tsconfig.node.json ./
+COPY scripts/postinstall.js ./scripts/postinstall.js
+
+RUN npm ci
+
+COPY packages/database ./packages/database
+RUN npm run db:generate --workspace=@nuts/database
+
+COPY packages ./packages
+COPY apps/api ./apps/api
+
+WORKDIR /app/apps/api
+ENV NODE_ENV=development
+EXPOSE 3005
 
 CMD ["npm", "run", "dev"]
 

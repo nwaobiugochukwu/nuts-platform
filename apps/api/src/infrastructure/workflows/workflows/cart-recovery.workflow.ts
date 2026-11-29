@@ -5,7 +5,12 @@ import {
   sleep,
   condition,
 } from '@temporalio/workflow';
-import type { CartRecoveryActivities } from '../activities/cart-recovery.activities';
+
+/** The activities this workflow calls; implemented in modules/cart/activities. */
+export interface CartRecoveryActivityContract {
+  isCartAbandoned(cartId: string): Promise<boolean>;
+  sendAbandonedCartReminder(cartId: string, userId: string): Promise<void>;
+}
 
 export interface CartRecoveryInput {
   cartId: string;
@@ -21,7 +26,7 @@ export const cartActivitySignal =
 export const cartClosedSignal = defineSignal('cartClosed');
 
 const { sendAbandonedCartReminder, isCartAbandoned } =
-  proxyActivities<CartRecoveryActivities>({
+  proxyActivities<CartRecoveryActivityContract>({
     startToCloseTimeout: '30 seconds',
     retry: {
       maximumAttempts: 3,

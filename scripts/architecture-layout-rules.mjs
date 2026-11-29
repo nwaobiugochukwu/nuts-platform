@@ -27,7 +27,7 @@ export const NO_KIND_FILES = new Set([
 export const MODULE_FOLDERS = new Set([
   "controllers", "services", "dto", "consumers", "events", "jobs", "listeners", "guards", "decorators",
   "interceptors", "strategies", "middleware", "templates", "constants", "types", "utils", "mappers", "pipes",
-  "throttler", "tests",
+  "throttler", "activities", "tests",
 ]);
 
 const KEBAB = /^[a-z0-9]+(-[a-z0-9]+)*$/;

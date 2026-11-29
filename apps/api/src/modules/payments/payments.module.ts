@@ -34,6 +34,6 @@ import { WebhookInboxService } from './services/webhook-inbox.service';
     PaymentWebhookConsumer,
     OrderConfirmationEmailConsumer,
   ],
-  exports: [PaymentsService],
+  exports: [PaymentsService, PaymentRefundsService],
 })
 export class PaymentsModule {}

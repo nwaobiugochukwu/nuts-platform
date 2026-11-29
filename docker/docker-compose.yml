@@ -44,6 +44,8 @@ x-api-dev-env: &api-dev-env
   NODE_ENV: development
   SWAGGER_ENABLED: "true"
   RABBITMQ_ENABLED: "true"
+  # Containers reach Temporal by service name; the env file's localhost is for host-run programs.
+  TEMPORAL_ADDRESS: temporal:7233
   RABBITMQ_URL: amqp://nuts:nuts_local_dev@host.docker.internal:5672
   # Postgres/Redis run from docker-compose.db.yml and publish ports on the host.
   # Inside a container "localhost" is the container itself, so the values in
@@ -79,7 +81,7 @@ services:
     <<: *api-dev-common
     build:
       context: ..
-      dockerfile: ../apps/api/Dockerfile
+      dockerfile: apps/api/Dockerfile
       target: dev
     image: nuts-api-dev:latest
     container_name: nuts_api
@@ -153,8 +155,11 @@ services:
 
   workflow-worker:
     <<: *api-dev-common
-    image: nuts-api-dev:latest
-    pull_policy: never
+    build:
+      context: ..
+      dockerfile: apps/api/Dockerfile
+      target: dev-workflow
+    image: nuts-api-dev-workflow:latest
     container_name: nuts_workflow_worker_dev
     ports:
       - "3005:3005"
@@ -164,7 +169,6 @@ services:
       DEV_LABEL: workflow-worker
       HEALTH_PORT: "3005"
       TEMPORAL_ENABLED: "true"
-      TEMPORAL_ADDRESS: "temporal:7233"
       TEMPORAL_NAMESPACE: "nuts-dev"
     depends_on:
       temporal:
@@ -185,7 +189,7 @@ services:
   api-migrate:
     build:
       context: ..
-      dockerfile: ../apps/api/Dockerfile
+      dockerfile: apps/api/Dockerfile
       target: runner
     image: nuts-api:latest
     container_name: nuts_api_migrate
@@ -205,7 +209,7 @@ services:
   api-prod:
     build:
       context: ..
-      dockerfile: ../apps/api/Dockerfile
+      dockerfile: apps/api/Dockerfile
       target: runner
     image: nuts-api:latest
     container_name: nuts_api
@@ -335,7 +339,7 @@ services:
   workflow-worker-prod:
     build:
       context: ..
-      dockerfile: ../apps/api/Dockerfile
+      dockerfile: apps/api/Dockerfile
       target: runner-workflow
     image: nuts-api-workflow:latest
     container_name: nuts_workflow_worker
@@ -407,7 +411,7 @@ services:
   client:
     build:
       context: ..
-      dockerfile: ../apps/web/Dockerfile
+      dockerfile: apps/web/Dockerfile
       target: dev
     container_name: nuts_client
     restart: unless-stopped
@@ -440,7 +444,7 @@ services:
   client-prod:
     build:
       context: ..
-      dockerfile: ../apps/web/Dockerfile
+      dockerfile: apps/web/Dockerfile
       target: runner
       args:
         INTERNAL_API_URL: ${INTERNAL_API_URL:-http://api:3001}

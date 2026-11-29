@@ -1,5 +1,9 @@
 import { proxyActivities, sleep } from '@temporalio/workflow';
-import type { AnnouncementPublishActivities } from '../activities/announcement-publish.activities';
+
+/** The activities this workflow calls; implemented in modules/announcements/activities. */
+export interface AnnouncementPublishActivityContract {
+  publishAnnouncement(announcementId: string): Promise<void>;
+}
 
 export interface AnnouncementPublishInput {
   announcementId: string;
@@ -7,15 +11,16 @@ export interface AnnouncementPublishInput {
   scheduledAtMs: number;
 }
 
-const { publishAnnouncement } = proxyActivities<AnnouncementPublishActivities>({
-  // Delivery fans out to every user/vendor in batches; allow up to 15 minutes.
-  startToCloseTimeout: '15 minutes',
-  retry: {
-    maximumAttempts: 3,
-    initialInterval: '30 seconds',
-    backoffCoefficient: 2,
-  },
-});
+const { publishAnnouncement } =
+  proxyActivities<AnnouncementPublishActivityContract>({
+    // Delivery fans out to every user/vendor in batches; allow up to 15 minutes.
+    startToCloseTimeout: '15 minutes',
+    retry: {
+      maximumAttempts: 3,
+      initialInterval: '30 seconds',
+      backoffCoefficient: 2,
+    },
+  });
 
 /**
  * W6 — Announcement publish.

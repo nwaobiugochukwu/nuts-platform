@@ -1,9 +1,9 @@
-import type { SampleActivities } from './sample.activities';
-import type { OrderPaymentExpiryActivities } from './order-payment-expiry.activities';
-import type { RefundReconcileActivities } from './refund-reconcile.activities';
-import type { AnnouncementPublishActivities } from './announcement-publish.activities';
-import type { CartRecoveryActivities } from './cart-recovery.activities';
-import type { AccountDeletionActivities } from './account-deletion.activities';
+import type { SampleActivities } from '@api/infrastructure/workflows/activities/sample.activities';
+import type { OrderPaymentExpiryActivities } from '@api/modules/orders/activities/order-payment-expiry.activities';
+import type { RefundReconcileActivities } from '@api/modules/payments/activities/refund-reconcile.activities';
+import type { AnnouncementPublishActivities } from '@api/modules/announcements/activities/announcement-publish.activities';
+import type { CartRecoveryActivities } from '@api/modules/cart/activities/cart-recovery.activities';
+import type { AccountDeletionActivities } from '@api/modules/users/activities/account-deletion.activities';
 
 /**
  * The activity implementations a worker serves, keyed by the names workflows

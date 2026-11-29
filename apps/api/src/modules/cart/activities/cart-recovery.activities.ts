@@ -1,3 +1,4 @@
+import type { CartRecoveryActivityContract } from '@api/infrastructure/workflows/workflows/cart-recovery.workflow';
 import { Injectable, Logger } from '@nestjs/common';
 import { ROLE } from '@prisma/client';
 import { NotificationPriority, NotificationType } from '@prisma/client';
@@ -7,7 +8,7 @@ import { RABBITMQ_QUEUES } from '@api/infrastructure/messaging/rabbitmq/rabbitmq
 import { EmailTemplatesService } from '@api/infrastructure/mail/email-templates.service';
 
 @Injectable()
-export class CartRecoveryActivities {
+export class CartRecoveryActivities implements CartRecoveryActivityContract {
   private readonly logger = new Logger(CartRecoveryActivities.name);
 
   constructor(

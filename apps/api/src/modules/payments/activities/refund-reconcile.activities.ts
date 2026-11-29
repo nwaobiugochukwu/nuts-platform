@@ -1,8 +1,9 @@
+import type { RefundReconcileActivityContract } from '@api/infrastructure/workflows/workflows/refund-reconcile.workflow';
 import { Injectable, Logger } from '@nestjs/common';
 import { PaymentRefundsService } from '@api/modules/payments/services/payment-refunds.service';
 
 @Injectable()
-export class RefundReconcileActivities {
+export class RefundReconcileActivities implements RefundReconcileActivityContract {
   private readonly logger = new Logger(RefundReconcileActivities.name);
 
   constructor(private readonly refunds: PaymentRefundsService) {}
@@ -19,11 +20,10 @@ export class RefundReconcileActivities {
    * Called when the attempt limit is reached: logs a stall alert for operator review.
    * Returns true so the workflow exits.
    */
-  // eslint-disable-next-line @typescript-eslint/require-await
-  async isRefundTerminal(refundId: string): Promise<boolean> {
+  isRefundTerminal(refundId: string): Promise<boolean> {
     this.logger.error(
       `Refund ${refundId} reached the automatic reconciliation limit (25 attempts) and needs operator review.`,
     );
-    return true;
+    return Promise.resolve(true);
   }
 }

@@ -82,7 +82,7 @@ module.exports = {
       script: 'dist/bootstrap/workflow-worker.js',
       exec_mode: 'fork',
       instances: 1,
-      env: { ...common.env },
+      env: { ...common.env, PROCESS_ROLE: 'workflow-worker' },
     },
     {
       ...common,

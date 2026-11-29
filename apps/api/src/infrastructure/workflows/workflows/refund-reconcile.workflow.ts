@@ -1,12 +1,17 @@
 import { proxyActivities, sleep } from '@temporalio/workflow';
-import type { RefundReconcileActivities } from '../activities/refund-reconcile.activities';
+
+/** The activities this workflow calls; implemented in modules/payments/activities. */
+export interface RefundReconcileActivityContract {
+  checkAndSettleRefund(refundId: string): Promise<boolean>;
+  isRefundTerminal(refundId: string): Promise<boolean>;
+}
 
 export interface RefundReconcileInput {
   refundId: string;
 }
 
 const { checkAndSettleRefund, isRefundTerminal } =
-  proxyActivities<RefundReconcileActivities>({
+  proxyActivities<RefundReconcileActivityContract>({
     startToCloseTimeout: '60 seconds',
     retry: {
       maximumAttempts: 3,

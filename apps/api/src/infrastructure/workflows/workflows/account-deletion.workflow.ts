@@ -5,7 +5,12 @@ import {
   sleep,
   condition,
 } from '@temporalio/workflow';
-import type { AccountDeletionActivities } from '../activities/account-deletion.activities';
+
+/** The activities this workflow calls; implemented in modules/users/activities. */
+export interface AccountDeletionActivityContract {
+  isAccountDeactivated(userId: string): Promise<boolean>;
+  deleteUserAccount(userId: string): Promise<void>;
+}
 
 export interface AccountDeletionInput {
   userId: string;
@@ -16,7 +21,7 @@ export interface AccountDeletionInput {
 export const accountReactivatedSignal = defineSignal('accountReactivated');
 
 const { deleteUserAccount, isAccountDeactivated } =
-  proxyActivities<AccountDeletionActivities>({
+  proxyActivities<AccountDeletionActivityContract>({
     startToCloseTimeout: '5 minutes',
     retry: {
       maximumAttempts: 3,

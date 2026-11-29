@@ -5,7 +5,11 @@ import {
   sleep,
   condition,
 } from '@temporalio/workflow';
-import type { OrderPaymentExpiryActivities } from '../activities/order-payment-expiry.activities';
+
+/** The activities this workflow calls; implemented in modules/orders/activities. */
+export interface OrderPaymentExpiryActivityContract {
+  cancelExpiredOrder(orderId: string): Promise<void>;
+}
 
 export interface OrderPaymentExpiryInput {
   orderId: string;
@@ -14,14 +18,15 @@ export interface OrderPaymentExpiryInput {
 
 export const orderPaidSignal = defineSignal('orderPaid');
 
-const { cancelExpiredOrder } = proxyActivities<OrderPaymentExpiryActivities>({
-  startToCloseTimeout: '30 seconds',
-  retry: {
-    maximumAttempts: 3,
-    initialInterval: '5 seconds',
-    backoffCoefficient: 2,
-  },
-});
+const { cancelExpiredOrder } =
+  proxyActivities<OrderPaymentExpiryActivityContract>({
+    startToCloseTimeout: '30 seconds',
+    retry: {
+      maximumAttempts: 3,
+      initialInterval: '5 seconds',
+      backoffCoefficient: 2,
+    },
+  });
 
 /**
  * W1 — Order payment expiry.

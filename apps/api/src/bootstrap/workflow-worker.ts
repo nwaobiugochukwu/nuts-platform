@@ -11,18 +11,18 @@ import {
   bundleWorkflowCode,
 } from '@temporalio/worker';
 import { portFor } from '../config/process-role.config';
-import { buildActivities } from '../infrastructure/workflows/activities';
-import { SampleActivities } from '../infrastructure/workflows/activities/sample.activities';
-import { OrderPaymentExpiryActivities } from '../infrastructure/workflows/activities/order-payment-expiry.activities';
-import { RefundReconcileActivities } from '../infrastructure/workflows/activities/refund-reconcile.activities';
-import { AnnouncementPublishActivities } from '../infrastructure/workflows/activities/announcement-publish.activities';
-import { CartRecoveryActivities } from '../infrastructure/workflows/activities/cart-recovery.activities';
-import { AccountDeletionActivities } from '../infrastructure/workflows/activities/account-deletion.activities';
+import { buildActivities } from './build-activities.util';
+import { SampleActivities } from '@api/infrastructure/workflows/activities/sample.activities';
+import { OrderPaymentExpiryActivities } from '@api/modules/orders/activities/order-payment-expiry.activities';
+import { RefundReconcileActivities } from '@api/modules/payments/activities/refund-reconcile.activities';
+import { AnnouncementPublishActivities } from '@api/modules/announcements/activities/announcement-publish.activities';
+import { CartRecoveryActivities } from '@api/modules/cart/activities/cart-recovery.activities';
+import { AccountDeletionActivities } from '@api/modules/users/activities/account-deletion.activities';
 import {
   queuesToPoll,
   readWorkflowConfig,
 } from '../infrastructure/workflows/workflow.config';
-import { WorkflowWorkerModule } from '../infrastructure/workflows/workflow-worker.module';
+import { WorkflowWorkerModule } from './workflow-worker.module';
 
 /**
  * Entry point for the `workflow-worker` role: runs Temporal workflows and
@@ -63,7 +63,7 @@ async function bootstrap() {
 
   // Bundle workflow code once and share it between the task-queue workers.
   const workflowBundle = await bundleWorkflowCode({
-    workflowsPath: require.resolve('./infrastructure/workflows/workflows'),
+    workflowsPath: require.resolve('../infrastructure/workflows/workflows'),
   });
   const activities = buildActivities(
     app.get(SampleActivities),

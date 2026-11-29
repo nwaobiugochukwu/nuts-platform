@@ -1,9 +1,10 @@
+import type { AccountDeletionActivityContract } from '@api/infrastructure/workflows/workflows/account-deletion.workflow';
 import { Injectable, Logger } from '@nestjs/common';
 import { UsersService } from '@api/modules/users/services/users.service';
 import { PrismaService } from '@api/infrastructure/database/prisma.service';
 
 @Injectable()
-export class AccountDeletionActivities {
+export class AccountDeletionActivities implements AccountDeletionActivityContract {
   private readonly logger = new Logger(AccountDeletionActivities.name);
 
   constructor(

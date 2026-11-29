@@ -8,11 +8,18 @@
  *   api     HTTP and SSE only; no scheduled jobs, no queue consumers
  *   worker  RabbitMQ consumers and the outbox relay; no HTTP, no scheduled jobs
  *   jobs    scheduled (cron) jobs only; no HTTP, no queue consumers
+ *   workflow-worker  Temporal workflows and activities only; no HTTP, no consumers, no crons
  *
  * Every role loads the whole module graph so in-process domain events keep
  * working; roles differ only in what they start.
  */
-export const PROCESS_ROLES = ['all', 'api', 'worker', 'jobs'] as const;
+export const PROCESS_ROLES = [
+  'all',
+  'api',
+  'worker',
+  'jobs',
+  'workflow-worker',
+] as const;
 export type ProcessRole = (typeof PROCESS_ROLES)[number];
 
 export type ProcessCapability = 'http' | 'consumers' | 'crons';
@@ -22,6 +29,7 @@ const CAPABILITIES: Record<ProcessRole, readonly ProcessCapability[]> = {
   api: ['http'],
   worker: ['consumers'],
   jobs: ['crons'],
+  'workflow-worker': [],
 };
 
 export function parseProcessRole(raw: string | undefined | null): ProcessRole {

@@ -10,6 +10,7 @@
  *   api     HTTP requests, login, checkout, live notifications
  *   worker  queue consumers + outbox relay
  *   jobs    scheduled jobs
+ *   workflow-worker  Temporal workflows and activities (glibc dev image)
  *   all     everything in one process (debugging only, not how staging runs)
  *   debug   like `all`, with the Node inspector on port 9229
  *
@@ -66,6 +67,12 @@ module.exports = {
       name: 'jobs',
       script: 'dist/bootstrap/worker.js',
       env: { ...common.env, PROCESS_ROLE: 'jobs' },
+    },
+    {
+      ...common,
+      name: 'workflow-worker',
+      script: 'dist/bootstrap/workflow-worker.js',
+      env: { ...common.env, PROCESS_ROLE: 'workflow-worker' },
     },
     {
       ...common,

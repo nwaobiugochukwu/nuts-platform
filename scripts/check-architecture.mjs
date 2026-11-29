@@ -27,7 +27,7 @@
  *          job, guard, interceptor, pipe, filter, middleware, listener or strategy
  *          exports a class named after its file; a module holds only its `*.module.ts`
  *          files and the standard folders; consumers live in `modules/<domain>/consumers`
- *          (or `infrastructure/workflows`); `@api/*` is the only internal alias.
+ *          (or `infrastructure/workflows`); workflow activities that call domain services live in `modules/<domain>/activities`; `@api/*` is the only internal alias.
  *          Known exceptions are listed in API_LAYOUT_LEGACY and may only shrink.
  *  WEB  3. One import alias: `@/`. No relative imports that climb out of a layer
  *          directory more than two levels (use `@/`).

@@ -10,5 +10,6 @@ import { AdminAnnouncementsService } from './services/admin-announcements.servic
   imports: [PrismaModule, CacheModule, AuditModule, NotificationsModule],
   controllers: [AdminAnnouncementsController],
   providers: [AdminAnnouncementsService],
+  exports: [AdminAnnouncementsService],
 })
 export class AnnouncementsModule {}

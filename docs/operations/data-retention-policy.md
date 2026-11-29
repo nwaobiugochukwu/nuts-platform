@@ -72,6 +72,6 @@ retained indefinitely.
   (`DEFAULT_ACCOUNT_DELETION_GRACE_DAYS = 60`)
 - Env override: `ACCOUNT_DELETION_GRACE_DAYS` (integer, days)
 - Temporal workflow: `apps/api/src/infrastructure/workflows/workflows/account-deletion.workflow.ts`
-- Activity: `apps/api/src/infrastructure/workflows/activities/account-deletion.activities.ts`
+- Activity: `apps/api/src/modules/users/activities/account-deletion.activities.ts`
 - Maintenance cron: `apps/api/src/modules/users/jobs/user-account-cleanup.job.ts`
 - Service method: `UsersService.deleteSingleAccount` / `UsersService.purgeScheduledDeletions`
