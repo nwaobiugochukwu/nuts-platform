@@ -19,7 +19,13 @@ import { ProductVariantsService } from './services/product-variants.service';
 import { LowStockJob } from './jobs/low-stock.job';
 
 @Module({
-  imports: [PrismaModule, RedisModule, SearchModule, NotificationsModule, RabbitMQModule],
+  imports: [
+    PrismaModule,
+    RedisModule,
+    SearchModule,
+    NotificationsModule,
+    RabbitMQModule,
+  ],
   controllers: [
     ProductController,
     DiscoverController,

@@ -43,10 +43,13 @@ export class WishlistAlertsConsumer implements OnModuleInit {
       async (payload, message) => {
         if (!payload?.productId) return;
         const routingKey = message?.fields?.routingKey as string | undefined;
-        if (routingKey === DomainEvents.PRODUCT_PRICE_CHANGED) {
-          await this.handlePriceChanged(payload as PriceChangedPayload);
+        if (
+          routingKey === DomainEvents.PRODUCT_PRICE_CHANGED &&
+          'oldPrice' in payload
+        ) {
+          await this.handlePriceChanged(payload);
         } else if (routingKey === DomainEvents.PRODUCT_RESTOCKED) {
-          await this.handleRestocked(payload as RestockedPayload);
+          await this.handleRestocked(payload);
         }
       },
     );

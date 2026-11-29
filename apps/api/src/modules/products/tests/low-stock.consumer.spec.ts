@@ -152,6 +152,67 @@ describe('LowStockConsumer', () => {
     expect(publishMock).toHaveBeenCalled();
   });
 
+  it('resolves a variant name from object-shaped options', async () => {
+    prisma.productVariant.findUnique.mockResolvedValue({
+      options: { size: 'Large', color: 'Blue' },
+    });
+
+    await handle({ productId: 'p1', currentStock: 1, variantId: 'v1' });
+
+    expect(notifications.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        metadata: expect.objectContaining({ variantName: 'Large, Blue' }),
+      }),
+    );
+  });
+
+  it('omits variantName when options resolve to nothing', async () => {
+    prisma.productVariant.findUnique.mockResolvedValue({ options: null });
+
+    await handle({ productId: 'p1', currentStock: 1, variantId: 'v1' });
+
+    expect(notifications.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        metadata: expect.objectContaining({ variantName: undefined }),
+      }),
+    );
+  });
+
+  it('still sends the email when notifications service is not injected', async () => {
+    const noNotifConsumer = new LowStockConsumer(
+      harness.rabbit,
+      prisma as never,
+      emailTemplates as never,
+      redis as never,
+    );
+
+    await noNotifConsumer.onModuleInit();
+    await harness.handlerFor(RABBITMQ_QUEUES.PRODUCT_ALERTS)(
+      { productId: 'p1', currentStock: 2 },
+      {},
+    );
+
+    expect(publishMock).toHaveBeenCalled();
+  });
+
+  it('sends email even when preferences service is not injected', async () => {
+    const noPrefsConsumer = new LowStockConsumer(
+      harness.rabbit,
+      prisma as never,
+      emailTemplates as never,
+      redis as never,
+      notifications as never,
+    );
+
+    await noPrefsConsumer.onModuleInit();
+    await harness.handlerFor(RABBITMQ_QUEUES.PRODUCT_ALERTS)(
+      { productId: 'p1', currentStock: 2 },
+      {},
+    );
+
+    expect(publishMock).toHaveBeenCalled();
+  });
+
   it('does not consume in the jobs program', async () => {
     await withRole('jobs', () => consumer.onModuleInit());
     expect(harness.consume).not.toHaveBeenCalled();

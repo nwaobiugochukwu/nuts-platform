@@ -128,7 +128,10 @@ export class LowStockConsumer implements OnModuleInit {
   private formatOptions(options: unknown): string | undefined {
     if (Array.isArray(options)) {
       const values = (options as unknown[])
-        .filter((o): o is Record<string, unknown> => typeof o === 'object' && o !== null)
+        .filter(
+          (o): o is Record<string, unknown> =>
+            typeof o === 'object' && o !== null,
+        )
         .map((o) => (typeof o['value'] === 'string' ? o['value'] : ''))
         .filter(Boolean);
       return values.length ? values.join(', ') : undefined;
@@ -142,12 +145,14 @@ export class LowStockConsumer implements OnModuleInit {
     return undefined;
   }
 
-  private async resolveVariantName(variantId: string): Promise<string | undefined> {
+  private async resolveVariantName(
+    variantId: string,
+  ): Promise<string | undefined> {
     const variant = await this.prisma.productVariant.findUnique({
       where: { id: variantId },
       select: { options: true },
     });
     if (!variant?.options) return undefined;
-    return this.formatOptions(variant.options as unknown);
+    return this.formatOptions(variant.options);
   }
 }

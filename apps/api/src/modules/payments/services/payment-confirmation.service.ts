@@ -423,10 +423,9 @@ export class PaymentConfirmationService {
           // W1: tell the order-payment-expiry workflow the order is paid so it
           // exits without cancelling the order.
           ctx.afterCommit(() => {
-            void this.temporal?.signal(
-              `order-payment:${payment.orderId}`,
-              'orderPaid',
-            ).catch(() => undefined);
+            void this.temporal
+              ?.signal(`order-payment:${payment.orderId}`, 'orderPaid')
+              .catch(() => undefined);
           });
         }
 

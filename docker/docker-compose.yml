@@ -78,7 +78,7 @@ services:
   api:
     <<: *api-dev-common
     build:
-      context: .
+      context: ..
       dockerfile: ../apps/api/Dockerfile
       target: dev
     image: nuts-api-dev:latest
@@ -184,7 +184,7 @@ services:
   # A failed migration keeps api-prod blocked by service_completed_successfully.
   api-migrate:
     build:
-      context: .
+      context: ..
       dockerfile: ../apps/api/Dockerfile
       target: runner
     image: nuts-api:latest
@@ -204,7 +204,7 @@ services:
   # ── NestJS API (Production) ────────────────────────────────────────────────
   api-prod:
     build:
-      context: .
+      context: ..
       dockerfile: ../apps/api/Dockerfile
       target: runner
     image: nuts-api:latest
@@ -334,7 +334,7 @@ services:
   # step. Needs TEMPORAL_ENABLED=true plus an address and namespace in the env file.
   workflow-worker-prod:
     build:
-      context: .
+      context: ..
       dockerfile: ../apps/api/Dockerfile
       target: runner-workflow
     image: nuts-api-workflow:latest
@@ -406,7 +406,7 @@ services:
   # ── Next.js Client (Development) ───────────────────────────────────────────
   client:
     build:
-      context: .
+      context: ..
       dockerfile: ../apps/web/Dockerfile
       target: dev
     container_name: nuts_client
@@ -439,7 +439,7 @@ services:
   # ── Next.js Client (Production) ────────────────────────────────────────────
   client-prod:
     build:
-      context: .
+      context: ..
       dockerfile: ../apps/web/Dockerfile
       target: runner
       args:

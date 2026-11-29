@@ -577,14 +577,18 @@ export class UsersService {
 
     // W8: start the grace-period deletion workflow. If the user logs back in
     // before it fires they will send `accountReactivated` to cancel it.
-    void this.temporal?.startWorkflow({
-      workflowType: 'accountDeletionWorkflow',
-      workflowId: `account-deletion:${userId}`,
-      taskQueue: TASK_QUEUES.lifecycle,
-      args: [{ userId, gracePeriodMs: graceDays * 24 * 60 * 60 * 1000 }],
-    }).catch((err: unknown) => {
-      this.logger.error(`Failed to start account-deletion workflow for ${userId}: ${err instanceof Error ? err.message : String(err)}`);
-    });
+    void this.temporal
+      ?.startWorkflow({
+        workflowType: 'accountDeletionWorkflow',
+        workflowId: `account-deletion:${userId}`,
+        taskQueue: TASK_QUEUES.lifecycle,
+        args: [{ userId, gracePeriodMs: graceDays * 24 * 60 * 60 * 1000 }],
+      })
+      .catch((err: unknown) => {
+        this.logger.error(
+          `Failed to start account-deletion workflow for ${userId}: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      });
 
     return {
       message: `Account deactivated. It will be permanently deleted after ${graceDays} days unless you sign in again to reactivate.`,
@@ -643,7 +647,9 @@ export class UsersService {
     await this.invalidateActiveAccountCache(user.id);
 
     // W8: cancel the deletion workflow started when the account was deactivated.
-    void this.temporal?.signal(`account-deletion:${user.id}`, 'accountReactivated').catch(() => undefined);
+    void this.temporal
+      ?.signal(`account-deletion:${user.id}`, 'accountReactivated')
+      .catch(() => undefined);
 
     auditDetails({
       entityId: user.id,
