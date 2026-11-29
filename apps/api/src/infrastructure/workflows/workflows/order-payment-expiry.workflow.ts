@@ -1,4 +1,10 @@
-import { defineSignal, proxyActivities, setHandler, sleep, condition } from '@temporalio/workflow';
+import {
+  defineSignal,
+  proxyActivities,
+  setHandler,
+  sleep,
+  condition,
+} from '@temporalio/workflow';
 import type { OrderPaymentExpiryActivities } from '../activities/order-payment-expiry.activities';
 
 export interface OrderPaymentExpiryInput {
@@ -10,7 +16,11 @@ export const orderPaidSignal = defineSignal('orderPaid');
 
 const { cancelExpiredOrder } = proxyActivities<OrderPaymentExpiryActivities>({
   startToCloseTimeout: '30 seconds',
-  retry: { maximumAttempts: 3, initialInterval: '5 seconds', backoffCoefficient: 2 },
+  retry: {
+    maximumAttempts: 3,
+    initialInterval: '5 seconds',
+    backoffCoefficient: 2,
+  },
 });
 
 /**
@@ -22,7 +32,9 @@ const { cancelExpiredOrder } = proxyActivities<OrderPaymentExpiryActivities>({
  *
  * Workflow ID: `order-payment:<orderId>` (unique per order, idempotent starts).
  */
-export async function orderPaymentExpiryWorkflow(input: OrderPaymentExpiryInput): Promise<void> {
+export async function orderPaymentExpiryWorkflow(
+  input: OrderPaymentExpiryInput,
+): Promise<void> {
   let paid = false;
   setHandler(orderPaidSignal, () => {
     paid = true;

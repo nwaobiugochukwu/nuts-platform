@@ -5,10 +5,15 @@ export interface RefundReconcileInput {
   refundId: string;
 }
 
-const { checkAndSettleRefund, isRefundTerminal } = proxyActivities<RefundReconcileActivities>({
-  startToCloseTimeout: '60 seconds',
-  retry: { maximumAttempts: 3, initialInterval: '10 seconds', backoffCoefficient: 2 },
-});
+const { checkAndSettleRefund, isRefundTerminal } =
+  proxyActivities<RefundReconcileActivities>({
+    startToCloseTimeout: '60 seconds',
+    retry: {
+      maximumAttempts: 3,
+      initialInterval: '10 seconds',
+      backoffCoefficient: 2,
+    },
+  });
 
 const MAX_ATTEMPTS = 25;
 const POLL_INTERVAL_MS = 5 * 60 * 1000; // 5 minutes
@@ -24,7 +29,9 @@ const POLL_INTERVAL_MS = 5 * 60 * 1000; // 5 minutes
  * Workflow ID: `refund:<refundId>` (idempotent starts; a webhook settling the
  * refund first causes the next poll to find a terminal state and exit cleanly).
  */
-export async function refundReconcileWorkflow(input: RefundReconcileInput): Promise<void> {
+export async function refundReconcileWorkflow(
+  input: RefundReconcileInput,
+): Promise<void> {
   for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
     const terminal = await checkAndSettleRefund(input.refundId);
     if (terminal) return;

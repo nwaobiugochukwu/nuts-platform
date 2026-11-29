@@ -10,7 +10,11 @@ export interface AnnouncementPublishInput {
 const { publishAnnouncement } = proxyActivities<AnnouncementPublishActivities>({
   // Delivery fans out to every user/vendor in batches; allow up to 15 minutes.
   startToCloseTimeout: '15 minutes',
-  retry: { maximumAttempts: 3, initialInterval: '30 seconds', backoffCoefficient: 2 },
+  retry: {
+    maximumAttempts: 3,
+    initialInterval: '30 seconds',
+    backoffCoefficient: 2,
+  },
 });
 
 /**
@@ -24,7 +28,9 @@ const { publishAnnouncement } = proxyActivities<AnnouncementPublishActivities>({
  * Workflow ID: `announcement:<announcementId>` (idempotent; re-scheduling
  * replaces the existing workflow by cancelling and restarting it).
  */
-export async function announcementPublishWorkflow(input: AnnouncementPublishInput): Promise<void> {
+export async function announcementPublishWorkflow(
+  input: AnnouncementPublishInput,
+): Promise<void> {
   const delayMs = input.scheduledAtMs - Date.now();
   if (delayMs > 0) {
     await sleep(delayMs);

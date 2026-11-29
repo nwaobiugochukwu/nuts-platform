@@ -19,7 +19,7 @@ export class RefundReconcileActivities {
    * Called when the attempt limit is reached: logs a stall alert for operator review.
    * Returns true so the workflow exits.
    */
-  async isRefundTerminal(refundId: string): Promise<boolean> {
+  isRefundTerminal(refundId: string): boolean {
     this.logger.error(
       `Refund ${refundId} reached the automatic reconciliation limit (25 attempts) and needs operator review.`,
     );

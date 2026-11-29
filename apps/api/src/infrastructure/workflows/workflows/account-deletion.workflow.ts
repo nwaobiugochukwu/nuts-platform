@@ -1,4 +1,10 @@
-import { defineSignal, proxyActivities, setHandler, sleep, condition } from '@temporalio/workflow';
+import {
+  defineSignal,
+  proxyActivities,
+  setHandler,
+  sleep,
+  condition,
+} from '@temporalio/workflow';
 import type { AccountDeletionActivities } from '../activities/account-deletion.activities';
 
 export interface AccountDeletionInput {
@@ -9,10 +15,15 @@ export interface AccountDeletionInput {
 
 export const accountReactivatedSignal = defineSignal('accountReactivated');
 
-const { deleteUserAccount, isAccountDeactivated } = proxyActivities<AccountDeletionActivities>({
-  startToCloseTimeout: '5 minutes',
-  retry: { maximumAttempts: 3, initialInterval: '30 seconds', backoffCoefficient: 2 },
-});
+const { deleteUserAccount, isAccountDeactivated } =
+  proxyActivities<AccountDeletionActivities>({
+    startToCloseTimeout: '5 minutes',
+    retry: {
+      maximumAttempts: 3,
+      initialInterval: '30 seconds',
+      backoffCoefficient: 2,
+    },
+  });
 
 /**
  * W8 — Account deletion.
@@ -26,7 +37,9 @@ const { deleteUserAccount, isAccountDeactivated } = proxyActivities<AccountDelet
  * Workflow ID: `account-deletion:<userId>` (idempotent; a second deactivation
  * within the grace period does not restart the timer).
  */
-export async function accountDeletionWorkflow(input: AccountDeletionInput): Promise<void> {
+export async function accountDeletionWorkflow(
+  input: AccountDeletionInput,
+): Promise<void> {
   let reactivated = false;
   setHandler(accountReactivatedSignal, () => {
     reactivated = true;

@@ -22,9 +22,13 @@ export class AccountDeletionActivities {
   async deleteUserAccount(userId: string): Promise<void> {
     const deleted = await this.users.deleteSingleAccount(userId);
     if (deleted) {
-      this.logger.log(`Permanently deleted account ${userId} via Temporal grace-period workflow.`);
+      this.logger.log(
+        `Permanently deleted account ${userId} via Temporal grace-period workflow.`,
+      );
     } else {
-      this.logger.debug(`Account ${userId} was already removed or reactivated; no deletion performed.`);
+      this.logger.debug(
+        `Account ${userId} was already removed or reactivated; no deletion performed.`,
+      );
     }
   }
 }

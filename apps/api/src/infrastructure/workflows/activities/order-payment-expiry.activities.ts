@@ -15,7 +15,9 @@ export class OrderPaymentExpiryActivities {
     if (cancelled) {
       this.logger.log(`Cancelled expired order ${orderId} via Temporal.`);
     } else {
-      this.logger.debug(`Order ${orderId} was already settled; no action taken.`);
+      this.logger.debug(
+        `Order ${orderId} was already settled; no action taken.`,
+      );
     }
   }
 }

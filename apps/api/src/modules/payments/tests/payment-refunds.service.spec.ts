@@ -156,28 +156,16 @@ describe('PaymentRefundsService', () => {
       },
     );
 
-    it('claims the payment and order, saves the attempt and its audit entry in one transaction, then submits it', async () => {
+    it('claims the payment and order, saves the attempt and its audit entry in one transaction, then hands off to Temporal', async () => {
       prisma.payment.findUnique.mockResolvedValue(payment());
       prisma.paymentRefund.create.mockResolvedValue(attempt());
-      // The submit step: nothing at Paystack yet, so it creates the refund, which is pending.
-      prisma.paymentRefund.findUnique.mockResolvedValue(attempt());
-      prisma.paymentRefund.findUniqueOrThrow.mockResolvedValue({
-        attempts: 1,
-        status: PaymentRefundStatus.PENDING,
-      });
-      paystack.get.mockResolvedValue({ status: true, data: [] });
-      paystack.post.mockResolvedValue({
-        status: true,
-        data: {
-          id: 9,
-          reference: 'nuts_refund_abc',
-          status: 'pending',
-          amount: 500000,
-        },
-      });
       prisma.payment.findUniqueOrThrow.mockResolvedValue(
         payment({ status: PaymentStatus.REFUND_PENDING }),
       );
+      prisma.paymentRefund.findUniqueOrThrow.mockResolvedValue({
+        id: 'refund_1',
+        status: PaymentRefundStatus.REQUESTED,
+      });
 
       const result = await service.refund('pay_1', 'admin_1');
 
@@ -206,14 +194,8 @@ describe('PaymentRefundsService', () => {
         entityId: 'pay_1',
         adminId: 'admin_1',
       });
-      expect(paystack.post).toHaveBeenCalledWith(
-        'https://api.paystack.co/refund',
-        {
-          transaction: 'txn_abc',
-          amount: 500000,
-          reference: 'nuts_refund_abc',
-        },
-      );
+      // Paystack submission now happens inside the Temporal activity, not inline.
+      expect(paystack.post).not.toHaveBeenCalled();
       expect(result).toMatchObject({ id: 'pay_1' });
     });
 
@@ -404,32 +386,4 @@ describe('PaymentRefundsService', () => {
     });
   });
 
-  describe('reconciling refunds that did not settle', () => {
-    it('records why an attempt could not complete, so an operator can see it', async () => {
-      prisma.paymentRefund.findMany.mockResolvedValue([{ id: 'refund_1' }]);
-      prisma.paymentRefund.findUnique.mockResolvedValue(attempt());
-      prisma.paymentRefund.findUniqueOrThrow.mockResolvedValue({ attempts: 3 });
-      paystack.get.mockRejectedValue(new Error('paystack down'));
-
-      await (service as any).reconcilePendingRefundsOnce();
-
-      expect(prisma.paymentRefund.updateMany).toHaveBeenLastCalledWith({
-        where: { id: 'refund_1', status: { in: expect.any(Array) } },
-        data: { lastError: 'paystack down' },
-      });
-    });
-
-    it('reports attempts that reached the automatic limit', async () => {
-      prisma.paymentRefund.count.mockResolvedValue(2);
-      const error = jest
-        .spyOn((service as any).logger, 'error')
-        .mockImplementation(() => undefined);
-
-      await (service as any).reconcilePendingRefundsOnce();
-
-      expect(error).toHaveBeenCalledWith(
-        expect.stringContaining('2 refund attempt(s) reached'),
-      );
-    });
-  });
 });

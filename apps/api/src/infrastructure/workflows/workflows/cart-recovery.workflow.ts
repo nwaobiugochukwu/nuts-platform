@@ -1,4 +1,10 @@
-import { defineSignal, proxyActivities, setHandler, sleep, condition } from '@temporalio/workflow';
+import {
+  defineSignal,
+  proxyActivities,
+  setHandler,
+  sleep,
+  condition,
+} from '@temporalio/workflow';
 import type { CartRecoveryActivities } from '../activities/cart-recovery.activities';
 
 export interface CartRecoveryInput {
@@ -9,14 +15,20 @@ export interface CartRecoveryInput {
 }
 
 /** Sent when the user modifies the cart so the timer resets. */
-export const cartActivitySignal = defineSignal<[{ updatedAtMs: number }]>('cartActivity');
+export const cartActivitySignal =
+  defineSignal<[{ updatedAtMs: number }]>('cartActivity');
 /** Sent when the cart is checked out or manually abandoned so the workflow stops. */
 export const cartClosedSignal = defineSignal('cartClosed');
 
-const { sendAbandonedCartReminder, isCartAbandoned } = proxyActivities<CartRecoveryActivities>({
-  startToCloseTimeout: '30 seconds',
-  retry: { maximumAttempts: 3, initialInterval: '10 seconds', backoffCoefficient: 2 },
-});
+const { sendAbandonedCartReminder, isCartAbandoned } =
+  proxyActivities<CartRecoveryActivities>({
+    startToCloseTimeout: '30 seconds',
+    retry: {
+      maximumAttempts: 3,
+      initialInterval: '10 seconds',
+      backoffCoefficient: 2,
+    },
+  });
 
 /**
  * W7 — Abandoned cart recovery.
@@ -29,7 +41,9 @@ const { sendAbandonedCartReminder, isCartAbandoned } = proxyActivities<CartRecov
  * Workflow ID: `cart-recovery:<cartId>` (one per cart; already-running workflow
  * resets its timer on each signal instead of starting a second run).
  */
-export async function cartRecoveryWorkflow(input: CartRecoveryInput): Promise<void> {
+export async function cartRecoveryWorkflow(
+  input: CartRecoveryInput,
+): Promise<void> {
   let closed = false;
   let lastActivityMs = Date.now();
 
@@ -46,7 +60,11 @@ export async function cartRecoveryWorkflow(input: CartRecoveryInput): Promise<vo
     if (sleepMs > 0) {
       const timedOut = await Promise.race([
         sleep(sleepMs).then(() => true),
-        condition(() => closed || Date.now() < lastActivityMs + input.reminderDelayMs - 1000).then(() => false),
+        condition(
+          () =>
+            closed ||
+            Date.now() < lastActivityMs + input.reminderDelayMs - 1000,
+        ).then(() => false),
       ]);
       if (!timedOut) continue;
     }

@@ -25,7 +25,10 @@ export class CartRecoveryActivities {
     return !cart.checkedOut && cart._count.cartItems > 0;
   }
 
-  async sendAbandonedCartReminder(cartId: string, userId: string): Promise<void> {
+  async sendAbandonedCartReminder(
+    cartId: string,
+    userId: string,
+  ): Promise<void> {
     const cart = await this.prisma.cart.findUnique({
       where: { id: cartId },
       select: {
@@ -36,9 +39,18 @@ export class CartRecoveryActivities {
       },
     });
 
-    if (!cart || cart.checkedOut || cart.abandonedCartAlerted || !cart.cartItems.length) return;
+    if (
+      !cart ||
+      cart.checkedOut ||
+      cart.abandonedCartAlerted ||
+      !cart.cartItems.length
+    )
+      return;
 
-    const totalAmount = cart.cartItems.reduce((s, i) => s + Number(i.totalPrice), 0);
+    const totalAmount = cart.cartItems.reduce(
+      (s, i) => s + Number(i.totalPrice),
+      0,
+    );
     const itemCount = cart.cartItems.reduce((s, i) => s + i.quantity, 0);
 
     const html = this.emailTemplates.abandonedCartReminder({
@@ -62,7 +74,8 @@ export class CartRecoveryActivities {
       role: ROLE.USER,
       type: NotificationType.SYSTEM_ANNOUNCEMENT,
       title: 'Items waiting in your cart!',
-      message: 'You have items saved in your cart. Check them out before they sell out.',
+      message:
+        'You have items saved in your cart. Check them out before they sell out.',
       priority: NotificationPriority.LOW,
       link: '/cart',
       metadata: { cartId },
@@ -73,6 +86,8 @@ export class CartRecoveryActivities {
       data: { abandonedCartAlerted: true },
     });
 
-    this.logger.log(`Sent abandoned cart reminder for cart ${cartId} (user ${userId}) via Temporal.`);
+    this.logger.log(
+      `Sent abandoned cart reminder for cart ${cartId} (user ${userId}) via Temporal.`,
+    );
   }
 }
