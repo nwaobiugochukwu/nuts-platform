@@ -6,6 +6,7 @@ import {
   Injectable,
   Logger,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Prisma, ROLE } from '@prisma/client';
@@ -42,6 +43,8 @@ import {
 import { createPaginationMeta } from '@api/common/utils/pagination-meta.util';
 import { getPagination } from '@api/common/utils/pagination.util';
 import { auditDetails } from '@api/modules/audit/utils/audit-details.util';
+import { WorkflowClientService } from '@api/infrastructure/workflows/workflow-client.service';
+import { TASK_QUEUES } from '@api/infrastructure/workflows/workflow.config';
 
 const USER_ACTIVE_CACHE_TTL = 45;
 const PURGE_BATCH_SIZE = 100;
@@ -132,6 +135,7 @@ export class UsersService {
     private readonly config: ConfigService,
     private readonly cache: CacheService,
     private readonly auditLog: AuditLogService,
+    @Optional() private readonly temporal?: WorkflowClientService,
   ) {}
 
   async findOne(userId: string): Promise<UserResponseDto> {
@@ -571,6 +575,21 @@ export class UsersService {
 
     const graceDays = this.getDeletionGraceDays();
 
+    // W8: start the grace-period deletion workflow. If the user logs back in
+    // before it fires they will send `accountReactivated` to cancel it.
+    void this.temporal
+      ?.startWorkflow({
+        workflowType: 'accountDeletionWorkflow',
+        workflowId: `account-deletion:${userId}`,
+        taskQueue: TASK_QUEUES.lifecycle,
+        args: [{ userId, gracePeriodMs: graceDays * 24 * 60 * 60 * 1000 }],
+      })
+      .catch((err: unknown) => {
+        this.logger.error(
+          `Failed to start account-deletion workflow for ${userId}: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      });
+
     return {
       message: `Account deactivated. It will be permanently deleted after ${graceDays} days unless you sign in again to reactivate.`,
       scheduledPermanentDeleteAt,
@@ -626,6 +645,11 @@ export class UsersService {
     });
 
     await this.invalidateActiveAccountCache(user.id);
+
+    // W8: cancel the deletion workflow started when the account was deactivated.
+    void this.temporal
+      ?.signal(`account-deletion:${user.id}`, 'accountReactivated')
+      .catch(() => undefined);
 
     auditDetails({
       entityId: user.id,
@@ -939,6 +963,24 @@ export class UsersService {
     auditDetails({
       entityId: userId,
     });
+  }
+
+  /**
+   * Deletes a single deactivated account. Called by the W8 Temporal activity.
+   * Returns false if the account is already active or already deleted.
+   */
+  async deleteSingleAccount(userId: string): Promise<boolean> {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { id: true, isActive: true, role: true },
+    });
+    if (!user || user.isActive) return false;
+    try {
+      await this.permanentRemove(userId);
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   async purgeScheduledDeletions(): Promise<number> {

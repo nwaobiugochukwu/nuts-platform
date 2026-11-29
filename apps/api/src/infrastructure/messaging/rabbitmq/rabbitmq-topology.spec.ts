@@ -154,6 +154,9 @@ describe('queue bindings as a design rule', () => {
       [DomainEvents.REVIEW_UPDATED]: [Q.REVIEW_AGGREGATES],
       [DomainEvents.REVIEW_DELETED]: [Q.REVIEW_AGGREGATES],
       [DomainEvents.REFERRAL_REWARD_CREDITED]: [Q.ORDER_EVENTS],
+      [DomainEvents.PRODUCT_LOW_STOCK_DETECTED]: [Q.PRODUCT_ALERTS],
+      [DomainEvents.PRODUCT_PRICE_CHANGED]: [Q.WISHLIST_ALERTS],
+      [DomainEvents.PRODUCT_RESTOCKED]: [Q.WISHLIST_ALERTS],
     });
   });
 });

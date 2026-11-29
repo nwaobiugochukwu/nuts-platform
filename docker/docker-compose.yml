@@ -29,21 +29,23 @@ x-api-dev-common: &api-dev-common
   profiles: ["dev"]
   command: ["npm", "run", "dev:role"]
   env_file:
-    - ./apps/api/.env.development
+    - ../apps/api/.env.development
   extra_hosts:
     - "host.docker.internal:host-gateway"
   volumes:
-    - ./apps/api/src:/app/apps/api/src
-    - ./apps/api/prisma.config.ts:/app/apps/api/prisma.config.ts:ro
+    - ../apps/api/src:/app/apps/api/src
+    - ../apps/api/prisma.config.ts:/app/apps/api/prisma.config.ts:ro
     # The schema is read at start (npm run db:generate in dev:role), so a schema change
     # needs a container restart, not an image rebuild.
-    - ./packages/database:/app/packages/database:ro
+    - ../packages/database:/app/packages/database:ro
 
 x-api-dev-env: &api-dev-env
   <<: *api-env
   NODE_ENV: development
   SWAGGER_ENABLED: "true"
   RABBITMQ_ENABLED: "true"
+  # Containers reach Temporal by service name; the env file's localhost is for host-run programs.
+  TEMPORAL_ADDRESS: temporal:7233
   RABBITMQ_URL: amqp://nuts:nuts_local_dev@host.docker.internal:5672
   # Postgres/Redis run from docker-compose.db.yml and publish ports on the host.
   # Inside a container "localhost" is the container itself, so the values in
@@ -78,8 +80,8 @@ services:
   api:
     <<: *api-dev-common
     build:
-      context: .
-      dockerfile: ./apps/api/Dockerfile
+      context: ..
+      dockerfile: apps/api/Dockerfile
       target: dev
     image: nuts-api-dev:latest
     container_name: nuts_api
@@ -151,12 +153,43 @@ services:
       retries: 12
       start_period: 60s
 
+  workflow-worker:
+    <<: *api-dev-common
+    build:
+      context: ..
+      dockerfile: apps/api/Dockerfile
+      target: dev-workflow
+    image: nuts-api-dev-workflow:latest
+    container_name: nuts_workflow_worker_dev
+    ports:
+      - "3005:3005"
+    environment:
+      <<: *api-dev-env
+      PROCESS_ROLE: workflow-worker
+      DEV_LABEL: workflow-worker
+      HEALTH_PORT: "3005"
+      TEMPORAL_ENABLED: "true"
+      TEMPORAL_NAMESPACE: "nuts-dev"
+    depends_on:
+      temporal:
+        condition: service_started
+      api:
+        condition: service_healthy
+    networks:
+      - nuts_net
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:3005/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 60s
+
   # Apply schema changes once before starting any production API replica.
   # A failed migration keeps api-prod blocked by service_completed_successfully.
   api-migrate:
     build:
-      context: .
-      dockerfile: ./apps/api/Dockerfile
+      context: ..
+      dockerfile: apps/api/Dockerfile
       target: runner
     image: nuts-api:latest
     container_name: nuts_api_migrate
@@ -164,7 +197,7 @@ services:
     profiles: ["prod", "staging"]
     entrypoint: ["dumb-init", "./docker-migrate.sh"]
     env_file:
-      - ./apps/api/.env.${APP_ENV:-production}
+      - ../apps/api/.env.${APP_ENV:-production}
     environment:
       <<: *api-env
       APP_ENV: ${APP_ENV:-production}
@@ -175,8 +208,8 @@ services:
   # ── NestJS API (Production) ────────────────────────────────────────────────
   api-prod:
     build:
-      context: .
-      dockerfile: ./apps/api/Dockerfile
+      context: ..
+      dockerfile: apps/api/Dockerfile
       target: runner
     image: nuts-api:latest
     container_name: nuts_api
@@ -185,7 +218,7 @@ services:
     expose:
       - "3001"
     env_file:
-      - ./apps/api/.env.${APP_ENV:-production}
+      - ../apps/api/.env.${APP_ENV:-production}
     environment:
       <<: *api-env
       APP_ENV: ${APP_ENV:-production}
@@ -230,7 +263,7 @@ services:
     restart: unless-stopped
     profiles: ["prod", "staging"]
     env_file:
-      - ./apps/api/.env.${APP_ENV:-production}
+      - ../apps/api/.env.${APP_ENV:-production}
     environment:
       <<: *api-env
       APP_ENV: ${APP_ENV:-production}
@@ -269,7 +302,7 @@ services:
     restart: unless-stopped
     profiles: ["prod", "staging"]
     env_file:
-      - ./apps/api/.env.${APP_ENV:-production}
+      - ../apps/api/.env.${APP_ENV:-production}
     environment:
       <<: *api-env
       APP_ENV: ${APP_ENV:-production}
@@ -305,15 +338,15 @@ services:
   # step. Needs TEMPORAL_ENABLED=true plus an address and namespace in the env file.
   workflow-worker-prod:
     build:
-      context: .
-      dockerfile: ./apps/api/Dockerfile
+      context: ..
+      dockerfile: apps/api/Dockerfile
       target: runner-workflow
     image: nuts-api-workflow:latest
     container_name: nuts_workflow_worker
     restart: unless-stopped
     profiles: ["workflow"]
     env_file:
-      - ./apps/api/.env.${APP_ENV:-production}
+      - ../apps/api/.env.${APP_ENV:-production}
     environment:
       <<: *api-env
       APP_ENV: ${APP_ENV:-production}
@@ -351,8 +384,8 @@ services:
     extra_hosts:
       - "host.docker.internal:host-gateway"
     volumes:
-      - ./ops/prometheus/prometheus.dev.yml:/etc/prometheus/prometheus.yml:ro
-      - ./ops/prometheus/alerts.yml:/etc/prometheus/alerts.yml:ro
+      - ../ops/prometheus/prometheus.dev.yml:/etc/prometheus/prometheus.yml:ro
+      - ../ops/prometheus/alerts.yml:/etc/prometheus/alerts.yml:ro
     networks:
       - nuts_net
 
@@ -367,8 +400,8 @@ services:
       GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-admin}
       GF_USERS_ALLOW_SIGN_UP: "false"
     volumes:
-      - ./ops/grafana/provisioning:/etc/grafana/provisioning:ro
-      - ./ops/grafana/nuts-overview.json:/var/lib/grafana/dashboards/nuts-overview.json:ro
+      - ../ops/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ../ops/grafana/nuts-overview.json:/var/lib/grafana/dashboards/nuts-overview.json:ro
     depends_on:
       - prometheus
     networks:
@@ -377,8 +410,8 @@ services:
   # ── Next.js Client (Development) ───────────────────────────────────────────
   client:
     build:
-      context: .
-      dockerfile: ./apps/web/Dockerfile
+      context: ..
+      dockerfile: apps/web/Dockerfile
       target: dev
     container_name: nuts_client
     restart: unless-stopped
@@ -386,15 +419,15 @@ services:
     ports:
       - "${CLIENT_PORT:-5173}:3000"
     env_file:
-      - ./apps/web/.env.development
+      - ../apps/web/.env.development
     environment:
       <<: *client-env
       NODE_ENV: development
       NEXT_PUBLIC_BACKEND_URL: http://localhost:${API_PORT:-3001}
       NEXT_PUBLIC_API_URL: http://localhost:${API_PORT:-3001}/api/v1
     volumes:
-      - ./apps/web/src:/app/apps/web/src
-      - ./apps/web/public:/app/apps/web/public:ro
+      - ../apps/web/src:/app/apps/web/src
+      - ../apps/web/public:/app/apps/web/public:ro
     depends_on:
       api:
         condition: service_healthy
@@ -410,8 +443,8 @@ services:
   # ── Next.js Client (Production) ────────────────────────────────────────────
   client-prod:
     build:
-      context: .
-      dockerfile: ./apps/web/Dockerfile
+      context: ..
+      dockerfile: apps/web/Dockerfile
       target: runner
       args:
         INTERNAL_API_URL: ${INTERNAL_API_URL:-http://api:3001}
@@ -427,7 +460,7 @@ services:
     expose:
       - "3000"
     env_file:
-      - ./apps/web/.env.${APP_ENV:-production}
+      - ../apps/web/.env.${APP_ENV:-production}
     environment:
       <<: *client-env
       NODE_ENV: ${NODE_ENV:-production}
@@ -461,16 +494,16 @@ services:
       - "80:80"
       - "443:443"
     volumes:
-      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
-      - ./nginx/conf.d:/etc/nginx/templates:ro
+      - ../nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ../nginx/conf.d:/etc/nginx/templates:ro
       - type: bind
-        source: ./nginx/certs/origin.pem
+        source: ../nginx/certs/origin.pem
         target: /etc/nginx/tls/origin.pem
         read_only: true
         bind:
           create_host_path: false
       - type: bind
-        source: ./nginx/certs/origin-key.pem
+        source: ../nginx/certs/origin-key.pem
         target: /etc/nginx/tls/origin-key.pem
         read_only: true
         bind:

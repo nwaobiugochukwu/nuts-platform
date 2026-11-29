@@ -10,6 +10,7 @@ import { ConfigService } from '@nestjs/config';
 import { OrderStatus, PaymentStatus, Prisma } from '@prisma/client';
 import { customAlphabet } from 'nanoid';
 import { CHECKOUT_IDEMPOTENCY_TTL_HOURS } from '@api/common/constants/checkout.constants';
+import { UNPAID_ORDER_EXPIRATION } from '@api/common/constants';
 import {
   InsufficientStockException,
   type StockShortfallItem,
@@ -22,6 +23,8 @@ import { DiscountCodeService } from '@api/modules/discounts/services/discount-co
 import { FirstOrderEligibilityService } from '@api/modules/discounts/services/first-order-eligibility.service';
 import { PaymentsService } from '@api/modules/payments/services/payments.service';
 import { UsersService } from '@api/modules/users/services/users.service';
+import { WorkflowClientService } from '@api/infrastructure/workflows/workflow-client.service';
+import { TASK_QUEUES } from '@api/infrastructure/workflows/workflow.config';
 import { CheckoutResponseDto } from '../dto/checkout-response.dto';
 import { CheckoutDto } from '../dto/checkout.dto';
 import {
@@ -123,6 +126,7 @@ export class OrderCheckoutService {
     private readonly paymentsService: PaymentsService,
     config: ConfigService,
     @Optional() private readonly cacheService?: CacheService,
+    @Optional() private readonly temporal?: WorkflowClientService,
   ) {
     this.revalidatePrices =
       config.getOrThrow<string>('CHECKOUT_REVALIDATE_PRICES') !== 'false';
@@ -295,6 +299,27 @@ export class OrderCheckoutService {
       response.paystackAccessCode = paymentInit.accessCode ?? null;
       response.paymentReference = paymentInit.reference;
     }
+
+    // W1: start the payment-expiry timer for this order. The workflow sleeps for
+    // the checkout TTL and cancels the order if payment never arrives. The
+    // signal `orderPaid` from the payment-confirmation service stops it early.
+    void this.temporal
+      ?.startWorkflow({
+        workflowType: 'orderPaymentExpiryWorkflow',
+        workflowId: `order-payment:${order.id}`,
+        taskQueue: TASK_QUEUES.payments,
+        args: [
+          {
+            orderId: order.id,
+            timeoutMs: UNPAID_ORDER_EXPIRATION.PENDING_TTL_MINUTES * 60 * 1000,
+          },
+        ],
+      })
+      .catch((err: unknown) => {
+        this.logger.error(
+          `Failed to start order-payment-expiry workflow for ${order.id}: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      });
 
     return response;
   }

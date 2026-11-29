@@ -4,8 +4,8 @@ import {
   Injectable,
   Logger,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
-import { Cron, CronExpression } from '@nestjs/schedule';
 import {
   AnnouncementAudience,
   AnnouncementStatus,
@@ -16,6 +16,8 @@ import {
 import { AuditLogService } from '@api/modules/audit/services/audit-log.service';
 import { PrismaService } from '@api/infrastructure/database/prisma.service';
 import { NotificationsService } from '@api/modules/notifications/services/notifications.service';
+import { WorkflowClientService } from '@api/infrastructure/workflows/workflow-client.service';
+import { TASK_QUEUES } from '@api/infrastructure/workflows/workflow.config';
 import {
   CreateAdminAnnouncementDto,
   QueryAdminAnnouncementsDto,
@@ -26,7 +28,6 @@ import {
 import { auditDetails } from '@api/modules/audit/utils/audit-details.util';
 
 const DELIVERY_BATCH_SIZE = 200;
-const PUBLISH_LEASE_MS = 15 * 60 * 1000;
 const ANNOUNCEMENT_DESTINATIONS: Record<
   AnnouncementAudience,
   ReadonlySet<string>
@@ -60,6 +61,7 @@ export class AdminAnnouncementsService {
     private readonly prisma: PrismaService,
     private readonly notifications: NotificationsService,
     private readonly auditLog: AuditLogService,
+    @Optional() private readonly temporal?: WorkflowClientService,
   ) {}
 
   async list(query: QueryAdminAnnouncementsDto) {
@@ -240,6 +242,21 @@ export class AdminAnnouncementsService {
       entityId: id,
       payload: { scheduledAt: scheduledAt.toISOString() },
     });
+
+    // W6: replace the per-minute cron poll with a durable Temporal timer.
+    void this.temporal
+      ?.startWorkflow({
+        workflowType: 'announcementPublishWorkflow',
+        workflowId: `announcement:${id}`,
+        taskQueue: TASK_QUEUES.comms,
+        args: [{ announcementId: id, scheduledAtMs: scheduledAt.getTime() }],
+      })
+      .catch((err: unknown) => {
+        this.logger.error(
+          `Failed to start announcement workflow for ${id}: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      });
+
     return saved;
   }
 
@@ -334,59 +351,9 @@ export class AdminAnnouncementsService {
     return saved;
   }
 
-  @Cron(CronExpression.EVERY_MINUTE)
-  async processScheduledAnnouncements(): Promise<void> {
-    const now = new Date();
-    const staleBefore = new Date(now.getTime() - PUBLISH_LEASE_MS);
-    const [due, stale] = await Promise.all([
-      this.prisma.announcement.findMany({
-        where: {
-          status: AnnouncementStatus.SCHEDULED,
-          scheduledAt: { lte: now },
-        },
-        select: { id: true },
-        orderBy: { scheduledAt: 'asc' },
-        take: 10,
-      }),
-      this.prisma.announcement.findMany({
-        where: {
-          status: AnnouncementStatus.PUBLISHING,
-          processingAt: { lt: staleBefore },
-        },
-        select: { id: true, processingAt: true },
-        orderBy: { processingAt: 'asc' },
-        take: 10,
-      }),
-    ]);
-
-    for (const announcement of due) {
-      const claimed = await this.prisma.announcement.updateMany({
-        where: {
-          id: announcement.id,
-          status: AnnouncementStatus.SCHEDULED,
-          scheduledAt: { lte: now },
-        },
-        data: {
-          status: AnnouncementStatus.PUBLISHING,
-          processingAt: now,
-          lastError: null,
-        },
-      });
-      if (claimed.count > 0) this.startDelivery(announcement.id);
-    }
-
-    for (const announcement of stale) {
-      if (!announcement.processingAt) continue;
-      const claimed = await this.prisma.announcement.updateMany({
-        where: {
-          id: announcement.id,
-          status: AnnouncementStatus.PUBLISHING,
-          processingAt: announcement.processingAt,
-        },
-        data: { processingAt: now },
-      });
-      if (claimed.count > 0) this.startDelivery(announcement.id);
-    }
+  /** Public entry point used by the W6 Temporal activity. */
+  async deliverScheduled(id: string): Promise<void> {
+    await this.deliver(id);
   }
 
   private startDelivery(id: string): void {

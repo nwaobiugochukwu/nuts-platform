@@ -19,6 +19,8 @@ export const RABBITMQ_QUEUES = {
   REFERRAL_REWARDS: 'q.nuts.referral-rewards',
   REVIEW_AGGREGATES: 'q.nuts.review-aggregates',
   WORKFLOWS: 'q.nuts.workflows',
+  PRODUCT_ALERTS: 'q.nuts.product-alerts',
+  WISHLIST_ALERTS: 'q.nuts.wishlist-alerts',
   DLQ: 'q.nuts.dlq',
 } as const;
 
@@ -47,6 +49,11 @@ export const QUEUE_BINDINGS: Record<
   Exclude<(typeof RABBITMQ_QUEUES)[keyof typeof RABBITMQ_QUEUES], 'q.nuts.dlq'>,
   readonly string[]
 > = {
+  [RABBITMQ_QUEUES.PRODUCT_ALERTS]: [DomainEvents.PRODUCT_LOW_STOCK_DETECTED],
+  [RABBITMQ_QUEUES.WISHLIST_ALERTS]: [
+    DomainEvents.PRODUCT_PRICE_CHANGED,
+    DomainEvents.PRODUCT_RESTOCKED,
+  ],
   [RABBITMQ_QUEUES.EMAILS]: [
     RABBITMQ_QUEUES.EMAILS,
     RABBITMQ_ROUTING_KEYS.EMAIL_DISPATCH,

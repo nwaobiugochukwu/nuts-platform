@@ -1,14 +1,12 @@
 import {
   BadRequestException,
   ConflictException,
-  Inject,
   Injectable,
   Logger,
   NotFoundException,
   Optional,
   ServiceUnavailableException,
 } from '@nestjs/common';
-import { Cron, CronExpression } from '@nestjs/schedule';
 import {
   NotificationPriority,
   NotificationType,
@@ -19,12 +17,11 @@ import {
   ROLE,
 } from '@prisma/client';
 import { randomUUID } from 'crypto';
-import type Redis from 'ioredis';
-import { runWithCronLock } from '@api/infrastructure/cache/cron-lock.util';
-import { REDIS_CLIENT } from '@api/infrastructure/cache/redis.constants';
 import { PrismaService } from '@api/infrastructure/database/prisma.service';
 import { TransactionRunnerService } from '@api/infrastructure/database/transaction-runner.service';
 import { RABBITMQ_ROUTING_KEYS } from '@api/infrastructure/messaging/rabbitmq/rabbitmq.constants';
+import { WorkflowClientService } from '@api/infrastructure/workflows/workflow-client.service';
+import { TASK_QUEUES } from '@api/infrastructure/workflows/workflow.config';
 import { generateStatusNote } from '@api/modules/orders/constants/order-status.constants';
 import {
   loadCreditedVendorEarnings,
@@ -66,14 +63,12 @@ interface PaystackRefundResponse {
 @Injectable()
 export class PaymentRefundsService {
   private readonly logger = new Logger(PaymentRefundsService.name);
-  private isReconcilingRefunds = false;
-
   constructor(
     private readonly prisma: PrismaService,
     private readonly transactions: TransactionRunnerService,
     private readonly walletService: WalletService,
     private readonly paystack: PaystackClientService,
-    @Optional() @Inject(REDIS_CLIENT) private readonly redis?: Redis,
+    @Optional() private readonly temporal?: WorkflowClientService,
   ) {}
 
   /** Applies a `refund.*` webhook from Paystack to the local refund attempt it is about. */
@@ -295,7 +290,20 @@ export class PaymentRefundsService {
       { name: 'payment.refund.request' },
     );
 
-    if (claim.shouldSubmit) await this.reconcileRefundAttempt(claim.refund.id);
+    if (claim.shouldSubmit) {
+      void this.temporal
+        ?.startWorkflow({
+          workflowType: 'refundReconcileWorkflow',
+          workflowId: `refund:${claim.refund.id}`,
+          taskQueue: TASK_QUEUES.payments,
+          args: [{ refundId: claim.refund.id }],
+        })
+        .catch((err: unknown) => {
+          this.logger.error(
+            `Failed to start refund workflow for ${claim.refund.id}: ${err instanceof Error ? err.message : String(err)}`,
+          );
+        });
+    }
 
     const [updated, latestRefund] = await Promise.all([
       this.prisma.payment.findUniqueOrThrow({ where: { id: paymentId } }),
@@ -310,68 +318,22 @@ export class PaymentRefundsService {
     return this.activeRefundStatuses().includes(status);
   }
 
-  @Cron(CronExpression.EVERY_5_MINUTES)
-  async reconcilePendingRefunds(): Promise<void> {
-    // The per-refund claim below is not exclusive, so two instances would both ask Paystack
-    // about the same refund. The lock keeps it to one.
-    if (!this.redis) return this.reconcilePendingRefundsOnce();
-    await runWithCronLock(
-      this.redis,
-      'cron:lock:refund-reconcile',
-      4 * 60_000,
-      () => this.reconcilePendingRefundsOnce(),
-    );
-  }
-
-  private async reconcilePendingRefundsOnce(): Promise<void> {
-    if (this.isReconcilingRefunds) return;
-    this.isReconcilingRefunds = true;
-    try {
-      const attempts = await this.prisma.paymentRefund.findMany({
-        where: {
-          status: {
-            in: [
-              PaymentRefundStatus.REQUESTED,
-              PaymentRefundStatus.PENDING,
-              PaymentRefundStatus.PROCESSING,
-              PaymentRefundStatus.NEEDS_ATTENTION,
-            ],
-          },
-          attempts: { lt: 25 },
-        },
-        orderBy: { updatedAt: 'asc' },
-        take: 20,
-        select: { id: true },
-      });
-      await Promise.allSettled(
-        attempts.map(({ id }) => this.reconcileRefundAttempt(id)),
-      );
-
-      const stalled = await this.prisma.paymentRefund.count({
-        where: {
-          status: {
-            in: [
-              PaymentRefundStatus.REQUESTED,
-              PaymentRefundStatus.PENDING,
-              PaymentRefundStatus.PROCESSING,
-              PaymentRefundStatus.NEEDS_ATTENTION,
-            ],
-          },
-          attempts: { gte: 25 },
-        },
-      });
-      if (stalled > 0) {
-        this.logger.error(
-          `${stalled} refund attempt(s) reached the automatic reconciliation limit and need operator review.`,
-        );
-      }
-    } catch (error) {
-      this.logger.error(
-        `Refund reconciliation job failed: ${error instanceof Error ? error.message : String(error)}`,
-      );
-    } finally {
-      this.isReconcilingRefunds = false;
-    }
+  /**
+   * Called by the W2 Temporal activity. Checks and settles a single refund attempt.
+   * Returns true when the refund has reached a terminal state.
+   */
+  async reconcileOneForWorkflow(refundId: string): Promise<boolean> {
+    const refund = await this.prisma.paymentRefund.findUnique({
+      where: { id: refundId },
+      select: { status: true },
+    });
+    if (!refund || !this.isRefundActive(refund.status)) return true;
+    await this.reconcileRefundAttempt(refundId);
+    const updated = await this.prisma.paymentRefund.findUnique({
+      where: { id: refundId },
+      select: { status: true },
+    });
+    return !updated || !this.isRefundActive(updated.status);
   }
 
   /**

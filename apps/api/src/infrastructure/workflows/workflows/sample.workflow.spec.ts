@@ -1,7 +1,6 @@
 import { TestWorkflowEnvironment } from '@temporalio/testing';
 import { Worker } from '@temporalio/worker';
 import { SampleActivities } from '../activities/sample.activities';
-import { buildActivities } from '../activities';
 import {
   cancelSampleSignal,
   sampleDelayedEchoWorkflow,
@@ -27,7 +26,9 @@ describe('sampleDelayedEchoWorkflow', () => {
       connection: env.nativeConnection,
       taskQueue: 'test',
       workflowsPath: require.resolve('./index'),
-      activities: buildActivities(new SampleActivities()),
+      activities: {
+        echo: (message: string) => new SampleActivities().echo(message),
+      },
     });
     return worker.runUntil(fn());
   }

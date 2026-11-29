@@ -44,6 +44,8 @@ export class WishlistAlertsJob {
     timeZone: 'Africa/Lagos',
   })
   async handleWishlistAlerts(): Promise<void> {
+    // WishlistAlertsConsumer handles per-event alerts when product events are enabled.
+    if (process.env['PRODUCT_EVENTS_ENABLED'] === 'true') return;
     const lockToken = randomUUID();
     try {
       const acquired = await this.redis.set(

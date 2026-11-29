@@ -2,6 +2,7 @@ import {
   BadRequestException,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
@@ -29,6 +30,9 @@ import {
 } from '@api/common/utils/cursor-pagination.util';
 
 import { AuditLogService } from '@api/modules/audit/services/audit-log.service';
+import { RabbitMQService } from '@api/infrastructure/messaging/rabbitmq/rabbitmq.service';
+import { DomainEvents } from '@api/infrastructure/messaging/events/domain-events.constants';
+import { LOW_STOCK } from '@api/common/constants';
 
 import { AdminCreateProductDto } from '../dto/admin-create-product.dto';
 import { AdminProductResponseDto } from '../dto/admin-product-response.dto';
@@ -72,6 +76,7 @@ export class ProductsService {
     private readonly cacheService: CacheService,
     private readonly auditLog: AuditLogService,
     private readonly categories: ProductCategoryResolverService,
+    @Optional() private readonly rabbitmq?: RabbitMQService,
   ) {}
 
   /* ==========================================================================
@@ -753,6 +758,23 @@ export class ProductsService {
         },
       });
 
+      if (this.rabbitmq) {
+        const newStock = updated.stock;
+        if (newStock > 0 && newStock < LOW_STOCK.THRESHOLD) {
+          void this.rabbitmq
+            .publish(DomainEvents.PRODUCT_LOW_STOCK_DETECTED, {
+              productId: id,
+              currentStock: newStock,
+            })
+            .catch(() => undefined);
+        }
+        if (oldStock === 0 && newStock > 0) {
+          void this.rabbitmq
+            .publish(DomainEvents.PRODUCT_RESTOCKED, { productId: id })
+            .catch(() => undefined);
+        }
+      }
+
       return response;
     } catch (error) {
       mapPrismaError(error);
@@ -952,6 +974,20 @@ export class ProductsService {
           changes: JSON.parse(JSON.stringify(dto)) as Prisma.InputJsonValue,
         },
       });
+
+      if (
+        this.rabbitmq &&
+        dto.price !== undefined &&
+        !new Prisma.Decimal(dto.price).equals(existing.price)
+      ) {
+        void this.rabbitmq
+          .publish(DomainEvents.PRODUCT_PRICE_CHANGED, {
+            productId: id,
+            oldPrice: existing.price.toString(),
+            newPrice: new Prisma.Decimal(dto.price).toString(),
+          })
+          .catch(() => undefined);
+      }
 
       return response;
     } catch (error) {

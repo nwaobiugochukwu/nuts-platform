@@ -4,7 +4,7 @@ This is the source of truth for capacity methodology and measured results. Confi
 
 ## Configuration reference (not a capacity result)
 
-- The checked-in [production Compose API service](../../docker-compose.yml) is configured for one CPU and 768 MB of memory and has a fixed `container_name`. This describes the repository's Compose reference, not necessarily the live host.
+- The checked-in [production Compose API service](../../docker/docker-compose.yml) is configured for one CPU and 768 MB of memory and has a fixed `container_name`. This describes the repository's Compose reference, not necessarily the live host.
 - The API PostgreSQL pool [defaults to 15 connections per process](../../apps/api/src/infrastructure/database/prisma.service.ts); the [API example](../../apps/api/.env.example) uses 10. The total potential connection count grows with API replicas and other clients, so budget workers, migrations, and administrative sessions against the database limit.
 - The default HTTP throttle in [API configuration](../../apps/api/src/app.module.ts) permits 100 requests per 60-second window per throttle key. It is not a global throughput limit. Redis-outage fallback is per API process, so it does not establish a shared cross-replica ceiling.
 - Product-view ingestion flushes at most ten batches of 100 records per timer invocation. This is a per-flush implementation limit, not a sustained event rate; the service still publishes individual events and has no explicit application-level Redis buffer cap.
