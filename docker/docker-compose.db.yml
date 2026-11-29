@@ -1,8 +1,9 @@
-# Same project as docker-compose.yml, so everything groups together (nuts-dev-postgres-1, ...).
+# Same project as docker-compose.yml, so everything groups together (nuts-dev-postgres, ...).
 # The data volumes below are external with fixed names, so the project name never affects data.
 name: nuts-dev
 services:
   postgres:
+    container_name: nuts-dev-postgres
     image: postgres:16-alpine
     restart: unless-stopped
     ports:
@@ -20,6 +21,7 @@ services:
       retries: 5
 
   redis:
+    container_name: nuts-dev-redis
     image: redis:alpine
     restart: unless-stopped
     ports:
@@ -34,6 +36,7 @@ services:
       retries: 5
 
   rabbitmq:
+    container_name: nuts-dev-rabbitmq
     image: rabbitmq:3-management-alpine
     restart: unless-stopped
     ports:

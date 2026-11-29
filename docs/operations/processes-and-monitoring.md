@@ -29,8 +29,8 @@ One name per component, used identically everywhere: the Compose service, the PM
 Rules:
 
 1. Names say what the thing does; never a bare `worker` or `jobs`.
-2. The environment lives in the Compose **project name** (`nuts-dev`; use `-p nuts-staging` for staging), not in every container. Containers are therefore called `<project>-<service>-<n>`, for example `nuts-dev-api-1`.
-3. No hardcoded `container_name`, so a service can be scaled (`docker compose up --scale queue-worker=3`). Use `docker compose exec <service> ...` instead of `docker exec <container>`.
+2. The environment lives in the Compose **project name** (`nuts-dev`; use `-p nuts-staging` for staging), which groups the containers in Docker Desktop.
+3. Container names are fixed and clean, with no `-1` suffix: `nuts-dev-<service>` for development (`nuts-dev-api`, `nuts-dev-queue-worker`) and `nuts-<service>` for the production profiles (`nuts-api`). A fixed name means a service cannot be scaled with `--scale` in Compose; production scales on the host platform instead. `docker compose exec <service> ...` still works.
 4. Images are `nuts/<component>:<tag>`: `nuts/api:dev` (reused by `queue-worker` and `scheduler`), `nuts/api-workflow:dev` (the Debian build the Temporal worker needs), `nuts/web:dev`. Local production-profile builds use the tag `local`; releases should be tagged with the git SHA, never `latest`.
 5. Volumes keep fixed names (`nuts_dev_postgres_data`, ...) so changing the project name never touches data.
 Under PM2 (every container) the program is chosen by **`PM2_APP`**: `all`, `api`, `queue-worker`, `scheduler` or `workflow-worker`. The PM2 file then sets `PROCESS_ROLE` itself, so setting `PROCESS_ROLE` in an environment has no effect there; it only matters when PM2 is disabled. **`PM2_APP` defaults to `all`** (everything in one process, exactly as before the split), so a service nobody has configured keeps working; split environments set it explicitly on each service.
