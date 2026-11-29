@@ -6,7 +6,6 @@ import {
   NotFoundException,
   Optional,
 } from '@nestjs/common';
-import { Cron, CronExpression } from '@nestjs/schedule';
 import {
   AnnouncementAudience,
   AnnouncementStatus,
@@ -29,7 +28,6 @@ import {
 import { auditDetails } from '@api/modules/audit/utils/audit-details.util';
 
 const DELIVERY_BATCH_SIZE = 200;
-const PUBLISH_LEASE_MS = 15 * 60 * 1000;
 const ANNOUNCEMENT_DESTINATIONS: Record<
   AnnouncementAudience,
   ReadonlySet<string>
@@ -246,16 +244,14 @@ export class AdminAnnouncementsService {
     });
 
     // W6: replace the per-minute cron poll with a durable Temporal timer.
-    if (this.temporal?.enabled) {
-      void this.temporal.startWorkflow({
-        workflowType: 'announcementPublishWorkflow',
-        workflowId: `announcement:${id}`,
-        taskQueue: TASK_QUEUES.comms,
-        args: [{ announcementId: id, scheduledAtMs: scheduledAt.getTime() }],
-      }).catch((err: unknown) => {
-        this.logger.error(`Failed to start announcement workflow for ${id}: ${err instanceof Error ? err.message : String(err)}`);
-      });
-    }
+    void this.temporal?.startWorkflow({
+      workflowType: 'announcementPublishWorkflow',
+      workflowId: `announcement:${id}`,
+      taskQueue: TASK_QUEUES.comms,
+      args: [{ announcementId: id, scheduledAtMs: scheduledAt.getTime() }],
+    }).catch((err: unknown) => {
+      this.logger.error(`Failed to start announcement workflow for ${id}: ${err instanceof Error ? err.message : String(err)}`);
+    });
 
     return saved;
   }
@@ -349,64 +345,6 @@ export class AdminAnnouncementsService {
       payload: { previousStatus: current.status },
     });
     return saved;
-  }
-
-  @Cron(CronExpression.EVERY_MINUTE)
-  async processScheduledAnnouncements(): Promise<void> {
-    // W6 handles scheduled announcements via Temporal timers; this cron is redundant when enabled.
-    if (this.temporal?.enabled) return;
-
-    const now = new Date();
-    const staleBefore = new Date(now.getTime() - PUBLISH_LEASE_MS);
-    const [due, stale] = await Promise.all([
-      this.prisma.announcement.findMany({
-        where: {
-          status: AnnouncementStatus.SCHEDULED,
-          scheduledAt: { lte: now },
-        },
-        select: { id: true },
-        orderBy: { scheduledAt: 'asc' },
-        take: 10,
-      }),
-      this.prisma.announcement.findMany({
-        where: {
-          status: AnnouncementStatus.PUBLISHING,
-          processingAt: { lt: staleBefore },
-        },
-        select: { id: true, processingAt: true },
-        orderBy: { processingAt: 'asc' },
-        take: 10,
-      }),
-    ]);
-
-    for (const announcement of due) {
-      const claimed = await this.prisma.announcement.updateMany({
-        where: {
-          id: announcement.id,
-          status: AnnouncementStatus.SCHEDULED,
-          scheduledAt: { lte: now },
-        },
-        data: {
-          status: AnnouncementStatus.PUBLISHING,
-          processingAt: now,
-          lastError: null,
-        },
-      });
-      if (claimed.count > 0) this.startDelivery(announcement.id);
-    }
-
-    for (const announcement of stale) {
-      if (!announcement.processingAt) continue;
-      const claimed = await this.prisma.announcement.updateMany({
-        where: {
-          id: announcement.id,
-          status: AnnouncementStatus.PUBLISHING,
-          processingAt: announcement.processingAt,
-        },
-        data: { processingAt: now },
-      });
-      if (claimed.count > 0) this.startDelivery(announcement.id);
-    }
   }
 
   /** Public entry point used by the W6 Temporal activity. */

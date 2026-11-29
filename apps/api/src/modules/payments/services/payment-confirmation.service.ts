@@ -422,14 +422,12 @@ export class PaymentConfirmationService {
           ctx.afterCommit(() => this.invalidateCartCache(payment.userId));
           // W1: tell the order-payment-expiry workflow the order is paid so it
           // exits without cancelling the order.
-          if (this.temporal?.enabled) {
-            ctx.afterCommit(() => {
-              void this.temporal!.signal(
-                `order-payment:${payment.orderId}`,
-                'orderPaid',
-              ).catch(() => undefined);
-            });
-          }
+          ctx.afterCommit(() => {
+            void this.temporal?.signal(
+              `order-payment:${payment.orderId}`,
+              'orderPaid',
+            ).catch(() => undefined);
+          });
         }
 
         await ctx.audit({

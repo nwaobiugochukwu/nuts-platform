@@ -5,7 +5,6 @@ import { ReferralsModule } from '@api/modules/referrals/referrals.module';
 import { UsersController } from './controllers/users.controller';
 import { AdminUsersController } from './controllers/admin-users.controller';
 import { UsersService } from './services/users.service';
-import { UserAccountCleanupJob } from './jobs/user-account-cleanup.job';
 
 @Module({
   imports: [
@@ -14,7 +13,7 @@ import { UserAccountCleanupJob } from './jobs/user-account-cleanup.job';
     forwardRef(() => ReferralsModule),
   ],
   controllers: [UsersController, AdminUsersController],
-  providers: [UsersService, UserAccountCleanupJob],
+  providers: [UsersService],
   exports: [UsersService],
 })
 export class UsersModule {}

@@ -12,7 +12,6 @@ import { VendorOrdersController } from './controllers/vendor-orders.controller';
 import { OrderCheckoutService } from './services/order-checkout.service';
 import { OrderStatusService } from './services/order-status.service';
 import { OrdersService } from './services/orders.service';
-import { UnpaidOrdersJob } from './jobs/unpaid-orders.job';
 
 @Module({
   imports: [
@@ -33,7 +32,6 @@ import { UnpaidOrdersJob } from './jobs/unpaid-orders.job';
     OrdersService,
     OrderStatusService,
     OrderCheckoutService,
-    UnpaidOrdersJob,
   ],
   exports: [OrdersService],
 })

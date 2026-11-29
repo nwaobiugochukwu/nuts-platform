@@ -151,6 +151,35 @@ services:
       retries: 12
       start_period: 60s
 
+  workflow-worker:
+    <<: *api-dev-common
+    image: nuts-api-dev:latest
+    pull_policy: never
+    container_name: nuts_workflow_worker_dev
+    ports:
+      - "3005:3005"
+    environment:
+      <<: *api-dev-env
+      PROCESS_ROLE: workflow-worker
+      DEV_LABEL: workflow-worker
+      HEALTH_PORT: "3005"
+      TEMPORAL_ENABLED: "true"
+      TEMPORAL_ADDRESS: "temporal:7233"
+      TEMPORAL_NAMESPACE: "nuts-dev"
+    depends_on:
+      temporal:
+        condition: service_started
+      api:
+        condition: service_healthy
+    networks:
+      - nuts_net
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:3005/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 60s
+
   # Apply schema changes once before starting any production API replica.
   # A failed migration keeps api-prod blocked by service_completed_successfully.
   api-migrate:

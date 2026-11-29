@@ -1222,9 +1222,8 @@ export class CartService {
 
   /** W7: reset the abandoned-cart recovery timer when the cart changes. */
   private signalCartActivity(cartId: string, userId: string): void {
-    if (!this.temporal?.enabled) return;
     const updatedAtMs = Date.now();
-    void this.temporal.signalWithStart({
+    void this.temporal?.signalWithStart({
       workflowType: 'cartRecoveryWorkflow',
       workflowId: `cart-recovery:${cartId}`,
       taskQueue: TASK_QUEUES.lifecycle,
@@ -1236,8 +1235,7 @@ export class CartService {
 
   /** W7: tell the workflow the cart is done so it exits without sending a reminder. */
   private signalCartClosed(cartId: string): void {
-    if (!this.temporal?.enabled) return;
-    void this.temporal.signal(`cart-recovery:${cartId}`, 'cartClosed').catch(() => undefined);
+    void this.temporal?.signal(`cart-recovery:${cartId}`, 'cartClosed').catch(() => undefined);
   }
 
   // ---------------------------------------------------------------------------

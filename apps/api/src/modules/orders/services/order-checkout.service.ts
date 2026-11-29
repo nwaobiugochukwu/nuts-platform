@@ -303,16 +303,14 @@ export class OrderCheckoutService {
     // W1: start the payment-expiry timer for this order. The workflow sleeps for
     // the checkout TTL and cancels the order if payment never arrives. The
     // signal `orderPaid` from the payment-confirmation service stops it early.
-    if (this.temporal?.enabled) {
-      void this.temporal.startWorkflow({
-        workflowType: 'orderPaymentExpiryWorkflow',
-        workflowId: `order-payment:${order.id}`,
-        taskQueue: TASK_QUEUES.payments,
-        args: [{ orderId: order.id, timeoutMs: UNPAID_ORDER_EXPIRATION.PENDING_TTL_MINUTES * 60 * 1000 }],
-      }).catch((err: unknown) => {
-        this.logger.error(`Failed to start order-payment-expiry workflow for ${order.id}: ${err instanceof Error ? err.message : String(err)}`);
-      });
-    }
+    void this.temporal?.startWorkflow({
+      workflowType: 'orderPaymentExpiryWorkflow',
+      workflowId: `order-payment:${order.id}`,
+      taskQueue: TASK_QUEUES.payments,
+      args: [{ orderId: order.id, timeoutMs: UNPAID_ORDER_EXPIRATION.PENDING_TTL_MINUTES * 60 * 1000 }],
+    }).catch((err: unknown) => {
+      this.logger.error(`Failed to start order-payment-expiry workflow for ${order.id}: ${err instanceof Error ? err.message : String(err)}`);
+    });
 
     return response;
   }
