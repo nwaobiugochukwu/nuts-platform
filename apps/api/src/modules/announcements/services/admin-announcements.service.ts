@@ -244,14 +244,18 @@ export class AdminAnnouncementsService {
     });
 
     // W6: replace the per-minute cron poll with a durable Temporal timer.
-    void this.temporal?.startWorkflow({
-      workflowType: 'announcementPublishWorkflow',
-      workflowId: `announcement:${id}`,
-      taskQueue: TASK_QUEUES.comms,
-      args: [{ announcementId: id, scheduledAtMs: scheduledAt.getTime() }],
-    }).catch((err: unknown) => {
-      this.logger.error(`Failed to start announcement workflow for ${id}: ${err instanceof Error ? err.message : String(err)}`);
-    });
+    void this.temporal
+      ?.startWorkflow({
+        workflowType: 'announcementPublishWorkflow',
+        workflowId: `announcement:${id}`,
+        taskQueue: TASK_QUEUES.comms,
+        args: [{ announcementId: id, scheduledAtMs: scheduledAt.getTime() }],
+      })
+      .catch((err: unknown) => {
+        this.logger.error(
+          `Failed to start announcement workflow for ${id}: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      });
 
     return saved;
   }

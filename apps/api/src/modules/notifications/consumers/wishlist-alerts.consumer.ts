@@ -1,6 +1,11 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { OnModuleInit } from '@nestjs/common';
-import { NotificationPriority, NotificationType, Prisma, ROLE } from '@prisma/client';
+import {
+  NotificationPriority,
+  NotificationType,
+  Prisma,
+  ROLE,
+} from '@prisma/client';
 import { roleCan } from '@api/config/process-role.config';
 import { PrismaService } from '@api/infrastructure/database/prisma.service';
 import { RabbitMQService } from '@api/infrastructure/messaging/rabbitmq/rabbitmq.service';
@@ -47,7 +52,9 @@ export class WishlistAlertsConsumer implements OnModuleInit {
     );
   }
 
-  private async handlePriceChanged(payload: PriceChangedPayload): Promise<void> {
+  private async handlePriceChanged(
+    payload: PriceChangedPayload,
+  ): Promise<void> {
     const { productId, oldPrice, newPrice } = payload;
     const currentPrice = new Prisma.Decimal(newPrice);
     const previousPrice = new Prisma.Decimal(oldPrice);
@@ -119,7 +126,12 @@ export class WishlistAlertsConsumer implements OnModuleInit {
         lastObservedStock: { lte: 0 },
         product: { isActive: true, isDeleted: false },
       },
-      select: { id: true, userId: true, lastObservedAt: true, lastObservedStock: true },
+      select: {
+        id: true,
+        userId: true,
+        lastObservedAt: true,
+        lastObservedStock: true,
+      },
     });
 
     for (const item of wishlistItems) {

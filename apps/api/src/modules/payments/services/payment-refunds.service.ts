@@ -291,14 +291,18 @@ export class PaymentRefundsService {
     );
 
     if (claim.shouldSubmit) {
-      void this.temporal?.startWorkflow({
-        workflowType: 'refundReconcileWorkflow',
-        workflowId: `refund:${claim.refund.id}`,
-        taskQueue: TASK_QUEUES.payments,
-        args: [{ refundId: claim.refund.id }],
-      }).catch((err: unknown) => {
-        this.logger.error(`Failed to start refund workflow for ${claim.refund.id}: ${err instanceof Error ? err.message : String(err)}`);
-      });
+      void this.temporal
+        ?.startWorkflow({
+          workflowType: 'refundReconcileWorkflow',
+          workflowId: `refund:${claim.refund.id}`,
+          taskQueue: TASK_QUEUES.payments,
+          args: [{ refundId: claim.refund.id }],
+        })
+        .catch((err: unknown) => {
+          this.logger.error(
+            `Failed to start refund workflow for ${claim.refund.id}: ${err instanceof Error ? err.message : String(err)}`,
+          );
+        });
     }
 
     const [updated, latestRefund] = await Promise.all([

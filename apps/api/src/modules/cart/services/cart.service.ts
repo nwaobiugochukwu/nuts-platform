@@ -512,7 +512,8 @@ export class CartService {
     }
 
     const normalizedVariantId = this.normalizeVariantId(variantId);
-    let quantityChange: { added: boolean; change: CartItemChange } | null = null;
+    let quantityChange: { added: boolean; change: CartItemChange } | null =
+      null;
     let updatedCartId = '';
 
     await this.runSerializableTransaction(async (tx) => {
@@ -1223,19 +1224,30 @@ export class CartService {
   /** W7: reset the abandoned-cart recovery timer when the cart changes. */
   private signalCartActivity(cartId: string, userId: string): void {
     const updatedAtMs = Date.now();
-    void this.temporal?.signalWithStart({
-      workflowType: 'cartRecoveryWorkflow',
-      workflowId: `cart-recovery:${cartId}`,
-      taskQueue: TASK_QUEUES.lifecycle,
-      args: [{ cartId, userId, reminderDelayMs: ABANDONED_CART.FIRST_REMINDER_HOURS * 60 * 60 * 1000 }],
-      signal: 'cartActivity',
-      signalArgs: [{ updatedAtMs }],
-    }).catch(() => undefined);
+    void this.temporal
+      ?.signalWithStart({
+        workflowType: 'cartRecoveryWorkflow',
+        workflowId: `cart-recovery:${cartId}`,
+        taskQueue: TASK_QUEUES.lifecycle,
+        args: [
+          {
+            cartId,
+            userId,
+            reminderDelayMs:
+              ABANDONED_CART.FIRST_REMINDER_HOURS * 60 * 60 * 1000,
+          },
+        ],
+        signal: 'cartActivity',
+        signalArgs: [{ updatedAtMs }],
+      })
+      .catch(() => undefined);
   }
 
   /** W7: tell the workflow the cart is done so it exits without sending a reminder. */
   private signalCartClosed(cartId: string): void {
-    void this.temporal?.signal(`cart-recovery:${cartId}`, 'cartClosed').catch(() => undefined);
+    void this.temporal
+      ?.signal(`cart-recovery:${cartId}`, 'cartClosed')
+      .catch(() => undefined);
   }
 
   // ---------------------------------------------------------------------------

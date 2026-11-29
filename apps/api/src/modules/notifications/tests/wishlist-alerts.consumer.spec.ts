@@ -1,4 +1,9 @@
-import { NotificationPriority, NotificationType, Prisma, ROLE } from '@prisma/client';
+import {
+  NotificationPriority,
+  NotificationType,
+  Prisma,
+  ROLE,
+} from '@prisma/client';
 import { DomainEvents } from '@api/infrastructure/messaging/events/domain-events.constants';
 import { RABBITMQ_QUEUES } from '@api/infrastructure/messaging/rabbitmq/rabbitmq.constants';
 import {
@@ -149,7 +154,10 @@ describe('WishlistAlertsConsumer', () => {
   });
 
   it('ignores a message with no productId', async () => {
-    await handle({ oldPrice: '500', newPrice: '300' }, DomainEvents.PRODUCT_PRICE_CHANGED);
+    await handle(
+      { oldPrice: '500', newPrice: '300' },
+      DomainEvents.PRODUCT_PRICE_CHANGED,
+    );
 
     expect(notifications.create).not.toHaveBeenCalled();
   });
