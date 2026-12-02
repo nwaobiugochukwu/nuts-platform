@@ -57,3 +57,50 @@ describe('EmailService new-device sign-in email', () => {
     expect(send.mock.calls[0][0].html).toContain('Hello Customer');
   });
 });
+
+describe('EmailService reserved test domains', () => {
+  const send = jest.fn().mockResolvedValue(undefined);
+  let service: EmailService;
+
+  beforeEach(() => {
+    send.mockClear();
+    service = new EmailService(
+      { send, verifyConnection: jest.fn() } as never,
+      { executeEmail: (fn: () => Promise<unknown>) => fn() } as never,
+    );
+    jest
+      .spyOn((service as any).logger, 'debug')
+      .mockImplementation(() => undefined);
+  });
+
+  it.each([
+    'seed-user-1@seed.nuts.test',
+    'someone@mail.invalid',
+    'dev@app.localhost',
+    'UPPER@SEED.NUTS.TEST',
+  ])('does not send to %s', async (to) => {
+    await service.sendEmail({ to, subject: 'Hello', html: '<p>Hi</p>' });
+
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it('sends to a real address', async () => {
+    await service.sendEmail({
+      to: 'ada@example.com',
+      subject: 'Hello',
+      html: '<p>Hi</p>',
+    });
+
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  it('drops only the test-domain recipients from a mixed list', async () => {
+    await service.sendEmail({
+      to: ['ada@example.com', 'seed-user-1@seed.nuts.test'],
+      subject: 'Hello',
+      html: '<p>Hi</p>',
+    });
+
+    expect(send.mock.calls[0][0].to).toEqual(['ada@example.com']);
+  });
+});

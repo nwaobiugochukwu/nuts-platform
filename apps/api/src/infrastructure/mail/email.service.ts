@@ -20,6 +20,17 @@ import {
   PdfInvoiceData,
 } from '@api/common/utils/pdf-generator.util';
 
+/** RFC 2606 reserved top-level domains: nothing there can receive mail (seed data uses @seed.nuts.test). */
+const RESERVED_TEST_DOMAIN = /\.(test|invalid|localhost)$/i;
+
+/** The recipients that can actually receive mail; reserved test domains are dropped. */
+export function deliverableRecipients(to: string | string[]): string[] {
+  return (Array.isArray(to) ? to : [to]).filter((address) => {
+    const domain = address.slice(address.lastIndexOf('@') + 1).trim();
+    return !RESERVED_TEST_DOMAIN.test(domain);
+  });
+}
+
 @Injectable()
 export class EmailService implements OnModuleInit {
   private readonly logger = new Logger(EmailService.name);
@@ -196,6 +207,18 @@ export class EmailService implements OnModuleInit {
    * same provider, circuit breaker, and safe error handling.
    */
   public async sendEmail(options: SendEmailOptions): Promise<void> {
+    const deliverable = deliverableRecipients(options.to);
+    if (deliverable.length === 0) {
+      this.logger.debug(
+        `Not sending "${options.subject}": every recipient uses a reserved test domain.`,
+      );
+      return;
+    }
+    options = {
+      ...options,
+      to: Array.isArray(options.to) ? deliverable : deliverable[0],
+    };
+
     try {
       await this.circuitBreaker.executeEmail(async () => {
         await this.emailProvider.send(options);
