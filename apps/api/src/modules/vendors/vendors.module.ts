@@ -1,6 +1,7 @@
 import { forwardRef, Module } from '@nestjs/common';
 import { PrismaModule } from '@api/infrastructure/database/prisma.module';
 import { SecurityModule } from '@api/modules/security/security.module';
+import { PlatformModule } from '@api/modules/platform/platform.module';
 import { AuthCookiesModule } from '@api/modules/auth/auth-cookies.module';
 import { AuthModule } from '@api/modules/auth/auth.module';
 import { OtpService } from '@api/modules/auth/services/otp.service';
@@ -17,6 +18,7 @@ import { RegistrationsGuard } from '@api/common/guards/registrations.guard';
   imports: [
     PrismaModule,
     SecurityModule,
+    PlatformModule,
     AuthCookiesModule,
     forwardRef(() => AuthModule),
   ],

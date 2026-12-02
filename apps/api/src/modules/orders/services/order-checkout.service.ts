@@ -361,6 +361,7 @@ export class OrderCheckoutService {
 
         const totalAmount = await this.priceCart(tx, cart);
         const discounts = await this.applyDiscounts(
+          tx,
           userId,
           dto,
           cart,
@@ -578,6 +579,7 @@ export class OrderCheckoutService {
 
   /** Every voucher that applies, by the same engine the cart previewed with, and the amount to charge. */
   private async applyDiscounts(
+    tx: TransactionClient,
     userId: string,
     dto: CheckoutDto,
     cart: CheckoutCart,
@@ -628,7 +630,10 @@ export class OrderCheckoutService {
         lineTotal: item.unitPrice.mul(item.quantity),
         quantity: item.quantity,
       })),
-      { strict: true, includeAutomatic: true },
+      // `db: tx`: this runs inside the checkout transaction, which already holds a pooled connection.
+      // A read on the normal client would need a second one, and enough concurrent checkouts would
+      // wait on each other for the last connections until they time out.
+      { strict: true, includeAutomatic: true, db: tx },
     );
 
     appliedVouchers = resolved.applied.map(

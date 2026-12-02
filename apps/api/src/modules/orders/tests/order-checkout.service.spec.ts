@@ -525,7 +525,7 @@ describe('OrderCheckoutService', () => {
             quantity: 2,
           }),
         ],
-        { strict: true, includeAutomatic: true },
+        { strict: true, includeAutomatic: true, db: tx },
       );
       const data = tx.order.create.mock.calls[0][0].data;
       expect(data.discountAmount).toEqual(D(500));
@@ -543,6 +543,19 @@ describe('OrderCheckoutService', () => {
         D(400),
         tx,
       );
+    });
+
+    it('resolves discounts on the transaction’s client, so checkout never needs a second pooled connection', async () => {
+      discounts.resolveVoucherStack.mockResolvedValue({
+        applied: [],
+        totalDiscount: D(0),
+      });
+
+      await checkout({ ...inline });
+
+      const options = discounts.resolveVoucherStack.mock.calls[0][3];
+      expect(options.db).toBe(tx);
+      expect(options.db).not.toBe(prisma);
     });
 
     it('merges the older single code with the list, trimmed, and ignores blanks', async () => {

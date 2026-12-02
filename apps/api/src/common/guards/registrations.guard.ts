@@ -2,13 +2,10 @@ import {
   CanActivate,
   ExecutionContext,
   Injectable,
-  Logger,
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
-import { CacheService } from '@api/infrastructure/cache/cache.service';
-import type { PlatformConfig } from '@api/common/types/platform-config.types';
-import { PLATFORM_CONFIG_CACHE_KEY } from '@api/common/constants/platform-config.constants';
+import { PlatformConfigProvider } from '@api/common/providers/platform-config.provider';
 
 /**
  * Discriminator stored in route metadata by the @RegistrationType() decorator.
@@ -34,16 +31,15 @@ export type RegistrationKind = 'user' | 'vendor';
  *   @RegistrationType('vendor')         ← vendor registration endpoint
  *   async register(…) { … }
  *
- * The guard intentionally fails open if Redis is unavailable — a cache
- * outage must not lock all new users out of the platform permanently.
+ * The switch lives in the database (Redis only caches it). If the database
+ * cannot be read, the platform service returns the last known value, or the
+ * safe default (registrations open), so an outage never changes who may sign up.
  */
 @Injectable()
 export class RegistrationsGuard implements CanActivate {
-  private readonly logger = new Logger(RegistrationsGuard.name);
-
   constructor(
     private readonly reflector: Reflector,
-    private readonly cache: CacheService,
+    private readonly platform: PlatformConfigProvider,
   ) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
@@ -55,21 +51,9 @@ export class RegistrationsGuard implements CanActivate {
     // If no @RegistrationType() decorator is present, skip the guard.
     if (!kind) return true;
 
-    let config: PlatformConfig | undefined;
-    try {
-      config = await this.cache.get<PlatformConfig>(PLATFORM_CONFIG_CACHE_KEY);
-    } catch (error) {
-      // Fail open on cache errors — a Redis outage must not block sign-ups.
-      this.logger.warn(
-        `RegistrationsGuard cache read failed — failing open: ${
-          error instanceof Error ? error.message : String(error)
-        }`,
-      );
-      return true;
-    }
-
-    // No config stored yet → use safe defaults (registrations open).
-    if (!config) return true;
+    // Never throws: if the database cannot be read it returns the last known value (or the safe
+    // defaults, registrations open), so a Redis or database outage never changes who may sign up.
+    const config = await this.platform.getPlatformConfig();
 
     const allowed =
       kind === 'vendor'
