@@ -226,6 +226,12 @@ export class PaymentsService {
       }
     }
 
+    if (!payment.user) {
+      throw new BadRequestException(
+        'This payment is no longer linked to an account.',
+      );
+    }
+
     const amountKobo = toPaystackAmount(payment.amount);
 
     const payload: PaystackInitializePayload = {

@@ -13,6 +13,7 @@ import { Prisma, ROLE } from '@prisma/client';
 import * as bcrypt from 'bcrypt';
 
 import { CacheService } from '@api/infrastructure/cache/cache.service';
+import { mapDeleteBlockedByHistory } from '@api/common/utils/prisma-error.util';
 import { PrismaService } from '@api/infrastructure/database/prisma.service';
 import {
   AuditLogService,
@@ -24,6 +25,7 @@ import { DEFAULT_ACCOUNT_DELETION_GRACE_DAYS } from '../constants/account-lifecy
 import { AdminSuspendDto } from '../dto/admin-suspend.dto';
 import { ChangePasswordDto } from '../dto/change-password.dto';
 import { DeactivateAccountResponseDto } from '../dto/deactivate-account-response.dto';
+import { PermanentDeleteOutcome } from '../types/permanent-delete-outcome.types';
 import { QueryUserDto } from '../dto/query-user.dto';
 import { SuspendUserResponseDto } from '../dto/suspend-user-response.dto';
 import { UpdateUserDto } from '../dto/update-user.dto';
@@ -659,7 +661,14 @@ export class UsersService {
     return this.toResponseDto(updatedUser);
   }
 
-  async permanentDelete(userId: string): Promise<void> {
+  /**
+   * Self-service "delete my account".
+   *
+   * An account with orders, carts, payments or wallet history is never hard-deleted: that
+   * history must be kept. It is deactivated instead (the grace-period flow), and the caller is
+   * told so. Only an account with no history at all is removed outright.
+   */
+  async permanentDelete(userId: string): Promise<PermanentDeleteOutcome> {
     const user = await this.prisma.user.findUnique({
       where: {
         id: userId,
@@ -667,6 +676,8 @@ export class UsersService {
       select: {
         id: true,
         role: true,
+        isActive: true,
+        scheduledPermanentDeleteAt: true,
       },
     });
 
@@ -678,17 +689,86 @@ export class UsersService {
       throw new ConflictException('Cannot permanently delete an admin account');
     }
 
-    await this.prisma.user.delete({
-      where: {
-        id: userId,
-      },
-    });
+    if (await this.userHasHistory(userId)) {
+      return this.deactivateInsteadOfDelete(user);
+    }
+
+    try {
+      await this.prisma.user.delete({
+        where: {
+          id: userId,
+        },
+      });
+    } catch (error) {
+      // A RESTRICT foreign key still holds something that must be kept (for example a voucher
+      // usage record). Keep it and deactivate the account instead.
+      if (
+        error instanceof Prisma.PrismaClientKnownRequestError &&
+        error.code === 'P2003'
+      ) {
+        return this.deactivateInsteadOfDelete(user);
+      }
+      throw error;
+    }
 
     await this.invalidateActiveAccountCache(userId);
 
     auditDetails({
       entityId: userId,
     });
+
+    return { deleted: true };
+  }
+
+  private async deactivateInsteadOfDelete(user: {
+    id: string;
+    isActive: boolean;
+    scheduledPermanentDeleteAt: Date | null;
+  }): Promise<PermanentDeleteOutcome> {
+    if (!user.isActive) {
+      return {
+        deleted: false,
+        deactivation: {
+          message:
+            'Your account is already deactivated. Your order and payment history is kept, so the account is not deleted outright.',
+          scheduledPermanentDeleteAt:
+            user.scheduledPermanentDeleteAt ??
+            this.computeScheduledDeletionDate(),
+        },
+      };
+    }
+
+    return { deleted: false, deactivation: await this.deactivate(user.id) };
+  }
+
+  /** Orders, carts, payments, wallet ledger rows or money in the wallet. */
+  private async userHasHistory(userId: string): Promise<boolean> {
+    const [order, cart, payment, walletHistory] = await Promise.all([
+      this.prisma.order.findFirst({ where: { userId }, select: { id: true } }),
+      this.prisma.cart.findFirst({ where: { userId }, select: { id: true } }),
+      this.prisma.payment.findFirst({
+        where: { userId },
+        select: { id: true },
+      }),
+      this.userHasWalletHistory(userId),
+    ]);
+
+    return !!order || !!cart || !!payment || walletHistory;
+  }
+
+  /** Ledger rows, or a balance with no ledger rows behind it. */
+  private async userHasWalletHistory(userId: string): Promise<boolean> {
+    const [ledgerRows, wallet] = await Promise.all([
+      this.prisma.walletTransaction.count({
+        where: { userWallet: { userId } },
+      }),
+      this.prisma.userWallet.findUnique({
+        where: { userId },
+        select: { balance: true },
+      }),
+    ]);
+
+    return ledgerRows > 0 || (!!wallet && !wallet.balance.isZero());
   }
 
   async adminSuspend(
@@ -906,11 +986,24 @@ export class UsersService {
 
     this.assertNoRelatedRecords(user);
 
-    await this.prisma.user.delete({
-      where: {
-        id: userId,
-      },
-    });
+    if (await this.userHasWalletHistory(userId)) {
+      throw new ConflictException(
+        'Cannot permanently delete user with existing wallet history',
+      );
+    }
+
+    try {
+      await this.prisma.user.delete({
+        where: {
+          id: userId,
+        },
+      });
+    } catch (error) {
+      mapDeleteBlockedByHistory(
+        error,
+        'Cannot permanently delete user with history that must be kept',
+      );
+    }
 
     await this.invalidateActiveAccountCache(userId);
 

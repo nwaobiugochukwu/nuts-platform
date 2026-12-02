@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   Injectable,
   NotFoundException,
   Optional,
@@ -17,7 +18,10 @@ import {
 } from '@api/common/constants/cache.constants';
 
 import { resolveCategoryIdFromPath } from '@api/common/utils/category-path.util';
-import { mapPrismaError } from '@api/common/utils/prisma-error.util';
+import {
+  mapDeleteBlockedByHistory,
+  mapPrismaError,
+} from '@api/common/utils/prisma-error.util';
 import { generateSlug } from '@api/common/utils/slug.util';
 import { getStockStatus } from '@api/common/utils/stock-status.util';
 
@@ -1125,9 +1129,11 @@ export class ProductsService {
   }
 
   /**
-   * Permanently deletes a product.
+   * Permanently deletes a product that has never been ordered.
    *
-   * Foreign-key failures are mapped through mapPrismaError().
+   * Order lines keep a RESTRICT foreign key to the product, so a product with order history
+   * cannot be removed: it is refused with a 409 that points to deactivation. The check below
+   * gives a clear message; the foreign key is the backstop if an order is placed in between.
    */
   async permanentRemove(id: string): Promise<void> {
     const product = await this.prisma.product.findUnique({
@@ -1146,6 +1152,14 @@ export class ProductsService {
       throw new NotFoundException('Product not found');
     }
 
+    const orderLines = await this.prisma.orderItem.count({
+      where: { productId: id },
+    });
+    const blockedMessage = `This product appears in ${orderLines} order line(s), and order history must be kept, so it cannot be permanently deleted. Deactivate it instead.`;
+    if (orderLines > 0) {
+      throw new ConflictException(blockedMessage);
+    }
+
     try {
       await this.prisma.product.delete({
         where: {
@@ -1153,7 +1167,10 @@ export class ProductsService {
         },
       });
     } catch (error) {
-      mapPrismaError(error);
+      mapDeleteBlockedByHistory(
+        error,
+        'This product was ordered while it was being deleted, and order history must be kept. Deactivate it instead.',
+      );
     }
 
     await this.invalidateProductCaches({

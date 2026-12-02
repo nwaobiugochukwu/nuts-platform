@@ -209,12 +209,14 @@ export class OrderStatusService {
             },
           });
 
-          const orderNotification = this.orderStatusNotification(
-            current.userId,
-            current.id,
-            current.orderNumber,
-            nextStatus,
-          );
+          const orderNotification = current.userId
+            ? this.orderStatusNotification(
+                current.userId,
+                current.id,
+                current.orderNumber,
+                nextStatus,
+              )
+            : null;
           if (orderNotification) {
             await ctx.emit(
               'order',
@@ -363,7 +365,7 @@ export class OrderStatusService {
     ctx: TransactionContext,
     orderId: string,
     nextStatus: OrderStatus,
-    orderUserId: string | undefined,
+    orderUserId: string | null | undefined,
   ): Promise<void> {
     if (!orderUserId) {
       return;
@@ -435,7 +437,7 @@ export class OrderStatusService {
           const payload: OrderShippedPayload = {
             orderId: order.id,
             orderNumber: order.orderNumber,
-            userId: order.userId,
+            userId: order.user.id,
             userEmail: order.user.email,
             userFirstName: order.user.firstName,
 
@@ -463,7 +465,7 @@ export class OrderStatusService {
           const payload: OrderDeliveredPayload = {
             orderId: order.id,
             orderNumber: order.orderNumber,
-            userId: order.userId,
+            userId: order.user.id,
             userEmail: order.user.email,
             userFirstName: order.user.firstName,
             items,
@@ -482,7 +484,7 @@ export class OrderStatusService {
           const payload: OrderCancelledPayload = {
             orderId: order.id,
             orderNumber: order.orderNumber,
-            userId: order.userId,
+            userId: order.user.id,
             userEmail: order.user.email,
             userFirstName: order.user.firstName,
 

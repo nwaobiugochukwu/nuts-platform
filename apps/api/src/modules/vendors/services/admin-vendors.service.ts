@@ -1,7 +1,13 @@
-﻿import { Injectable, Logger, NotFoundException } from '@nestjs/common';
+﻿import {
+  ConflictException,
+  Injectable,
+  Logger,
+  NotFoundException,
+} from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { VendorProfileDto } from '@api/modules/vendors/dto/vendor-response.dto';
 import { VendorStatusResponseDto } from '@api/modules/vendors/dto/vendor-status-response.dto';
+import { assertVendorHasNoHistory } from '@api/modules/vendors/utils/vendor-history.util';
 import { CacheService } from '@api/infrastructure/cache/cache.service';
 import { EmailService } from '@api/infrastructure/mail/email.service';
 import { PrismaService } from '@api/infrastructure/database/prisma.service';
@@ -193,6 +199,12 @@ export class AdminVendorsService {
   }
 
   async delete(adminId: string, id: string): Promise<void> {
+    await assertVendorHasNoHistory(
+      this.prisma,
+      id,
+      'Deactivate the vendor instead.',
+    );
+
     let vendor: {
       id: string;
       email: string;
@@ -205,6 +217,14 @@ export class AdminVendorsService {
         select: { id: true, email: true, storeName: true, storeSlug: true },
       });
     } catch (error) {
+      if (
+        error instanceof Prisma.PrismaClientKnownRequestError &&
+        error.code === 'P2003'
+      ) {
+        throw new ConflictException(
+          'This vendor gained order or wallet history while it was being deleted, and that history must be kept. Deactivate the vendor instead.',
+        );
+      }
       this.rethrowNotFound(error);
     }
 

@@ -19,6 +19,32 @@ import {
   type VendorOrderWithRelationsList,
 } from './order-includes.util';
 
+/** Shown when the account behind an order has been deleted and the order kept for its history. */
+const DELETED_CUSTOMER = {
+  id: 'deleted-customer',
+  email: '',
+  firstName: 'Deleted',
+  lastName: 'customer',
+} as const;
+
+type OrderCustomer = {
+  id: string;
+  email: string;
+  firstName: string | null;
+  lastName: string | null;
+};
+
+function customerOf(user: OrderCustomer | null): OrderCustomer {
+  return user
+    ? {
+        id: user.id,
+        email: user.email,
+        firstName: user.firstName,
+        lastName: user.lastName,
+      }
+    : { ...DELETED_CUSTOMER };
+}
+
 // Turns loaded orders into the response shapes of the customer, vendor and admin endpoints,
 // and reads the variant a line was bought with.
 
@@ -262,12 +288,7 @@ export function toVendorResponse(
     createdAt: order.createdAt,
     updatedAt: order.updatedAt,
 
-    customer: {
-      id: order.user.id,
-      email: order.user.email,
-      firstName: order.user.firstName,
-      lastName: order.user.lastName,
-    },
+    customer: customerOf(order.user),
 
     items: order.orderItems.map((item) => ({
       productId: item.productId,
@@ -356,12 +377,7 @@ export function toAdminResponse(
     createdAt: order.createdAt,
     updatedAt: order.updatedAt,
 
-    customer: {
-      id: order.user.id,
-      email: order.user.email,
-      firstName: order.user.firstName,
-      lastName: order.user.lastName,
-    },
+    customer: customerOf(order.user),
 
     payment: order.payment
       ? {
