@@ -84,6 +84,12 @@ export const getApiBaseUrl = (): string => {
  */
 export const DEFAULT_REQUEST_TIMEOUT_MS = 20_000;
 export const UPLOAD_REQUEST_TIMEOUT_MS = 120_000;
+/**
+ * Placing an order reserves stock, prices discounts, and writes the order in one server transaction, which
+ * can take longer than a normal request under load. Giving up early would leave the order being created
+ * while the shopper sees a failure and clicks again.
+ */
+export const CHECKOUT_REQUEST_TIMEOUT_MS = 60_000;
 
 const axiosConfig = {
   baseURL: getApiBaseUrl(),

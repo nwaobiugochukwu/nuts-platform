@@ -6,6 +6,7 @@ import { JwtModule } from '@nestjs/jwt';
 import { PassportModule } from '@nestjs/passport';
 import { ReferralsModule } from '@api/modules/referrals/referrals.module';
 import { SecurityModule } from '@api/modules/security/security.module';
+import { PlatformModule } from '@api/modules/platform/platform.module';
 import { AuthController } from './controllers/auth.controller';
 import { AuthService } from './services/auth.service';
 import { AdminAuthController } from './controllers/admin-auth.controller';
@@ -26,6 +27,7 @@ import { RegistrationsGuard } from '@api/common/guards/registrations.guard';
     AuthCookiesModule,
     ReferralsModule,
     SecurityModule,
+    PlatformModule,
     PassportModule.register({
       session: false,
       defaultStrategy: 'jwt',

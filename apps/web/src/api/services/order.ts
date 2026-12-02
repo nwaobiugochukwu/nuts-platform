@@ -1,4 +1,4 @@
-import { adminApi, userApi, vendorApi } from "@/api/core/client";
+import { adminApi, CHECKOUT_REQUEST_TIMEOUT_MS, userApi, vendorApi } from "@/api/core/client";
 import type {
 AdminOrderResponseDto,
 CheckoutResponseDto,
@@ -28,6 +28,7 @@ export const orderService = {
     const key = idempotencyKey || (typeof crypto !== "undefined" ? crypto.randomUUID() : `order-${Date.now()}`);
     return userApi.post<CheckoutResponseDto>("/orders/checkout", payload, {
       headers: { "idempotency-key": key },
+      timeout: CHECKOUT_REQUEST_TIMEOUT_MS,
     });
   },
   list(params?: { page?: number; limit?: number; status?: string }) {

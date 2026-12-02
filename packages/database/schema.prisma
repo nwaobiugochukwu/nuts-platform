@@ -1348,3 +1348,15 @@ model UserKnownDevice {
   @@unique([userId, deviceHash])
   @@map("user_known_devices")
 }
+
+/// Platform-wide switches an administrator controls (maintenance mode, registrations). The database is the
+/// source of truth; Redis only caches it, so a cache flush or expiry can never reset a switch.
+model PlatformConfig {
+  /// One row per config document, for example "governance".
+  key              String   @id
+  value            Json
+  updatedByAdminId String?  @map("updated_by_admin_id")
+  updatedAt        DateTime @default(now()) @updatedAt @map("updated_at")
+
+  @@map("platform_config")
+}

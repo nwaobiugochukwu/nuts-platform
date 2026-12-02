@@ -3,7 +3,7 @@ import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import type {} from 'express';
 import { ROLE } from '@prisma/client';
 import { Roles } from '@api/common/decorators/role.decorator';
-import {} from '@api/common/decorators/get-user.decorator';
+import { GetUser } from '@api/common/decorators/get-user.decorator';
 import { Message } from '@api/common/decorators/message.decorator';
 import {} from '@api/common/utils/request.util';
 import { PlatformService } from '../services/platform.service';
@@ -37,8 +37,9 @@ export class AdminPlatformController {
   @Message('Platform configuration updated successfully')
   async updatePlatformConfig(
     @Body() dto: UpdatePlatformConfigDto,
+    @GetUser('id') adminId: string,
   ): Promise<PlatformConfigResponseDto> {
-    return this.platformService.updatePlatformConfig(dto);
+    return this.platformService.updatePlatformConfig(dto, adminId);
   }
 
   @Get('overview')

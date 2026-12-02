@@ -36,6 +36,13 @@ import { isFirstOrderOnlyDiscount } from '../utils/first-order.util';
 import { VoucherClaimsService } from './voucher-claims.service';
 
 /**
+ * The database client the discount reads run on: the normal client for a cart preview, or the open
+ * transaction's client at checkout. At checkout every read must use the transaction's client, because the
+ * transaction already holds a pooled connection and a read on the normal client would need a second one.
+ */
+export type DiscountDb = Prisma.TransactionClient;
+
+/**
  * Redeeming discount codes: working out which codes apply to a cart (the stack of vouchers and the
  * automatic discounts), checking one code, and recording and releasing its use on an order. Creating
  * and maintaining codes is `DiscountCodeManagementService`; what the storefront shows about offers is
@@ -104,7 +111,8 @@ export class DiscountCodeService {
     {
       strict,
       includeAutomatic = false,
-    }: { strict: boolean; includeAutomatic?: boolean },
+      db = this.prisma,
+    }: { strict: boolean; includeAutomatic?: boolean; db?: DiscountDb },
   ): Promise<{
     applied: Array<{
       discount: DiscountCode;
@@ -138,7 +146,7 @@ export class DiscountCodeService {
     const usable: DiscountCode[] = [];
     for (const code of codes) {
       try {
-        const discount = await this.validate(code, userId);
+        const discount = await this.validate(code, userId, undefined, db);
         if (discount.autoApply) {
           // Automatic offers are never entered or claimed; the engine applies
           // them itself when the cart qualifies.
@@ -164,6 +172,7 @@ export class DiscountCodeService {
       userId,
       lines,
       rejected,
+      db,
     );
   }
 
@@ -322,13 +331,14 @@ export class DiscountCodeService {
     userId: string,
     lines: DiscountLineItem[],
     rejected: Array<{ code: string; error: Error }>,
+    db: DiscountDb,
   ): Promise<{
     applied: ReturnType<DiscountCodeService['evaluateStack']>['applied'];
     rejected: Array<{ code: string; error: Error }>;
     totalDiscount: Prisma.Decimal;
   }> {
     const silent = () => undefined;
-    const autos = await this.findApplicableAutomatic(userId, lines);
+    const autos = await this.findApplicableAutomatic(userId, lines, db);
     if (autos.length === 0) return { ...userStack, rejected };
 
     const autoOnly = this.evaluateStack(autos, lines, silent);
@@ -368,6 +378,7 @@ export class DiscountCodeService {
   private async findApplicableAutomatic(
     userId: string,
     lines: DiscountLineItem[],
+    db: DiscountDb,
   ): Promise<DiscountCode[]> {
     if (lines.length === 0) return [];
 
@@ -379,7 +390,7 @@ export class DiscountCodeService {
         'discounts:auto:any',
         60,
         async () =>
-          (await this.prisma.discountCode.count({
+          (await db.discountCode.count({
             where: { autoApply: true, isActive: true, deletedAt: null },
           })) > 0,
       );
@@ -388,7 +399,7 @@ export class DiscountCodeService {
 
     const now = new Date();
     const vendorIds = [...new Set(lines.map((line) => line.vendorId))];
-    const rows = await this.prisma.discountCode.findMany({
+    const rows = await db.discountCode.findMany({
       where: {
         autoApply: true,
         isActive: true,
@@ -413,7 +424,7 @@ export class DiscountCodeService {
         )
         .map(async (row) => {
           try {
-            return await this.validate(row.code, userId);
+            return await this.validate(row.code, userId, undefined, db);
           } catch {
             return null;
           }
@@ -442,6 +453,7 @@ export class DiscountCodeService {
     rawCode: string,
     userId: string,
     orderAmount?: Prisma.Decimal,
+    db: DiscountDb = this.prisma,
   ): Promise<DiscountCode> {
     const code = normalizeDiscountCode(rawCode);
 
@@ -449,7 +461,7 @@ export class DiscountCodeService {
       throw new BadRequestException('Discount code is required.');
     }
 
-    const discount = await this.prisma.discountCode.findFirst({
+    const discount = await db.discountCode.findFirst({
       where: {
         code,
         isActive: true,
@@ -485,7 +497,7 @@ export class DiscountCodeService {
     // holds a slot for them and is therefore not counted against them.
     if (discount.usageLimit !== null) {
       const reservedByOthers = await VoucherClaimsService.reservedByOthers(
-        this.prisma,
+        db,
         discount.id,
         userId,
       );
@@ -509,7 +521,7 @@ export class DiscountCodeService {
      * customer has never used this code.
      */
     if (discount.perUserUsageLimit !== null) {
-      const userUsage = await this.prisma.discountCodeUserUsage.findUnique({
+      const userUsage = await db.discountCodeUserUsage.findUnique({
         where: {
           discountCodeId_userId: {
             discountCodeId: discount.id,
@@ -534,7 +546,7 @@ export class DiscountCodeService {
      * the customer must not have any prior non-cancelled orders.
      */
     if (isFirstOrderOnlyDiscount(discount)) {
-      const priorOrdersCount = await this.prisma.order.count({
+      const priorOrdersCount = await db.order.count({
         where: {
           userId,
           status: {

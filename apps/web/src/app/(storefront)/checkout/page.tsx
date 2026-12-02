@@ -11,6 +11,8 @@ import { Input } from "@/components/ui/input";
 import { queryKey } from "@/lib/query-key";
 import { safePaystackCheckoutUrl } from "@/lib/safe-paystack-url";
 import { clearClientCart } from "@/lib/cart-cleanup";
+import { checkoutIntentKey } from "@/lib/checkout-intent";
+import { createIntentIds } from "@/lib/intent-id";
 import { formatPrice } from "@/lib/util";
 import { useAuthStore } from "@/zustand/auth";
 import { MAX_CLAIMED_VOUCHERS, useDiscountStore } from "@/zustand/discount";
@@ -30,7 +32,7 @@ Truck
 } from "lucide-react";
 import Link from "@/components/navigation/AppLink";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useEffect,useState } from "react";
+import { useEffect,useMemo,useState } from "react";
 import { FormProvider,useForm } from "react-hook-form";
 import { toast } from "sonner";
 import { z } from "zod";
@@ -129,9 +131,19 @@ export default function CheckoutPage() {
     enabled: !cartLoading && !cartError,
   });
 
+  // One Idempotency-Key per checkout attempt: a double click or a retry after a slow or lost response
+  // reuses it (the server returns the order it already created), a changed cart, address or voucher
+  // gets a new one, and it resets once an order exists.
+  const checkoutIntents = useMemo(() => createIntentIds(), []);
+
   const checkoutMutation = useMutation({
-    mutationFn: (payload: CheckoutPayload) => orderService.checkout(payload),
+    mutationFn: (payload: CheckoutPayload) =>
+      orderService.checkout(
+        payload,
+        checkoutIntents.forIntent(checkoutIntentKey(payload, cartData?.cartItems ?? [])),
+      ),
     onSuccess: async (res) => {
+      checkoutIntents.done();
       const order = res.data;
       const orderId = order.id;
       const directUrl = order.authorizationUrl;
