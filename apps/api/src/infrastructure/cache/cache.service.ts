@@ -2,6 +2,7 @@ import { recordCacheLookup } from '@api/common/request-context/request-context.u
 import { Inject, Injectable, Logger } from '@nestjs/common';
 
 import Redis from 'ioredis';
+import { isCacheKey } from './cache-key.util';
 import { REDIS_CLIENT } from './redis.module';
 import { RedlockService } from './redlock.service';
 
@@ -411,23 +412,39 @@ export class CacheService {
   }
 
   /**
-   * Clears the entire Redis database.
+   * Deletes every cache entry, and nothing else.
    *
-   * Keep this for administrative/maintenance operations only.
+   * Redis also holds one-time codes, rate-limit counters, session records, locks, buffered
+   * analytics events and the platform's maintenance flags, so this never flushes the database.
+   * It makes one SCAN pass and deletes only keys that `isCacheKey` accepts (an allowlist of
+   * cache families with a protected-prefix guard). Returns how many keys were deleted.
    */
-  async clear(): Promise<void> {
+  async invalidateAllCaches(): Promise<number> {
     for (const key of this.inFlight.keys()) this.invalidateInFlight(key);
     this.localCache.clear();
     this.localCacheBytes = 0;
+
+    let removed = 0;
     try {
-      await this.redis.flushdb();
+      let cursor = '0';
+      do {
+        const [nextCursor, keys] = await this.redis.scan(cursor, 'COUNT', 500);
+        cursor = nextCursor;
+
+        const doomed = keys.filter(isCacheKey);
+        if (doomed.length > 0) {
+          await this.redis.del(...doomed);
+          removed += doomed.length;
+        }
+      } while (cursor !== '0');
     } catch (error) {
       this.logger.error(
-        `Redis FLUSHDB failed: ${
+        `Redis cache invalidation failed after removing ${removed} key(s): ${
           error instanceof Error ? error.message : String(error)
         }`,
       );
     }
+    return removed;
   }
 
   /**

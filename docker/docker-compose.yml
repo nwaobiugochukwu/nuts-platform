@@ -34,8 +34,6 @@ x-api-dev-common: &api-dev-common
   command: ["npm", "run", "dev:role"]
   env_file:
     - ../apps/api/.env.development
-  extra_hosts:
-    - "host.docker.internal:host-gateway"
   volumes:
     - ../apps/api/src:/app/apps/api/src
     - ../apps/api/prisma.config.ts:/app/apps/api/prisma.config.ts:ro
@@ -50,12 +48,14 @@ x-api-dev-env: &api-dev-env
   RABBITMQ_ENABLED: "true"
   # Containers reach Temporal by service name; the env file's localhost is for host-run programs.
   TEMPORAL_ADDRESS: temporal:7233
-  RABBITMQ_URL: amqp://nuts:nuts_local_dev@host.docker.internal:5672
-  # Postgres/Redis run from docker-compose.db.yml and publish ports on the host.
-  # Inside a container "localhost" is the container itself, so the values in
-  # .env.development (localhost:5433 / :6379) cannot work here.
-  DATABASE_URL: postgresql://postgres:postgrespassword@host.docker.internal:${DB_PORT:-5433}/nuts_dev?schema=public
-  REDIS_URL: redis://host.docker.internal:6379
+  # Postgres, Redis and RabbitMQ run from docker-compose.db.yml on the same network
+  # (nuts-dev-network), so containers reach them by service name and container port. Their host
+  # ports are bound to 127.0.0.1 and are for tools on this machine only. Inside a container
+  # "localhost" is the container itself, so the values in .env.development (localhost:5433 / :6379)
+  # cannot work here.
+  RABBITMQ_URL: amqp://nuts:nuts_local_dev@rabbitmq:5672
+  DATABASE_URL: postgresql://postgres:postgrespassword@postgres:5432/nuts_dev?schema=public
+  REDIS_URL: redis://redis:6379
 
 services:
   # ── Temporal dev server + UI (Development) ────────────────────────────────
@@ -70,8 +70,8 @@ services:
     user: "0:0"
     command: ["server", "start-dev", "--ip", "0.0.0.0", "--db-filename", "/data/temporal.db", "--namespace", "nuts-dev"]
     ports:
-      - "7233:7233"
-      - "8233:8233"
+      - "127.0.0.1:7233:7233"
+      - "127.0.0.1:8233:8233"
     volumes:
       - temporal_data:/data
     networks:
@@ -92,9 +92,9 @@ services:
       target: dev
     image: nuts/api:dev
     ports:
-      - "${API_PORT:-3001}:3001"
+      - "127.0.0.1:${API_PORT:-3001}:3001"
       # Metrics for the local Prometheus (npm run obs:up), which reads these host ports.
-      - "9464:9464"
+      - "127.0.0.1:9464:9464"
     environment:
       <<: *api-dev-env
       PROCESS_ROLE: api
@@ -117,7 +117,7 @@ services:
     image: nuts/api:dev
     pull_policy: never
     ports:
-      - "9465:9465"
+      - "127.0.0.1:9465:9465"
     environment:
       <<: *api-dev-env
       PROCESS_ROLE: queue-worker
@@ -141,7 +141,7 @@ services:
     image: nuts/api:dev
     pull_policy: never
     ports:
-      - "9466:9466"
+      - "127.0.0.1:9466:9466"
     environment:
       <<: *api-dev-env
       PROCESS_ROLE: scheduler
@@ -168,9 +168,9 @@ services:
       target: dev-workflow
     image: nuts/api-workflow:dev
     ports:
-      - "3005:3005"
+      - "127.0.0.1:3005:3005"
       # Metrics for the local Prometheus (dev default port for the workflow-worker).
-      - "9467:9467"
+      - "127.0.0.1:9467:9467"
     environment:
       <<: *api-dev-env
       PROCESS_ROLE: workflow-worker
@@ -392,9 +392,7 @@ services:
     restart: unless-stopped
     profiles: ["dev", "observability"]
     ports:
-      - "${PROMETHEUS_PORT:-9090}:9090"
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
+      - "127.0.0.1:${PROMETHEUS_PORT:-9090}:9090"
     volumes:
       - ../ops/prometheus/prometheus.dev.yml:/etc/prometheus/prometheus.yml:ro
       - ../ops/prometheus/alerts.yml:/etc/prometheus/alerts.yml:ro
@@ -407,7 +405,7 @@ services:
     restart: unless-stopped
     profiles: ["dev", "observability"]
     ports:
-      - "${GRAFANA_PORT:-3030}:3000"
+      - "127.0.0.1:${GRAFANA_PORT:-3030}:3000"
     environment:
       GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-admin}
       GF_USERS_ALLOW_SIGN_UP: "false"
@@ -430,7 +428,7 @@ services:
     restart: unless-stopped
     profiles: ["dev"]
     ports:
-      - "${CLIENT_PORT:-5173}:3000"
+      - "127.0.0.1:${CLIENT_PORT:-5173}:3000"
     env_file:
       - ../apps/web/.env.development
     environment:
@@ -506,8 +504,8 @@ services:
     restart: unless-stopped
     profiles: ["prod", "staging"]
     ports:
-      - "80:80"
-      - "443:443"
+      - "127.0.0.1:80:80"
+      - "127.0.0.1:443:443"
     volumes:
       - ../nginx/nginx.conf:/etc/nginx/nginx.conf:ro
       - ../nginx/conf.d:/etc/nginx/templates:ro

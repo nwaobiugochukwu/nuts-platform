@@ -31,6 +31,7 @@ import { UpdateVendorDto } from '../dto/update-vendor.dto';
 import { VendorReactivateDto } from '../dto/vendor-reactivate.dto';
 import {
   FeaturedVendorDto,
+  PublicVendorDto,
   VendorProfileDto,
 } from '../dto/vendor-response.dto';
 import { VendorStatusResponseDto } from '../dto/vendor-status-response.dto';
@@ -58,6 +59,25 @@ const vendorSelect = {
   avatarUrl: true,
   authProvider: true,
 } as const;
+
+// The only vendor columns public (logged-out) endpoints may read. isActive and isApproved are
+// selected to filter on; they are not returned.
+const publicVendorSelect = {
+  id: true,
+  storeName: true,
+  storeSlug: true,
+  storeDescription: true,
+  storeLogoUrl: true,
+  storeLogoAltText: true,
+  isVerified: true,
+  isActive: true,
+  isApproved: true,
+  createdAt: true,
+} as const;
+
+type PublicVendorSelectPayload = Prisma.VendorGetPayload<{
+  select: typeof publicVendorSelect;
+}>;
 
 type StoreProductRecord = Prisma.ProductGetPayload<{
   select: typeof storeProductSelect;
@@ -474,14 +494,14 @@ export class VendorsService {
     categoryId?: string,
     search?: string,
     requestedLimit?: number,
-  ): Promise<VendorProfileDto[]> {
+  ): Promise<PublicVendorDto[]> {
     const trimmedSearch = search?.trim();
     const limit =
       Number.isFinite(requestedLimit) && requestedLimit! > 0
         ? Math.min(50, Math.floor(requestedLimit!))
         : undefined;
 
-    const cacheKey = `vendors:public:${trimmedSearch ? encodeURIComponent(trimmedSearch.toLowerCase()) : 'all'}:${categoryId ?? 'all'}:${limit ?? 'all'}`;
+    const cacheKey = `vendors:public:v2:${trimmedSearch ? encodeURIComponent(trimmedSearch.toLowerCase()) : 'all'}:${categoryId ?? 'all'}:${limit ?? 'all'}`;
 
     return this.cacheService.wrapStale(cacheKey, VENDOR_STORE_TTL, async () => {
       let targetCategoryIds: string[] | undefined;
@@ -549,7 +569,7 @@ export class VendorsService {
         this.prisma.vendor.findMany({
           where,
           select: {
-            ...vendorSelect,
+            ...publicVendorSelect,
             products: {
               where: { isDeleted: false, isActive: true },
               select: {
@@ -620,7 +640,7 @@ export class VendorsService {
             }
           }
         }
-        return this.toVendorProfile(vendor, Array.from(catMap.values()));
+        return this.toPublicVendor(vendor, Array.from(catMap.values()));
       });
     });
   }
@@ -737,7 +757,7 @@ export class VendorsService {
       .slice(0, limit);
   }
 
-  async findStoreBySlug(storeSlug: string): Promise<VendorProfileDto> {
+  async findStoreBySlug(storeSlug: string): Promise<PublicVendorDto> {
     return this.cacheService.wrapStale(
       VENDOR_STORE(storeSlug),
       VENDOR_STORE_TTL,
@@ -758,7 +778,7 @@ export class VendorsService {
               storeSlug,
             },
             select: {
-              ...vendorSelect,
+              ...publicVendorSelect,
               products: {
                 where: {
                   isDeleted: false,
@@ -833,13 +853,13 @@ export class VendorsService {
           }
         }
 
-        return this.toVendorProfile(vendor, Array.from(catMap.values()));
+        return this.toPublicVendor(vendor, Array.from(catMap.values()));
       },
     );
   }
 
   async findStoreProducts(storeSlug: string): Promise<{
-    store: VendorProfileDto;
+    store: PublicVendorDto;
     products: StoreProductSummary[];
   }> {
     return this.cacheService.wrapStale(
@@ -851,7 +871,7 @@ export class VendorsService {
             storeSlug,
           },
           select: {
-            ...vendorSelect,
+            ...publicVendorSelect,
             products: {
               where: {
                 isDeleted: false,
@@ -897,7 +917,7 @@ export class VendorsService {
         });
 
         return {
-          store: this.toVendorProfile(storeData, Array.from(catMap.values())),
+          store: this.toPublicVendor(storeData, Array.from(catMap.values())),
           products: formattedProducts,
         };
       },
@@ -923,6 +943,23 @@ export class VendorsService {
     }
 
     return vendor;
+  }
+
+  private toPublicVendor(
+    vendor: PublicVendorSelectPayload,
+    categories?: Array<{ id: string; name: string; slug: string }>,
+  ): PublicVendorDto {
+    return {
+      id: vendor.id,
+      storeName: vendor.storeName,
+      storeSlug: vendor.storeSlug,
+      storeDescription: vendor.storeDescription,
+      storeLogoUrl: vendor.storeLogoUrl,
+      storeLogoAltText: vendor.storeLogoAltText,
+      isVerified: vendor.isVerified,
+      createdAt: vendor.createdAt,
+      ...(categories ? { categories } : {}),
+    };
   }
 
   private toVendorProfile(

@@ -73,6 +73,47 @@ export class VendorResponseDto {
   categories?: Array<{ id: string; name: string; slug: string }>;
 }
 
+/**
+ * What anyone can see about a store without logging in. It deliberately omits the vendor's
+ * login email, personal phone, first and last name, business contact fields and account flags.
+ */
+export class PublicVendorDto {
+  @ApiProperty({ description: 'Unique identifier of the vendor' })
+  id!: string;
+
+  @ApiProperty({ description: 'Display name of the store' })
+  storeName!: string;
+
+  @ApiProperty({ description: 'URL-friendly store slug' })
+  storeSlug!: string;
+
+  @ApiPropertyOptional({
+    description: 'Description of the store',
+    nullable: true,
+  })
+  storeDescription!: string | null;
+
+  @ApiPropertyOptional({ description: 'URL of the store logo', nullable: true })
+  storeLogoUrl!: string | null;
+
+  @ApiPropertyOptional({
+    description: 'Alt text for the store logo',
+    nullable: true,
+  })
+  storeLogoAltText!: string | null;
+
+  @ApiProperty({ description: 'Whether the vendor is verified' })
+  isVerified!: boolean;
+
+  @ApiProperty({ description: 'Timestamp when the vendor registered' })
+  createdAt!: Date;
+
+  @ApiPropertyOptional({
+    description: 'Categories of products sold by this store',
+  })
+  categories?: Array<{ id: string; name: string; slug: string }>;
+}
+
 export class FeaturedVendorDto {
   @ApiProperty({ description: 'Unique vendor identifier' })
   id!: string;

@@ -171,4 +171,121 @@ describe('CacheService', () => {
       expect(mockRedis.get).toHaveBeenCalledTimes(2);
     });
   });
+
+  describe('invalidateAllCaches', () => {
+    // A Redis whose keyspace is shared by the cache and by data that must survive.
+    const CACHE_KEYS = [
+      'product:details:1',
+      'products:public:page:1:limit:20',
+      'vendor:store:nuts-store:v3',
+      'stale:vendor:store:nuts-store:v3',
+      'recommendations:for-you:u1',
+    ];
+    const SURVIVING_KEYS = [
+      'otp:v1:user@example.com',
+      'login:attempts:abc',
+      'login:locked:abc',
+      'auth:sess:s1',
+      'ratelimit:default:1.2.3.4',
+      'cron:lock:webhook-inbox-retention',
+      'lock:cron:wishlist-alerts',
+      'tracking:product_views:buffer',
+      'platform:config:governance',
+      'sse:conn:u1:c1',
+      'nuts:heartbeat:queue-worker',
+      'unknown-family:x',
+    ];
+
+    beforeEach(() => {
+      (mockRedis as any).flushdb = jest.fn();
+      (mockRedis as any).flushall = jest.fn();
+      (mockRedis.del as jest.Mock).mockImplementation((...keys: string[]) =>
+        Promise.resolve(keys.length),
+      );
+    });
+
+    it('deletes cache entries and never flushes the database', async () => {
+      (mockRedis.scan as jest.Mock).mockResolvedValue([
+        '0',
+        [...CACHE_KEYS, ...SURVIVING_KEYS],
+      ]);
+
+      const removed = await service.invalidateAllCaches();
+
+      expect(removed).toBe(CACHE_KEYS.length);
+      expect((mockRedis as any).flushdb).not.toHaveBeenCalled();
+      expect((mockRedis as any).flushall).not.toHaveBeenCalled();
+    });
+
+    it('leaves one-time codes, rate limits, locks, sessions, buffers and platform flags alone', async () => {
+      (mockRedis.scan as jest.Mock).mockResolvedValue([
+        '0',
+        [...CACHE_KEYS, ...SURVIVING_KEYS],
+      ]);
+
+      await service.invalidateAllCaches();
+
+      const deleted = (mockRedis.del as jest.Mock).mock.calls.flat();
+      expect([...deleted].sort()).toEqual([...CACHE_KEYS].sort());
+      for (const key of SURVIVING_KEYS) {
+        expect(deleted).not.toContain(key);
+      }
+    });
+
+    it('walks every page of the keyspace', async () => {
+      (mockRedis.scan as jest.Mock)
+        .mockResolvedValueOnce(['17', ['product:details:1', 'otp:v1:a']])
+        .mockResolvedValueOnce(['42', ['login:locked:a', 'category:tree:x']])
+        .mockResolvedValueOnce(['0', ['search:suggest:nuts']]);
+
+      const removed = await service.invalidateAllCaches();
+
+      expect(removed).toBe(3);
+      expect(mockRedis.scan).toHaveBeenCalledTimes(3);
+      expect((mockRedis.scan as jest.Mock).mock.calls.map((c) => c[0])).toEqual(
+        ['0', '17', '42'],
+      );
+      expect((mockRedis.del as jest.Mock).mock.calls.flat().sort()).toEqual([
+        'category:tree:x',
+        'product:details:1',
+        'search:suggest:nuts',
+      ]);
+    });
+
+    it('does not call DEL when a page holds no cache keys', async () => {
+      (mockRedis.scan as jest.Mock).mockResolvedValue([
+        '0',
+        ['otp:v1:a', 'platform:config:governance'],
+      ]);
+
+      expect(await service.invalidateAllCaches()).toBe(0);
+      expect(mockRedis.del).not.toHaveBeenCalled();
+    });
+
+    it('clears the in-process copy too, so the next read goes back to Redis', async () => {
+      const key = 'product:card:item-1';
+      (mockRedis.get as jest.Mock).mockResolvedValue(
+        JSON.stringify({ id: 'item-1' }),
+      );
+      (mockRedis.scan as jest.Mock).mockResolvedValue(['0', []]);
+      await service.get(key);
+      expect(mockRedis.get).toHaveBeenCalledTimes(1);
+
+      await service.invalidateAllCaches();
+      await service.get(key);
+
+      expect(mockRedis.get).toHaveBeenCalledTimes(2);
+    });
+
+    it('reports what it removed even if Redis fails part-way, and does not throw', async () => {
+      jest
+        .spyOn((service as any).logger, 'error')
+        .mockImplementation(() => undefined);
+      (mockRedis.scan as jest.Mock)
+        .mockResolvedValueOnce(['9', ['product:details:1']])
+        .mockRejectedValueOnce(new Error('connection lost'));
+
+      await expect(service.invalidateAllCaches()).resolves.toBe(1);
+    });
+  });
 });
