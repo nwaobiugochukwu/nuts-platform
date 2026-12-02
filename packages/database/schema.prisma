@@ -158,7 +158,7 @@ model User {
   productViews           ProductView[]
   recentProductViews     RecentProductView[]
   recommendationEvents   RecommendationEvent[]
-  followedVendors         VendorFollow[]
+  followedVendors        VendorFollow[]
   referralCode           ReferralCode?
   referralReceived       Referral?               @relation("ReferredUserRelation")
   referralsGiven         Referral[]              @relation("ReferrerRelation")
@@ -217,14 +217,14 @@ model AccountAuthSession {
 /// Short-lived encrypted response used to make refresh-token rotation retries idempotent.
 /// Refresh IDs are stored only as keyed hashes, and receipts expire after the replay window.
 model RefreshRotationReceipt {
-  id                       String   @id @default(uuid())
-  role                     ROLE
-  subjectId                String   @map("subject_id")
-  sessionId                String?  @map("session_id")
-  previousRefreshIdHash    String   @map("previous_refresh_id_hash")
-  encryptedResponse        String   @db.Text @map("encrypted_response")
-  expiresAt                DateTime @map("expires_at")
-  createdAt                DateTime @default(now()) @map("created_at")
+  id                    String   @id @default(uuid())
+  role                  ROLE
+  subjectId             String   @map("subject_id")
+  sessionId             String?  @map("session_id")
+  previousRefreshIdHash String   @map("previous_refresh_id_hash")
+  encryptedResponse     String   @map("encrypted_response") @db.Text
+  expiresAt             DateTime @map("expires_at")
+  createdAt             DateTime @default(now()) @map("created_at")
 
   @@unique([role, subjectId, previousRefreshIdHash], map: "refresh_rotation_receipts_replay_key")
   @@index([expiresAt], map: "refresh_rotation_receipts_expires_at_idx")
@@ -259,12 +259,12 @@ model Vendor {
   createdAt         DateTime  @default(now())
   updatedAt         DateTime  @updatedAt
 
-  vendorWallet       VendorWallet?
-  discountCodes      DiscountCode[]       @relation("VendorDiscountCodes")
-  orderItems         OrderItem[]          @relation("VendorOrderItems")
-  orderStatusChanges OrderStatusHistory[]
-  products           Product[]
-  follows            VendorFollow[]
+  vendorWallet         VendorWallet?
+  discountCodes        DiscountCode[]        @relation("VendorDiscountCodes")
+  orderItems           OrderItem[]           @relation("VendorOrderItems")
+  orderStatusChanges   OrderStatusHistory[]
+  products             Product[]
+  follows              VendorFollow[]
   recommendationEvents RecommendationEvent[]
 
   @@index([isActive])
@@ -291,9 +291,9 @@ model Category {
   createdAt   DateTime       @default(now())
   updatedAt   DateTime       @updatedAt
 
-  parent   Category?  @relation("CategoryChildren", fields: [parentId], references: [id], onDelete: Restrict)
-  children Category[] @relation("CategoryChildren")
-  products Product[]
+  parent               Category?             @relation("CategoryChildren", fields: [parentId], references: [id], onDelete: Restrict)
+  children             Category[]            @relation("CategoryChildren")
+  products             Product[]
   recommendationEvents RecommendationEvent[]
 
   @@index([name])
@@ -330,18 +330,18 @@ model Product {
   /// {"1": n, ... "5": n}; null until the first review.
   ratingBreakdown   Json?     @map("rating_breakdown")
 
-  cartItems     CartItem[]
-  orderItems    OrderItem[]
-  images        ProductImage[]
-  variants      ProductVariant[]
-  productViews  ProductView[]
-  recentProductViews RecentProductView[]
+  cartItems            CartItem[]
+  orderItems           OrderItem[]
+  images               ProductImage[]
+  variants             ProductVariant[]
+  productViews         ProductView[]
+  recentProductViews   RecentProductView[]
   recommendationEvents RecommendationEvent[]
-  category      Category         @relation(fields: [categoryId], references: [id])
-  vendor        Vendor           @relation(fields: [vendorId], references: [id], onDelete: Cascade)
-  reviews       Review[]
-  stockHistory  StockHistory[]
-  wishlistItems WishlistItem[]
+  category             Category              @relation(fields: [categoryId], references: [id])
+  vendor               Vendor                @relation(fields: [vendorId], references: [id], onDelete: Cascade)
+  reviews              Review[]
+  stockHistory         StockHistory[]
+  wishlistItems        WishlistItem[]
 
   @@unique([categoryId, slug])
   @@index([slug, isActive, isDeleted])
@@ -428,15 +428,15 @@ model Cart {
 }
 
 model CartItem {
-  id         String   @id @default(uuid())
-  quantity   Int      @default(1)
-  unitPrice  Decimal  @default(0) @db.Decimal(10, 2)
-  totalPrice Decimal  @default(0) @db.Decimal(10, 2)
-  createdAt  DateTime @default(now())
-  updatedAt  DateTime @updatedAt
-  cartId     String
-  productId  String
-  variantId  String?
+  id                    String   @id @default(uuid())
+  quantity              Int      @default(1)
+  unitPrice             Decimal  @default(0) @db.Decimal(10, 2)
+  totalPrice            Decimal  @default(0) @db.Decimal(10, 2)
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
+  cartId                String
+  productId             String
+  variantId             String?
   recommendationContext Json?
 
   cart    Cart            @relation(fields: [cartId], references: [id], onDelete: Cascade)
@@ -463,7 +463,7 @@ model Order {
   stockRestored          Boolean     @default(false)
   createdAt              DateTime    @default(now())
   updatedAt              DateTime    @updatedAt
-  userId                 String
+  userId                 String?
   cartId                 String?     @unique
   shippingAddress        String?
   shippingAddressId      String?
@@ -472,9 +472,9 @@ model Order {
   discountCodeUsages    DiscountCodeUsage[]
   orderItems            OrderItem[]
   statusHistory         OrderStatusHistory[]
-  cart                  Cart?                @relation(fields: [cartId], references: [id], onDelete: Cascade)
+  cart                  Cart?                @relation(fields: [cartId], references: [id], onDelete: SetNull)
   shippingAddressRecord ShippingAddress?     @relation(fields: [shippingAddressId], references: [id])
-  user                  User                 @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user                  User?                @relation(fields: [userId], references: [id], onDelete: SetNull)
   payment               Payment?
 
   // Used by GET /orders where we filter by user and sort by newest first.
@@ -488,24 +488,24 @@ model Order {
 }
 
 model OrderItem {
-  id              String   @id @default(uuid())
-  quantity        Int
-  unitPrice       Decimal  @default(0) @db.Decimal(10, 2)
-  totalPrice      Decimal  @default(0) @db.Decimal(10, 2)
-  productSnapshot Json?
-  variantSnapshot Json?
-  createdAt       DateTime @default(now())
-  updatedAt       DateTime @updatedAt
-  orderId         String
-  productId       String
-  vendorId        String
-  variantId       String?
+  id                    String   @id @default(uuid())
+  quantity              Int
+  unitPrice             Decimal  @default(0) @db.Decimal(10, 2)
+  totalPrice            Decimal  @default(0) @db.Decimal(10, 2)
+  productSnapshot       Json?
+  variantSnapshot       Json?
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
+  orderId               String
+  productId             String
+  vendorId              String
+  variantId             String?
   recommendationContext Json?
 
-  vendor  Vendor          @relation("VendorOrderItems", fields: [vendorId], references: [id], onDelete: Cascade)
+  vendor  Vendor          @relation("VendorOrderItems", fields: [vendorId], references: [id], onDelete: Restrict)
   order   Order           @relation(fields: [orderId], references: [id], onDelete: Cascade)
-  product Product         @relation(fields: [productId], references: [id], onDelete: Cascade)
-  variant ProductVariant? @relation(fields: [variantId], references: [id], onDelete: Cascade)
+  product Product         @relation(fields: [productId], references: [id], onDelete: Restrict)
+  variant ProductVariant? @relation(fields: [variantId], references: [id], onDelete: Restrict)
 
   @@index([orderId])
   @@index([productId, createdAt])
@@ -515,20 +515,20 @@ model OrderItem {
 }
 
 model OrderStatusHistory {
-  id                 String       @id @default(uuid())
-  fromStatus         OrderStatus?
-  toStatus           OrderStatus
-  note               String?
-  createdAt          DateTime     @default(now())
-  orderId            String
-  changedByUserId    String?
-  changedByVendorId  String?
-  changedByAdminId   String?
+  id                String       @id @default(uuid())
+  fromStatus        OrderStatus?
+  toStatus          OrderStatus
+  note              String?
+  createdAt         DateTime     @default(now())
+  orderId           String
+  changedByUserId   String?
+  changedByVendorId String?
+  changedByAdminId  String?
 
-  changedByAdmin   Admin?  @relation(fields: [changedByAdminId], references: [id])
-  changedByVendor  Vendor? @relation(fields: [changedByVendorId], references: [id])
-  changedByUser    User?   @relation("OrderStatusChangedByUser", fields: [changedByUserId], references: [id])
-  order            Order   @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  changedByAdmin  Admin?  @relation(fields: [changedByAdminId], references: [id])
+  changedByVendor Vendor? @relation(fields: [changedByVendorId], references: [id])
+  changedByUser   User?   @relation("OrderStatusChangedByUser", fields: [changedByUserId], references: [id])
+  order           Order   @relation(fields: [orderId], references: [id], onDelete: Cascade)
 
   @@index([orderId, createdAt])
   @@index([changedByUserId])
@@ -548,11 +548,11 @@ model Payment {
   paymentLink          String?
   createdAt            DateTime      @default(now())
   updatedAt            DateTime      @updatedAt
-  userId               String
+  userId               String?
   orderId              String        @unique
 
   order   Order           @relation(fields: [orderId], references: [id], onDelete: Cascade)
-  user    User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user    User?           @relation(fields: [userId], references: [id], onDelete: SetNull)
   refunds PaymentRefund[]
 
   @@index([userId, status])
@@ -561,22 +561,22 @@ model Payment {
 }
 
 model PaymentRefund {
-  id                 String              @id @default(uuid())
-  paymentId          String
-  amount             Decimal             @db.Decimal(10, 2)
-  status             PaymentRefundStatus @default(REQUESTED)
-  providerReference  String              @unique @db.VarChar(64)
-  providerRefundId   String?             @unique
-  providerStatus     String?
-  requestedByAdminId String
+  id                  String              @id @default(uuid())
+  paymentId           String
+  amount              Decimal             @db.Decimal(10, 2)
+  status              PaymentRefundStatus @default(REQUESTED)
+  providerReference   String              @unique @db.VarChar(64)
+  providerRefundId    String?             @unique
+  providerStatus      String?
+  requestedByAdminId  String
   previousOrderStatus OrderStatus
-  attempts           Int                 @default(0)
-  lastError          String?             @db.VarChar(1000)
-  lastCheckedAt      DateTime?
-  processedAt        DateTime?
-  failedAt           DateTime?
-  createdAt          DateTime            @default(now())
-  updatedAt          DateTime            @updatedAt
+  attempts            Int                 @default(0)
+  lastError           String?             @db.VarChar(1000)
+  lastCheckedAt       DateTime?
+  processedAt         DateTime?
+  failedAt            DateTime?
+  createdAt           DateTime            @default(now())
+  updatedAt           DateTime            @updatedAt
 
   payment Payment @relation(fields: [paymentId], references: [id], onDelete: Cascade)
 
@@ -777,7 +777,6 @@ model DiscountCodeUserUsage {
 
 /**
  * A voucher saved to a customer's account.
- *
  * For codes with a global usageLimit an ACTIVE, unexpired claim RESERVES one use
  * for that customer, so two shoppers cannot both be promised the last one.
  * Reservations are time-boxed (expiresAt) and released when the order that used
@@ -897,14 +896,14 @@ model Review {
 }
 
 model WishlistItem {
-  id        String   @id @default(uuid())
-  createdAt DateTime @default(now())
+  id                String   @id @default(uuid())
+  createdAt         DateTime @default(now())
   lastObservedPrice Decimal? @db.Decimal(10, 2)
   lastObservedStock Int?
-  lastObservedAt DateTime @default(now())
-  userId    String
-  productId String
-  variantId String?
+  lastObservedAt    DateTime @default(now())
+  userId            String
+  productId         String
+  variantId         String?
 
   product Product         @relation(fields: [productId], references: [id], onDelete: Cascade)
   user    User            @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -982,17 +981,17 @@ model VendorWallet {
 }
 
 model WalletTransaction {
-  id              String                  @id @default(uuid())
-  amount          Decimal                 @db.Decimal(10, 2)
-  type            WalletTransactionType
-  reason          WalletTransactionReason
-  referenceId     String?                 @map("reference_id")
-  userWalletId    String?                 @map("user_wallet_id")
-  vendorWalletId  String?                 @map("vendor_wallet_id")
-  createdAt       DateTime                @default(now())
+  id             String                  @id @default(uuid())
+  amount         Decimal                 @db.Decimal(10, 2)
+  type           WalletTransactionType
+  reason         WalletTransactionReason
+  referenceId    String?                 @map("reference_id")
+  userWalletId   String?                 @map("user_wallet_id")
+  vendorWalletId String?                 @map("vendor_wallet_id")
+  createdAt      DateTime                @default(now())
 
-  vendorWallet VendorWallet? @relation("VendorWalletTransactions", fields: [vendorWalletId], references: [id], onDelete: Cascade)
-  userWallet   UserWallet?   @relation("UserWalletTransactions", fields: [userWalletId], references: [id], onDelete: Cascade)
+  vendorWallet VendorWallet? @relation("VendorWalletTransactions", fields: [vendorWalletId], references: [id], onDelete: Restrict)
+  userWallet   UserWallet?   @relation("UserWalletTransactions", fields: [userWalletId], references: [id], onDelete: Restrict)
 
   @@index([userWalletId, createdAt])
   @@index([vendorWalletId, createdAt])
@@ -1089,10 +1088,10 @@ model RecommendationEvent {
   createdAt     DateTime @default(now()) @map("created_at")
   metadata      Json?
 
-  product Product? @relation(fields: [productId], references: [id], onDelete: SetNull)
-  vendor  Vendor?  @relation(fields: [vendorId], references: [id], onDelete: SetNull)
+  product  Product?  @relation(fields: [productId], references: [id], onDelete: SetNull)
+  vendor   Vendor?   @relation(fields: [vendorId], references: [id], onDelete: SetNull)
   category Category? @relation(fields: [categoryId], references: [id], onDelete: SetNull)
-  user    User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+  user     User?     @relation(fields: [userId], references: [id], onDelete: SetNull)
 
   @@index([userId, eventType, createdAt])
   @@index([sessionId, eventType, createdAt])
@@ -1111,19 +1110,19 @@ model RecommendationEvent {
 /// What a shopper does in the storefront that is not a product view, a search or a shelf click:
 /// opening a store, adding or removing a cart item, adding or removing a wishlist item.
 model ShopperActivity {
-  id        String   @id @default(uuid())
-  eventType String   @map("event_type")
-  vendorId  String?  @map("vendor_id")
-  productId String?  @map("product_id")
-  variantId String?  @map("variant_id")
-  categoryId String? @map("category_id")
-  userId    String?  @map("user_id")
-  visitorId String?  @map("visitor_id")
-  sessionId String?  @map("session_id")
-  cartId    String?  @map("cart_id")
-  quantity  Int?
-  surface   String?
-  createdAt DateTime @default(now()) @map("created_at")
+  id         String   @id @default(uuid())
+  eventType  String   @map("event_type")
+  vendorId   String?  @map("vendor_id")
+  productId  String?  @map("product_id")
+  variantId  String?  @map("variant_id")
+  categoryId String?  @map("category_id")
+  userId     String?  @map("user_id")
+  visitorId  String?  @map("visitor_id")
+  sessionId  String?  @map("session_id")
+  cartId     String?  @map("cart_id")
+  quantity   Int?
+  surface    String?
+  createdAt  DateTime @default(now()) @map("created_at")
 
   // Deliberately no cascading foreign keys: analytics history survives catalog deletion.
   @@index([vendorId, eventType, createdAt])
@@ -1180,21 +1179,21 @@ enum NotificationPriority {
 }
 
 model Announcement {
-  id                 String               @id @default(uuid())
-  title              String               @db.VarChar(120)
-  message            String               @db.VarChar(2000)
-  audience           AnnouncementAudience
-  priority           NotificationPriority @default(MEDIUM)
-  link               String?              @db.VarChar(500)
-  status             AnnouncementStatus   @default(DRAFT)
-  scheduledAt        DateTime?            @map("scheduled_at")
-  processingAt       DateTime?            @map("processing_at")
-  publishedAt        DateTime?            @map("published_at")
-  recipientCount     Int                  @default(0) @map("recipient_count")
-  lastError          String?              @db.VarChar(1000) @map("last_error")
-  createdByAdminId   String?              @map("created_by_admin_id")
-  createdAt          DateTime             @default(now()) @map("created_at")
-  updatedAt          DateTime             @updatedAt @map("updated_at")
+  id               String               @id @default(uuid())
+  title            String               @db.VarChar(120)
+  message          String               @db.VarChar(2000)
+  audience         AnnouncementAudience
+  priority         NotificationPriority @default(MEDIUM)
+  link             String?              @db.VarChar(500)
+  status           AnnouncementStatus   @default(DRAFT)
+  scheduledAt      DateTime?            @map("scheduled_at")
+  processingAt     DateTime?            @map("processing_at")
+  publishedAt      DateTime?            @map("published_at")
+  recipientCount   Int                  @default(0) @map("recipient_count")
+  lastError        String?              @map("last_error") @db.VarChar(1000)
+  createdByAdminId String?              @map("created_by_admin_id")
+  createdAt        DateTime             @default(now()) @map("created_at")
+  updatedAt        DateTime             @updatedAt @map("updated_at")
 
   createdByAdmin Admin? @relation(fields: [createdByAdminId], references: [id], onDelete: SetNull)
 
@@ -1243,24 +1242,24 @@ model PushSubscription {
 }
 
 model NotificationPreference {
-  id              String   @id @default(uuid())
-  userId          String
-  role            ROLE     @default(USER)
+  id     String @id @default(uuid())
+  userId String
+  role   ROLE   @default(USER)
 
   // Channels
-  emailEnabled    Boolean  @default(true)
-  inAppEnabled    Boolean  @default(true)
-  pushEnabled     Boolean  @default(true)
+  emailEnabled Boolean @default(true)
+  inAppEnabled Boolean @default(true)
+  pushEnabled  Boolean @default(true)
 
   // Functional Categories
-  orderUpdates    Boolean  @default(true)
-  paymentAlerts   Boolean  @default(true)
-  inventoryAlerts Boolean  @default(true)
-  socialUpdates   Boolean  @default(true)
-  marketingPromos Boolean  @default(false)
+  orderUpdates    Boolean @default(true)
+  paymentAlerts   Boolean @default(true)
+  inventoryAlerts Boolean @default(true)
+  socialUpdates   Boolean @default(true)
+  marketingPromos Boolean @default(false)
 
-  createdAt       DateTime @default(now())
-  updatedAt       DateTime @updatedAt
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 
   @@unique([userId, role])
   @@map("notification_preferences")

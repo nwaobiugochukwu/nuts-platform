@@ -24,6 +24,7 @@ import {
   VENDOR_STORE_PRODUCTS,
   VENDOR_STORE_TTL,
 } from '@api/common/constants/cache.constants';
+import { assertVendorHasNoHistory } from '@api/modules/vendors/utils/vendor-history.util';
 import { generateSlug } from '@api/common/utils/slug.util';
 import { getStockStatus } from '@api/common/utils/stock-status.util';
 
@@ -427,6 +428,12 @@ export class VendorsService {
   }
 
   async deleteProfile(vendorId: string): Promise<void> {
+    await assertVendorHasNoHistory(
+      this.prisma,
+      vendorId,
+      'Contact support to have your store deactivated instead.',
+    );
+
     let vendor: {
       id: string;
       email: string;
@@ -452,6 +459,15 @@ export class VendorsService {
         error.code === 'P2025'
       ) {
         throw new NotFoundException('Vendor not found');
+      }
+
+      if (
+        error instanceof Prisma.PrismaClientKnownRequestError &&
+        error.code === 'P2003'
+      ) {
+        throw new ConflictException(
+          'Your store gained order or wallet history while it was being deleted, and that history must be kept. Contact support to have your store deactivated instead.',
+        );
       }
 
       throw error;

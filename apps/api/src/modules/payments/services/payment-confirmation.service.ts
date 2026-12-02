@@ -276,7 +276,7 @@ export class PaymentConfirmationService {
               action: 'PAYMENT_CAPTURED_AFTER_PAYMENT_TERMINAL',
               entity: 'PAYMENT',
               entityId: payment.id,
-              userId: payment.userId,
+              userId: payment.userId ?? undefined,
               payload: {
                 orderId: payment.orderId,
                 paymentStatus: currentPayment.status,
@@ -419,7 +419,11 @@ export class PaymentConfirmationService {
           await this.publishPaymentConfirmedEvent(ctx, payment.id);
 
           await this.queueNotifications(ctx, payment, order);
-          ctx.afterCommit(() => this.invalidateCartCache(payment.userId));
+          ctx.afterCommit(() =>
+            payment.userId
+              ? this.invalidateCartCache(payment.userId)
+              : undefined,
+          );
           // W1: tell the order-payment-expiry workflow the order is paid so it
           // exits without cancelling the order.
           ctx.afterCommit(() => {
@@ -435,7 +439,7 @@ export class PaymentConfirmationService {
             : 'PAYMENT_CAPTURED_ORDER_NOT_PENDING',
           entity: 'PAYMENT',
           entityId: payment.id,
-          userId: payment.userId,
+          userId: payment.userId ?? undefined,
           payload: {
             orderId: payment.orderId,
             orderStatus: order?.status ?? null,
@@ -558,7 +562,7 @@ export class PaymentConfirmationService {
         status: PaymentStatus.PENDING,
       },
       include: {
-        user: { select: { email: true, firstName: true } },
+        user: { select: { id: true, email: true, firstName: true } },
         order: { select: { orderNumber: true } },
       },
     });
@@ -585,7 +589,7 @@ export class PaymentConfirmationService {
           paymentId: payment.id,
           orderId: payment.orderId,
           orderNumber: payment.order.orderNumber,
-          userId: payment.userId,
+          userId: payment.user.id,
           userEmail: payment.user.email,
           userFirstName: payment.user.firstName,
           reason,
@@ -678,7 +682,7 @@ export class PaymentConfirmationService {
 
       orderNumber: order.orderNumber,
 
-      userId: order.userId,
+      userId: order.user.id,
 
       userEmail: order.user.email,
 
@@ -728,6 +732,7 @@ export class PaymentConfirmationService {
       include: {
         user: {
           select: {
+            id: true,
             email: true,
             firstName: true,
           },
@@ -746,7 +751,7 @@ export class PaymentConfirmationService {
       paymentId: payment.id,
       orderId: payment.orderId,
       orderNumber: payment.order.orderNumber,
-      userId: payment.userId,
+      userId: payment.user.id,
       userEmail: payment.user.email,
       userFirstName: payment.user.firstName,
       amount: Number(payment.amount),

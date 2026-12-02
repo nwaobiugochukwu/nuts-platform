@@ -253,25 +253,27 @@ export class UsersController {
   }
 
   /**
-   * Permanently deletes the authenticated account.
+   * Deletes the authenticated account, or deactivates it when it has history.
    *
-   * Auth cookies are cleared after successful deletion so a browser does not
-   * retain stale authentication state.
+   * An account with orders, carts, payments or wallet history is never destroyed: that history
+   * must be kept, so it is deactivated instead (grace-period flow) and the response says so.
+   * Auth cookies are cleared in both cases so a browser does not retain stale authentication.
    */
   @Audit({ action: 'SELF_PERMANENT_DELETE_USER', entity: 'User' })
   @Delete('delete')
   @Roles(ROLE.USER)
   @HttpCode(HttpStatus.OK)
   @ApiBearerAuth('JWT-auth')
-  @Message('Account permanently deleted successfully')
+  @Message('Account deletion processed')
   @ApiOperation({
-    summary: 'Permanently delete account',
+    summary: 'Delete account',
     description:
-      'Irreversibly deletes the account. Admin accounts cannot be deleted.',
+      'Removes an account that has no orders, carts, payments or wallet history and returns null. An account with any of that history is deactivated instead, keeping the records, and the deactivation details are returned. Admin accounts cannot be deleted.',
   })
   @ApiOkResponse({
-    description: 'Account permanently deleted',
-    type: ApiResponseDto<null>,
+    description:
+      'Account removed (null), or deactivated because its history is kept (deactivation details)',
+    type: ApiResponseDto<DeactivateAccountResponseDto | null>,
   })
   @ApiNotFoundResponse({
     description: 'User account not found or has been deactivated',
@@ -286,14 +288,14 @@ export class UsersController {
     @GetUser('id') userId: string,
     @Req() req: Request,
     @Res({ passthrough: true }) res: Response,
-  ): Promise<null> {
-    await this.usersService.permanentDelete(userId);
+  ): Promise<DeactivateAccountResponseDto | null> {
+    const outcome = await this.usersService.permanentDelete(userId);
 
-    // Prevent the browser from retaining authentication cookies
-    // after the underlying account has been permanently removed.
+    // Prevent the browser from retaining authentication cookies after the
+    // account was removed or deactivated.
     this.authCookies.clearAuthCookies(res);
 
-    return null;
+    return outcome.deleted ? null : outcome.deactivation;
   }
 
   // ---------------------------------------------------------------------------

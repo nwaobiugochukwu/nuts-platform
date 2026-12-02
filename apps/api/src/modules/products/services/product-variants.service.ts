@@ -13,6 +13,7 @@ import {
 } from '@api/infrastructure/cache/cache.service';
 import { PrismaService } from '@api/infrastructure/database/prisma.service';
 import { TransactionRunnerService } from '@api/infrastructure/database/transaction-runner.service';
+import { mapDeleteBlockedByHistory } from '@api/common/utils/prisma-error.util';
 
 import {
   CreateVariantDto,
@@ -700,11 +701,35 @@ export class ProductVariantsService {
       throw new NotFoundException('Product variant not found');
     }
 
-    await this.prisma.productVariant.delete({
-      where: { id },
-    });
+    await this.deleteVariantWithoutHistory(id);
 
     await this.invalidateVariantCaches(id, variant.productId);
+  }
+
+  /**
+   * Hard-deletes a variant that has never been ordered. Order lines keep a RESTRICT foreign key
+   * to the variant, so one with history is refused with a 409 that points to the soft delete.
+   */
+  private async deleteVariantWithoutHistory(id: string): Promise<void> {
+    const orderLines = await this.prisma.orderItem.count({
+      where: { variantId: id },
+    });
+    if (orderLines > 0) {
+      throw new ConflictException(
+        `This variant appears in ${orderLines} order line(s), and order history must be kept, so it cannot be permanently deleted. Archive it (soft delete) instead.`,
+      );
+    }
+
+    try {
+      await this.prisma.productVariant.delete({
+        where: { id },
+      });
+    } catch (error) {
+      mapDeleteBlockedByHistory(
+        error,
+        'This variant was ordered while it was being deleted, and order history must be kept. Archive it (soft delete) instead.',
+      );
+    }
   }
 
   async createForVendor(
@@ -839,9 +864,7 @@ export class ProductVariantsService {
       );
     }
 
-    await this.prisma.productVariant.delete({
-      where: { id },
-    });
+    await this.deleteVariantWithoutHistory(id);
 
     await this.invalidateVariantCaches(id, variant.productId);
   }

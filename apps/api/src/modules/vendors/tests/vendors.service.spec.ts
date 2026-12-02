@@ -51,6 +51,9 @@ describe('VendorsService', () => {
       category: {
         findMany: jest.fn(),
       },
+      orderItem: { count: jest.fn().mockResolvedValue(0) },
+      walletTransaction: { count: jest.fn().mockResolvedValue(0) },
+      vendorWallet: { findUnique: jest.fn().mockResolvedValue(null) },
       $queryRaw: jest.fn(),
     };
 
@@ -245,6 +248,51 @@ describe('VendorsService', () => {
 
       await expect(service.deleteProfile('non-existent')).rejects.toThrow(
         NotFoundException,
+      );
+    });
+
+    it('refuses to delete a store that has order lines', async () => {
+      mockPrisma.orderItem.count.mockResolvedValue(7);
+
+      const attempt = service.deleteProfile('vendor-1');
+
+      await expect(attempt).rejects.toThrow(ConflictException);
+      await expect(attempt).rejects.toThrow(/7 order line\(s\)/);
+      expect(mockPrisma.vendor.delete).not.toHaveBeenCalled();
+    });
+
+    it('refuses to delete a store that has wallet transactions', async () => {
+      mockPrisma.walletTransaction.count.mockResolvedValue(3);
+
+      await expect(service.deleteProfile('vendor-1')).rejects.toThrow(
+        ConflictException,
+      );
+      expect(mockPrisma.vendor.delete).not.toHaveBeenCalled();
+    });
+
+    it('refuses to delete a store with money in its wallet', async () => {
+      mockPrisma.vendorWallet.findUnique.mockResolvedValue({
+        balance: new Prisma.Decimal(0),
+        pendingBalance: new Prisma.Decimal(1200),
+        lifetimeEarnings: new Prisma.Decimal(0),
+      });
+
+      await expect(service.deleteProfile('vendor-1')).rejects.toThrow(
+        /wallet balance/,
+      );
+      expect(mockPrisma.vendor.delete).not.toHaveBeenCalled();
+    });
+
+    it('reports history that appears during the delete as a conflict', async () => {
+      mockPrisma.vendor.delete.mockRejectedValue(
+        new Prisma.PrismaClientKnownRequestError('Foreign key failed', {
+          code: 'P2003',
+          clientVersion: '7.8.0',
+        }),
+      );
+
+      await expect(service.deleteProfile('vendor-1')).rejects.toThrow(
+        ConflictException,
       );
     });
   });

@@ -61,6 +61,24 @@ export function getPrismaErrorDetail(
   }
 }
 
+/**
+ * A delete that a RESTRICT foreign key blocks means the row has history (order lines, ledger
+ * rows) that must be kept. Report it as a conflict with a message the caller chose; anything
+ * else goes through mapPrismaError.
+ */
+export function mapDeleteBlockedByHistory(
+  error: unknown,
+  message: string,
+): never {
+  if (
+    error instanceof Prisma.PrismaClientKnownRequestError &&
+    error.code === 'P2003'
+  ) {
+    throw new ConflictException(message);
+  }
+  return mapPrismaError(error);
+}
+
 export function mapPrismaError(error: unknown): never {
   if (error instanceof Prisma.PrismaClientKnownRequestError) {
     const { status, message } = getPrismaErrorDetail(error);
