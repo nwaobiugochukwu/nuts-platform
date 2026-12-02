@@ -21,6 +21,7 @@ This index separates product behavior, code navigation, shared engineering conce
 - [How production teams run several services](architecture/how-production-teams-run-services.md) — one image, many roles, health checks, and why `npm run dev` starts in order.
 - [How the system works](architecture/how-it-works.md) — plain-language tour: the programs, how a request travels, what watches over it, and why each piece exists.
 - [Event-driven and resilience audit](architecture/event-driven-and-resilience-audit.md) — what should move to RabbitMQ events, how the outbox, retries, dead-letter queue and circuit breakers measure up, and file-layout problems, each with evidence.
+- [Fully event-driven design](architecture/event-driven-design.md) — the 138-event catalog, workflows, consumers and process groups for the migration
 - [Scheduled work review](architecture/scheduled-work-review.md) — every scheduled task: stays a cron, becomes an event, or waits for Temporal; plus the verified announcement fan-out.
 - [Money and stock: what happens when a request or event repeats](architecture/money-and-stock-idempotency.md) — every write that moves money or stock, what makes a repeat harmless, and the test that proves it
 - [Isolation and scale audit](architecture/isolation-and-scale-audit.md) — can each role fail and scale on its own: findings I1 to I16, connection budget formulas, fault-injection design.

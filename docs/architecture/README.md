@@ -139,6 +139,7 @@ The Redis/RabbitMQ path applies to product views; other event types can write di
 - [How the system works](how-it-works.md) (plain-language tour)
 - [How production teams run several services](how-production-teams-run-services.md)
 - [Event-driven and resilience audit](event-driven-and-resilience-audit.md)
+- [Fully event-driven design](event-driven-design.md) — the 138-event catalog, workflows, consumers and process groups for the migration
 - [Scheduled work review](scheduled-work-review.md) (what stays a cron, what waits for Temporal)
 - [Money and stock idempotency](money-and-stock-idempotency.md) (what happens when a payment, order, refund or stock write repeats)
 - [Isolation and scale audit](isolation-and-scale-audit.md) (fault isolation, independent scaling, capacity formulas)
