@@ -19,7 +19,7 @@ describe('the domain event catalog', () => {
     }
   });
 
-  it('covers the whole catalog (about 70 events)', () => {
-    expect(entries.length).toBeGreaterThanOrEqual(70);
+  it('covers the whole catalog (138 events)', () => {
+    expect(entries.length).toBeGreaterThanOrEqual(138);
   });
 });

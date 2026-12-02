@@ -19,6 +19,13 @@ export const DomainEvents = {
   USER_REACTIVATED: 'user.reactivated',
   USER_DELETION_REQUESTED: 'user.deletion_requested',
   USER_DELETED: 'user.deleted',
+  USER_PROFILE_UPDATED: 'user.profile_updated',
+  USER_DEACTIVATED: 'user.deactivated',
+  USER_ANONYMISED: 'user.anonymised',
+  USER_DATA_EXPORT_REQUESTED: 'user.data_export_requested',
+  USER_DATA_EXPORT_READY: 'user.data_export_ready',
+  USER_EMAIL_UNSUBSCRIBED: 'user.email_unsubscribed',
+  USER_CONSENT_CHANGED: 'user.consent_changed',
 
   // ── Vendors ───────────────────────────────────────────
   VENDOR_REGISTERED: 'vendor.registered',
@@ -31,6 +38,8 @@ export const DomainEvents = {
   VENDOR_UNFOLLOWED: 'vendor.unfollowed',
   VENDOR_WEEKLY_SUMMARY_READY: 'vendor.weekly_summary_ready',
   VENDOR_EARNINGS_AVAILABLE: 'vendor.earnings_available',
+  VENDOR_PROFILE_UPDATED: 'vendor.profile_updated',
+  VENDOR_DELETED: 'vendor.deleted',
 
   // ── Catalog ───────────────────────────────────────────
   PRODUCT_CREATED: 'product.created',
@@ -48,10 +57,22 @@ export const DomainEvents = {
   REVIEW_DELETED: 'review.deleted',
   IMAGE_UPLOADED: 'image.uploaded',
   IMAGE_PROCESSED: 'image.processed',
+  PRODUCT_VARIANT_ADDED: 'product.variant_added',
+  PRODUCT_VARIANT_CHANGED: 'product.variant_changed',
+  PRODUCT_VARIANT_REMOVED: 'product.variant_removed',
+  STOCK_ADJUSTED: 'stock.adjusted',
+  STOCK_RESERVED: 'stock.reserved',
+  STOCK_RELEASED: 'stock.released',
+  CATEGORY_CREATED: 'category.created',
+  CATEGORY_DELETED: 'category.deleted',
+  REVIEW_MODERATED: 'review.moderated',
+  IMAGE_DELETED: 'image.deleted',
 
   // ── Cart ──────────────────────────────────────────────
   CART_ABANDONED: 'cart.abandoned',
   CART_CHECKED_OUT: 'cart.checked_out',
+  CART_CLEARED: 'cart.cleared',
+  CART_REMINDER_SENT: 'cart.reminder_sent',
 
   // ── Orders ────────────────────────────────────────────
   ORDER_PLACED: 'order.placed',
@@ -61,6 +82,10 @@ export const DomainEvents = {
   ORDER_DELIVERED: 'order.delivered',
   ORDER_CANCELLED: 'order.cancelled',
   ORDER_EXPIRED: 'order.expired',
+  ORDER_CONFIRMED: 'order.confirmed',
+  ORDER_REFUND_PENDING: 'order.refund_pending',
+  ORDER_REFUNDED: 'order.refunded',
+  ORDER_SHIPPING_ADDRESS_CHANGED: 'order.shipping_address_changed',
 
   // ── Payments ──────────────────────────────────────────
   PAYMENT_INITIATED: 'payment.initiated',
@@ -71,6 +96,9 @@ export const DomainEvents = {
   PAYMENT_REFUND_FAILED: 'payment.refund_failed',
   PAYMENT_RECONCILIATION_NEEDED: 'payment.reconciliation_needed',
   PAYMENT_WEBHOOK_RECEIVED: 'payment.webhook_received',
+  PAYMENT_WEBHOOK_PROCESSED: 'payment.webhook_processed',
+  PAYMENT_WEBHOOK_FAILED: 'payment.webhook_failed',
+  PAYMENT_REFUND_PROCESSING: 'payment.refund_processing',
 
   // ── Wallets ───────────────────────────────────────────
   WALLET_CREDITED: 'wallet.credited',
@@ -85,13 +113,28 @@ export const DomainEvents = {
   DISCOUNT_EXPIRED: 'discount.expired',
   DISCOUNT_USED: 'discount.used',
   VOUCHER_CLAIMED: 'voucher.claimed',
+  DISCOUNT_UPDATED: 'discount.updated',
+  DISCOUNT_DEACTIVATED: 'discount.deactivated',
+  DISCOUNT_DELETED: 'discount.deleted',
+  DISCOUNT_USAGE_RELEASED: 'discount.usage_released',
+  VOUCHER_RELEASED: 'voucher.released',
+  VOUCHER_CLAIM_EXPIRED: 'voucher.claim_expired',
 
   // ── Referrals ─────────────────────────────────────────
   REFERRAL_CODE_APPLIED: 'referral.code_applied',
   REFERRAL_REWARD_CREDITED: 'referral.reward_credited',
 
+  // ── Staff and admin ───────────────────────────────────
+  STAFF_CREATED: 'staff.created',
+  STAFF_STATUS_CHANGED: 'staff.status_changed',
+  ADMIN_SETUP_COMPLETED: 'admin.setup_completed',
+
   // ── Notifications ─────────────────────────────────────
   PUSH_DELIVERY_FAILED: 'push.delivery_failed',
+  NOTIFICATION_REQUESTED: 'notification.requested',
+  NOTIFICATION_PREFERENCES_CHANGED: 'notification.preferences_changed',
+  PUSH_SUBSCRIPTION_ADDED: 'push.subscription_added',
+  PUSH_SUBSCRIPTION_REMOVED: 'push.subscription_removed',
 
   // ── Shopper activity ──────────────────────────────────
   // Everything a shopper does that analytics and recommendations learn from. One namespace,
@@ -110,21 +153,34 @@ export const DomainEvents = {
   SHOPPER_SHELF_ITEM_DISMISSED: 'shopper.shelf_item_dismissed',
   /** Opened a category from a shelf or the browse page. */
   SHOPPER_CATEGORY_VIEWED: 'shopper.category_viewed',
+  SHOPPER_HISTORY_CLAIMED: 'shopper.history_claimed',
 
   // ── Platform ──────────────────────────────────────────
   ANNOUNCEMENT_PUBLISHED: 'announcement.published',
   ANNOUNCEMENT_SCHEDULED: 'announcement.scheduled',
   PLATFORM_CONFIG_CHANGED: 'platform.config_changed',
   AUDIT_RECORDED: 'audit.recorded',
+  ANNOUNCEMENT_DRAFTED: 'announcement.drafted',
+  ANNOUNCEMENT_UPDATED: 'announcement.updated',
+  ANNOUNCEMENT_RESCHEDULED: 'announcement.rescheduled',
+  ANNOUNCEMENT_FAILED: 'announcement.failed',
+  ANNOUNCEMENT_ARCHIVED: 'announcement.archived',
+  CACHE_FLUSHED: 'cache.flushed',
+  SEARCH_INDEX_REBUILT: 'search.index_rebuilt',
 
   // ── Security ──────────────────────────────────────────
   SECURITY_BOT_BLOCKED: 'security.bot_blocked',
   SECURITY_RATE_LIMITED: 'security.rate_limited',
   SECURITY_SUSPICIOUS_ACTIVITY: 'security.suspicious_activity',
+  SECURITY_ACCOUNT_LOCKED: 'security.account_locked',
+  SECURITY_TOKEN_REUSE_DETECTED: 'security.token_reuse_detected',
 
   // ── Operations ────────────────────────────────────────
   DLQ_MESSAGE_DEAD_LETTERED: 'dlq.message_dead_lettered',
   OUTBOX_EVENT_DEAD: 'outbox.event_dead',
+  OUTBOX_EVENT_STALLED: 'outbox.event_stalled',
+  WORKFLOW_FAILED: 'workflow.failed',
+  WORKFLOW_STALLED: 'workflow.stalled',
 } as const;
 
 export type DomainEvent = (typeof DomainEvents)[keyof typeof DomainEvents];
