@@ -248,4 +248,132 @@ describe('VendorsService', () => {
       );
     });
   });
+
+  // ===========================================================================
+  // PUBLIC STORE ENDPOINTS: nothing private may leave the building
+  // ===========================================================================
+  describe('public store endpoints', () => {
+    const PRIVATE_FIELDS = [
+      'email',
+      'phone',
+      'businessPhone',
+      'businessEmail',
+      'firstName',
+      'lastName',
+      'isActive',
+      'isApproved',
+      'tokenVersion',
+      'password',
+      'avatarUrl',
+      'authProvider',
+      'updatedAt',
+    ];
+    const PUBLIC_FIELDS = [
+      'categories',
+      'createdAt',
+      'id',
+      'isVerified',
+      'storeDescription',
+      'storeLogoAltText',
+      'storeLogoUrl',
+      'storeName',
+      'storeSlug',
+    ];
+
+    const expectPublicOnly = (store: Record<string, unknown>) => {
+      for (const field of PRIVATE_FIELDS) {
+        expect(store).not.toHaveProperty(field);
+      }
+      expect(Object.keys(store).sort()).toEqual(PUBLIC_FIELDS);
+    };
+
+    const selectedColumns = (call: any): string[] =>
+      Object.keys(call.select).filter((key) => key !== 'products');
+
+    beforeEach(() => {
+      mockPrisma.category.findMany.mockResolvedValue([]);
+    });
+
+    it('lists vendors without any private field, even if the database returned more', async () => {
+      mockPrisma.vendor.findMany.mockResolvedValue([
+        { ...baseVendorRecord, products: [] },
+      ]);
+
+      const vendors = await service.findAllPublicVendors();
+
+      expect(vendors).toHaveLength(1);
+      expectPublicOnly(vendors[0] as unknown as Record<string, unknown>);
+      const [call] = mockPrisma.vendor.findMany.mock.calls[0];
+      for (const field of [
+        'email',
+        'phone',
+        'businessPhone',
+        'businessEmail',
+        'firstName',
+        'lastName',
+        'tokenVersion',
+      ]) {
+        expect(selectedColumns(call)).not.toContain(field);
+      }
+    });
+
+    it('returns a store by slug without any private field', async () => {
+      mockPrisma.vendor.findUnique.mockResolvedValue({
+        ...baseVendorRecord,
+        products: [],
+      });
+
+      const store = await service.findStoreBySlug('nuts-store');
+
+      expectPublicOnly(store as unknown as Record<string, unknown>);
+      const [call] = mockPrisma.vendor.findUnique.mock.calls[0];
+      expect(selectedColumns(call)).not.toContain('email');
+      expect(selectedColumns(call)).not.toContain('phone');
+    });
+
+    it('returns the store with its products without any private field', async () => {
+      mockPrisma.vendor.findUnique.mockResolvedValue({
+        ...baseVendorRecord,
+        products: [],
+      });
+
+      const result = await service.findStoreProducts('nuts-store');
+
+      expectPublicOnly(result.store as unknown as Record<string, unknown>);
+      const [call] = mockPrisma.vendor.findUnique.mock.calls[0];
+      expect(selectedColumns(call)).not.toContain('email');
+      expect(selectedColumns(call)).not.toContain('businessPhone');
+    });
+
+    it('still hides stores that are inactive or not approved', async () => {
+      mockPrisma.vendor.findUnique.mockResolvedValue({
+        ...baseVendorRecord,
+        isApproved: false,
+        products: [],
+      });
+
+      await expect(service.findStoreProducts('nuts-store')).rejects.toThrow(
+        NotFoundException,
+      );
+    });
+
+    it('caches under versioned keys so payloads cached before the fix are never served', async () => {
+      mockPrisma.vendor.findMany.mockResolvedValue([]);
+      mockPrisma.vendor.findUnique.mockResolvedValue({
+        ...baseVendorRecord,
+        products: [],
+      });
+
+      await service.findAllPublicVendors();
+      await service.findStoreBySlug('nuts-store');
+      await service.findStoreProducts('nuts-store');
+
+      const keys = mockCache.wrapStale.mock.calls.map(
+        (call: unknown[]) => call[0] as string,
+      );
+      expect(keys[0]).toMatch(/^vendors:public:v2:/);
+      expect(keys[1]).toBe('vendor:store:nuts-store:v3');
+      expect(keys[2]).toBe('vendor:store:nuts-store:products:v3');
+    });
+  });
 });

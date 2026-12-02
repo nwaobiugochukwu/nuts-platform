@@ -5,9 +5,9 @@ export const PRODUCTS_PUBLIC = (page: number, limit: number) =>
   `products:public:page:${page}:limit:${limit}`;
 export const PRODUCT_BY_SLUG = (slug: string) => `product:${slug}`;
 export const VENDOR_STORE = (storeSlug: string) =>
-  `vendor:store:${storeSlug}:v2`;
+  `vendor:store:${storeSlug}:v3`;
 export const VENDOR_STORE_PRODUCTS = (storeSlug: string) =>
-  `vendor:store:${storeSlug}:products:v2`;
+  `vendor:store:${storeSlug}:products:v3`;
 
 // ── TTL Constants ─────────────────────────────────────────────────
 // In development, short TTLs (15s) prevent stale cache lockup while retaining deduping.

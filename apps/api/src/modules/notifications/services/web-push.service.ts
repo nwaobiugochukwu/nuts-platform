@@ -5,6 +5,12 @@ import { randomUUID } from 'node:crypto';
 import webpush, { PushSubscription as WebPushSubscription } from 'web-push';
 import { PrismaService } from '@api/infrastructure/database/prisma.service';
 import { getErrorMessage } from '@api/common/utils/error-details.util';
+import {
+  PUSH_REQUEST_TIMEOUT_MS,
+  UnsafePushEndpointError,
+  assertSafePushEndpoint,
+  createSafePushAgent,
+} from '../utils/push-endpoint.util';
 
 export interface PushNotificationPayload {
   title: string;
@@ -22,6 +28,8 @@ export class WebPushService implements OnModuleInit {
   private readonly logger = new Logger(WebPushService.name);
   private isConfigured = false;
   private publicKey = '';
+  // Re-validates the address actually connected to, so DNS rebinding cannot reach internal hosts.
+  private readonly agent = createSafePushAgent();
 
   constructor(
     private readonly prisma: PrismaService,
@@ -100,14 +108,24 @@ export class WebPushService implements OnModuleInit {
         };
 
         try {
+          // Rows saved before this check existed, or whose DNS has since changed, are
+          // rejected here instead of being contacted.
+          await assertSafePushEndpoint(sub.endpoint);
           await webpush.sendNotification(pushSubscription, jsonPayload, {
             TTL: 86400, // 24-hour delivery window
+            timeout: PUSH_REQUEST_TIMEOUT_MS,
+            agent: this.agent,
           });
           delivered++;
         } catch (err: unknown) {
           const statusCode = (err as { statusCode?: number })?.statusCode;
-          // 404 or 410 indicates the client unregistered or the subscription expired
-          if (statusCode === 404 || statusCode === 410) {
+          // 404 or 410 indicates the client unregistered or the subscription expired;
+          // an unsafe endpoint can never become valid, so it is dropped too.
+          if (
+            statusCode === 404 ||
+            statusCode === 410 ||
+            (err instanceof UnsafePushEndpointError && !err.transient)
+          ) {
             deadEndpoints.push(sub.endpoint);
           } else {
             this.logger.warn(

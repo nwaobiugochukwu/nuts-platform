@@ -1,7 +1,8 @@
-# Local Prometheus (compose profile "observability", `npm run obs:up`).
-# It scrapes the programs started by `npm run dev` on the host, using the
-# development metrics ports (see apps/api/.env.example). A program that is not
-# running simply shows as down.
+# Local Prometheus (compose profile "dev" or "observability", `npm run obs:up`).
+# It runs on the same Docker network as the programs (nuts-dev-network) and scrapes them by
+# service name on their development metrics ports (see apps/api/.env.example). A program that is
+# not running simply shows as down. Programs started directly on the host (outside Docker) are
+# not reachable from here, because the published metrics ports are bound to 127.0.0.1.
 global:
   scrape_interval: 10s
   evaluation_interval: 10s
@@ -11,11 +12,11 @@ rule_files:
 
 scrape_configs:
   - job_name: nuts-api
-    static_configs: [{ targets: ["host.docker.internal:9464"] }]
+    static_configs: [{ targets: ["api:9464"] }]
   - job_name: nuts-queue-worker
-    static_configs: [{ targets: ["host.docker.internal:9465"] }]
+    static_configs: [{ targets: ["queue-worker:9465"] }]
   - job_name: nuts-scheduler
-    static_configs: [{ targets: ["host.docker.internal:9466"] }]
+    static_configs: [{ targets: ["scheduler:9466"] }]
   # Only present when the workflow-worker is running; down otherwise.
   - job_name: nuts-workflow-worker
-    static_configs: [{ targets: ["host.docker.internal:9467"] }]
+    static_configs: [{ targets: ["workflow-worker:9467"] }]

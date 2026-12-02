@@ -22,10 +22,7 @@ import { Message } from '@api/common/decorators/message.decorator';
 import { Public } from '@api/common/decorators/public.decorator';
 import { ApiResponseDto } from '@api/common/dto/api-response.dto';
 import { ProductCardDto } from '@api/modules/products/dto/product-card.dto';
-import {
-  FeaturedVendorDto,
-  VendorProfileDto,
-} from '../dto/vendor-response.dto';
+import { FeaturedVendorDto, PublicVendorDto } from '../dto/vendor-response.dto';
 import { VendorsService } from '../services/vendors.service';
 import { VendorFollowsService } from '../services/vendor-follows.service';
 
@@ -84,14 +81,14 @@ export class PublicStoreController {
     description: 'Maximum number of matching vendors to return (1â€“50)',
   })
   @ApiOkResponse({
-    type: ApiResponseDto<VendorProfileDto[]>,
+    type: ApiResponseDto<PublicVendorDto[]>,
   })
   async findAllVendors(
     @Query('categoryId') categoryId?: string,
     @Query('search') search?: string,
     @Query('limit') limit?: string,
   ): Promise<{
-    data: VendorProfileDto[];
+    data: PublicVendorDto[];
     meta: null;
   }> {
     const vendors = await this.vendorsService.findAllPublicVendors(
@@ -166,14 +163,14 @@ export class PublicStoreController {
     description: 'The store slug (e.g., "my-store")',
   })
   @ApiOkResponse({
-    type: ApiResponseDto<VendorProfileDto>,
+    type: ApiResponseDto<PublicVendorDto>,
   })
   @ApiNotFoundResponse({
     description: 'Store not found',
   })
   async findStoreBySlug(
     @Param('storeSlug') storeSlug: string,
-  ): Promise<VendorProfileDto> {
+  ): Promise<PublicVendorDto> {
     if (RESERVED_VENDOR_SLUGS.has(storeSlug.toLowerCase())) {
       throw new NotFoundException('Store not found');
     }
@@ -195,7 +192,7 @@ export class PublicStoreController {
     description: 'The store slug (e.g., "my-store")',
   })
   @ApiOkResponse({
-    type: ApiResponseDto<VendorProfileDto>,
+    type: ApiResponseDto<PublicVendorDto>,
     description: 'Store profile with products',
   })
   @ApiNotFoundResponse({

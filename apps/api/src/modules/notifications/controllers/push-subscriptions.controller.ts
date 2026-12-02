@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Body,
   Controller,
   Get,
@@ -22,6 +23,11 @@ import { WebPushService } from '../services/web-push.service';
 import { SubscribePushDto } from '../dto/subscribe-push.dto';
 import { UnsubscribePushDto } from '../dto/unsubscribe-push.dto';
 import { NotificationPreferencesService } from '../services/notification-preferences.service';
+import {
+  MAX_PUSH_SUBSCRIPTIONS_PER_USER,
+  UnsafePushEndpointError,
+  assertSafePushEndpoint,
+} from '../utils/push-endpoint.util';
 
 @ApiTags('NOTIFICATIONS - PUSH')
 @Controller('notifications/push')
@@ -83,6 +89,32 @@ export class PushSubscriptionsController {
     @GetUser() user: AuthenticatedUser,
     @Body() dto: SubscribePushDto,
   ) {
+    try {
+      await assertSafePushEndpoint(dto.endpoint);
+    } catch (error) {
+      if (error instanceof UnsafePushEndpointError) {
+        throw new BadRequestException('Push endpoint is not allowed');
+      }
+      throw error;
+    }
+
+    const existing = await this.prisma.pushSubscription.findUnique({
+      where: { endpoint: dto.endpoint },
+      select: { userId: true, role: true },
+    });
+    const alreadyOwned =
+      existing?.userId === user.id && existing.role === user.role;
+    if (!alreadyOwned) {
+      const registered = await this.prisma.pushSubscription.count({
+        where: { userId: user.id, role: user.role },
+      });
+      if (registered >= MAX_PUSH_SUBSCRIPTIONS_PER_USER) {
+        throw new BadRequestException(
+          `You can register at most ${MAX_PUSH_SUBSCRIPTIONS_PER_USER} devices for push notifications`,
+        );
+      }
+    }
+
     const subscription = await this.prisma.pushSubscription.upsert({
       where: { endpoint: dto.endpoint },
       create: {
@@ -145,7 +177,7 @@ export class PushSubscriptionsController {
   })
   @Message('Test push notification sent successfully')
   async sendTestPush(@GetUser() user: AuthenticatedUser) {
-    const delivered = await this.webPushService.sendToUser(user.id, user.role, {
+    await this.webPushService.sendToUser(user.id, user.role, {
       title: 'NUTS Push Notifications Active',
       body: 'Your device is connected! You will receive real-time order, payment, and security alerts.',
       icon: '/favicon.svg',
@@ -156,6 +188,8 @@ export class PushSubscriptionsController {
       },
     });
 
-    return { delivered, message: `Push sent to ${delivered} active device(s)` };
+    // Deliberately generic: reporting how many devices answered would let a caller probe
+    // whether an endpoint it registered is reachable.
+    return { requested: true };
   }
 }

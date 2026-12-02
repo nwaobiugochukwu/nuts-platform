@@ -152,6 +152,8 @@ npm run obs:down     # stops them
 | Prometheus | `http://localhost:9090` | Status, Targets shows each program; Alerts shows the 13 alert rules from `ops/prometheus/alerts.yml` |
 | Raw metrics | `http://localhost:9464/metrics` (api), `:9465` (worker), `:9466` (jobs), `:9467` (temporal worker) | plain text, one line per measurement |
 
+**Who can reach what.** Every port the stack publishes (Postgres 5433, Redis 6379, RabbitMQ 5672 and its UI on 15672, Temporal 7233 and its UI on 8233, the API, the metrics ports, Prometheus, Grafana and the web app) is bound to `127.0.0.1`, so only this machine can use them: the databases and consoles have default development passwords and must never be reachable from your network. Containers do not use those host ports at all; they talk to each other by service name on `nuts-dev-network` (`postgres:5432`, `redis:6379`, `rabbitmq:5672`, `api:9464`), and Prometheus scrapes the programs the same way. Tools on your machine (psql, a browser, `curl`) keep using `localhost`. A program started directly on the host, outside Docker, is not visible to the containerised Prometheus.
+
 Start `npm run dev` first (or after; a program that is not running shows as down). The temporal worker target stays down until Temporal is turned on. Every port can be changed in `apps/api/.env.development`; see `apps/api/.env.example` ("Programs, ports and monitoring").
 
 What the dashboard answers: *Is it healthy?* (dead-letter queue, oldest pending outbox event, broker up, 5xx rate), *Queues and outbox* (what is waiting, who is consuming), *API* (traffic and the slowest routes), *Database transactions* (timing and conflict retries), *Processes* (memory, event-loop lag, CPU, which programs report in).

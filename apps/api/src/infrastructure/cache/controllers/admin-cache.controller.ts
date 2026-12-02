@@ -106,25 +106,18 @@ export class AdminCacheController {
   @Message('Platform cache invalidated successfully')
   @ApiOperation({
     summary: 'Invalidate all Redis caches',
-    description: 'Purges all application keys across the marketplace cache.',
+    description:
+      'Deletes every cache entry. One-time codes, rate-limit counters, sessions, locks and platform settings stored in the same Redis are left untouched.',
   })
   @ApiResponse({
     status: 200,
-    type: ApiResponseDto<{ message: string }>,
+    type: ApiResponseDto<{ message: string; removedKeys: number }>,
   })
-  async invalidateAll(): Promise<{ message: string }> {
-    await this.cacheService.clear();
-    return { message: 'All platform caches invalidated successfully' };
-  }
-
-  @Get('flush')
-  @HttpCode(HttpStatus.OK)
-  @Message('Cache invalidated successfully')
-  @ApiOperation({
-    summary: 'Legacy flush endpoint (retained for backward compatibility)',
-  })
-  async flush(): Promise<{ message: string }> {
-    await this.cacheService.clear();
-    return { message: 'Cache invalidated successfully' };
+  async invalidateAll(): Promise<{ message: string; removedKeys: number }> {
+    const removedKeys = await this.cacheService.invalidateAllCaches();
+    return {
+      message: 'All platform caches invalidated successfully',
+      removedKeys,
+    };
   }
 }
