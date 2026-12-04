@@ -1,10 +1,106 @@
 # Master roadmap: the final plan
 
-Last updated: 2026-11-26. This is a living document. It is revised as each batch lands, and the status column in section 4 is the place to look for what is done.
+> **Naming note (history).** This document was written before Stage 5a of the event-driven migration. Its process names are historical: `queue-worker` is now `events`, `workflow-worker` is now `workflows`, and the `scheduler` process no longer exists (all cron jobs are Temporal Schedules run by `workflows`). Current names: [Processes and monitoring](../operations/processes-and-monitoring.md#naming).
+
+Last updated: 2026-12-04 (section 0 is current; sections 1 to 7 are history). This is a living document. It is revised as each batch lands, and the status column in section 4 is the place to look for what is done.
 
 **The rule behind every decision below: keep it simple and keep failures isolated.** Staging runs on Render as two services, as decided. Splitting into more services is a later step, recorded in section 6.
 
 Related: [how the system works](how-it-works.md), [how production teams run services](how-production-teams-run-services.md), [platform reliability plan](platform-reliability-plan.md) (design), [hub fulfillment and delivery plan](hub-fulfillment-and-delivery-plan.md) (the big operation's content), [Running and testing locally](../operations/local-development.md), [ADR 0004](adr/0004-operational-safety-and-environment-parity.md).
+
+## 0. Where things stand (4 December 2026) and what remains
+
+This section is the current truth. Where it disagrees with sections 1 to 7 below, this section wins; those sections are kept as history.
+
+**Decisions since the table below was written**
+
+- **NUTS runs only on the developer's machine.** Hosting is out of scope, so the whole "staging track" (S1 to S9), the Render decisions in section 1 and the hosted-monitoring items are dropped. `ops/render/` and `.github/workflows/deploy.yml` are leftovers kept only as reference.
+- **Fully event-driven** ([event-driven design](event-driven-design.md)): stages 1 to 6 are done (backbone, every domain moved onto it, cache invalidation, workflow triggers, schedules, process split, hardening). The processes are `api`, `events` and `workflows`; there is no scheduler.
+- **Temporal is required** and carries every long-running process and the nine scheduled jobs, so the old "behind a flag, beside the old job for a week" steps in phase 8 no longer apply.
+- **Testing comes after the build phases** (browser tests with Playwright, Cypress or Selenium; load tests with JMeter or k6), and **speed work is added** (phase O below).
+
+**Done since the table below was written:** phases 1 to 5 and 8.1 to 8.3 (Temporal in the dev stack with the order-payment, refund, announcement, cart-recovery, account-deletion and payment-verification workflows and every schedule); phase 6.2, 6.4 and 6.6; the realistic development dataset (`scripts/dev-data`, about 1,900 products and 9,000 orders, self-verifying); the stage 6 hardening and page splits; the [resilience drills](../operations/runbooks/resilience-drills.md) (Temporal restart, worker restart and two copies of the consumers all passed on 4 December 2026).
+
+### Remaining global phases
+
+| ID | Item | Notes |
+|---|---|---|
+| 6.1 | Payments: initialising a payment, then the rest of `payments.service.ts` (689 lines) onto the transaction runner and split by use case | The charge confirmation and refunds are already done |
+| 6.5 follow-up | Keep splitting the services still over 1,000 lines: `products` (1,837), `users` (1,463), `cart` (1,258), `product-variants` (1,191), `order-checkout` (1,170), `categories` (1,097), `refresh-session` (1,093), `vendors` (1,041) | By use case, with the tests moved along |
+| 6.7 follow-up | A "why am I seeing this" line per shelf item (the source is already in the response) and per-shelf measurement in the admin report | |
+| 6.8 part 2 | Merge `product_views`, `search_queries` and `recommendation_events` into the one `shopper_activity` table | Optional: moves the biggest tables and every reader; only after measurement |
+| 7.1 | Runbooks still missing: Redis down, RabbitMQ down, Brevo down, Paystack down, a bad migration | Dead letters, release and recovery, and the resilience drills exist |
+| 7.2 | SLOs and alert tuning from the dashboard (latency, error rate, queue age) | Use the budgets in phase O |
+| 7.4 | Chaos checks, the rest: kill the api, RabbitMQ, Redis and Postgres during traffic | Temporal, the worker and a consumer copy are done |
+| 7.5 | Backup and restore drill | A dump of the development database was taken and listed on 3 December; a restore into a scratch database has not been done |
+| 7.6 | Secrets inventory and rotation plan (including the Temporal key); PII and log redaction review | Retention and the audit trail are documented |
+| 7.7 | API deprecation: remove the legacy route aliases on a published date | First find the aliases and who still calls them |
+| 7.8 | ADRs still missing: "local only", and "fully event-driven" as one record | ADRs 0001 to 0007 exist |
+| 8.4 | Fulfillment on Temporal | Needs phase 9 |
+| 9.1 to 9.4 | Delivery operation: parcels and the hub, Lagos pricing and ETA, rider tracking, proof of delivery | The largest feature still to build ([delivery plan](hub-fulfillment-and-delivery-plan.md)) |
+| 10.1 | The font mismatch | **you**: needs your screenshot or the page name |
+| 10.2 | Remaining backlog and any slow screens the metrics show | Feeds from phase O |
+| 1.14 | Branch hygiene on GitHub (merged remote branches) | **you** |
+
+### Phase O. API and speed optimization (added 4 December 2026)
+
+You said the speed is not good enough. Measured on the development stack on 4 December 2026 (8 CPUs, 7.8 GB for WSL):
+
+| What | Measured |
+|---|---|
+| API, warm, p50 of five | 14 to 40 ms on every endpoint tried |
+| API, first call (cold) | `for-you` 190 ms (first ever 1.1 s), `search-discover` 190 ms, `related` 110 ms. (A first reading of 450 ms for `category-previews` came from calling it without its required `parentCategoryId`, which loaded every category at once; see O4 for what happened to that endpoint.) |
+| Web, first request to a route (Next.js compiles it) | category page 7.4 s, login 2.8 s, home and product about 0.9 s |
+| Web, warm | 0.15 to 0.4 s for most pages; the category page stays near 0.9 s |
+| Memory | about 290 MB free of 7.8 GB: web 1.07 GB, workflows 1.05 GB, api 708 MB, events 706 MB |
+| CPU | the web container showed 146% right after a burst of page requests, because it was compiling them; at rest it is under 1%. This was misread as idle CPU in the first version of this table |
+
+So the API is fast once warm. What you feel is mostly the web dev server (compiling each route, and burning CPU and memory) and a few cold paths. Already in place and not on this list: response compression, and Cloudinary resizing and format conversion (`f_auto`, width limits).
+
+| ID | Item |
+|---|---|
+| O1 | **Memory and CPU in Docker and WSL.** Find why the web container idles at 146% CPU (file watching over the bind mount is the first suspect); set a WSL memory limit and swap in `.wslconfig` that fits the machine; per-container limits and `--max-old-space-size`; check why `events` and `workflows` each hold about 1 GB |
+| O2 | **Web dev speed.** Persist the Turbopack cache across restarts; a script that visits every route once after startup so the first click is not the slow one; a one-command "production build" mode (`next build` and `next start`) for judging real speed |
+| O3 | **Server-rendered page waterfalls.** The category page takes about 0.9 s warm: run its data calls in parallel, cache them with revalidation, and stream the slow parts |
+| O4 | **Cold API paths.** `for-you`, `search-discover` and `related` are the slowest first calls; warm the shelves for the demo accounts on startup; `EXPLAIN ANALYZE` the slowest queries on the realistic dataset; turn on `pg_stat_statements` and a slow-query log (over 100 ms) so the slowest queries are found by measurement |
+| O5 | **The extra hop.** Every browser API call goes through the Next.js rewrite; measure what it costs and decide whether to keep it (it exists for same-origin cookies) |
+| O6 | **HTTP caching.** `Cache-Control` and `ETag` on the public catalogue endpoints (`discover`, `categories`, `related`, category previews); tune React Query stale times; prefetch a product on hover |
+| O7 | **Payload size.** Audit list endpoints for fields the cards never show; record bytes per response |
+| O8 | **PostgreSQL for development.** `shared_buffers` is the 128 MB default; raise it and review indexes against the dataset |
+| O9 | **Front-end weight.** Bundle analysis; lazy-load dialogs and heavy forms (the page splits make this easy); font loading |
+| O10 | **Budgets, then a dashboard panel for each.** API cached reads 100 ms or less and cold reads 300 ms or less at p95; warm page TTFB 400 ms or less; first click on a route under 1 s |
+
+### Phase T. Testing, after the build phases
+
+| ID | Item |
+|---|---|
+| T1 | The manual browser checks still owed: push dialog in Brave (centered, default on), collapsible vouchers and reviews, subcategory infinite scroll, Grafana panels, a full order flow, and the pages split in stage 6 (admin and vendor discount, admin and vendor product, register, product detail, checkout) |
+| T2 | End-to-end browser tests with one of Playwright, Cypress or Selenium (Playwright or Cypress recommended for Next.js). Journeys: register with OTP, login, browse and scroll a subcategory, product page with variants and vouchers, cart, checkout in Paystack test mode, order tracking, vendor product create and edit, admin discount create and edit. Login must get past the bot-detection middleware |
+| T3 | Load tests with JMeter or k6 (k6 recommended: plain JavaScript in the repository). Scenarios: browse, search, "for you", checkout. Run against the O10 budgets, record the capacity limit (roadmap 7.3), and test at 2 million rows |
+| T4 | The remaining chaos checks (7.4) as scripted drills beside the resilience drills |
+| T5 | Accessibility checks (axe) on the main screens and a dependency vulnerability scan |
+
+**Phase O status (5 December 2026)**
+
+| ID | Status |
+|---|---|
+| O1 | **Done:** one compiler container instead of three (the stack is about 700 MB lighter; the compiler is capped at about 600 MB). **Yours:** a WSL memory and swap limit in `C:\Users\<you>\.wslconfig` fits the machine, and I did not change your Windows settings. Reading the earlier "146% CPU" as idle CPU was a mistake: it was compiling |
+| O2 | **Done:** `npm run dev:warm` (also run by `npm run dev`) compiles every public page once: 40 s the first time, 7 s after, so first clicks take 0.2 to 0.9 s instead of 3 to 7 s |
+| O3 | **Nothing to fix:** the category page already fetches in parallel, and its server calls are deduplicated and cached. What remains (about 0.9 s) is `next dev` rendering; judge it with a production build |
+| O4 | **Done:** the public shelves are re-warmed every 90 seconds, including the first page of every sub-category. The separate `GET /products/category-previews` endpoint is **removed**: it only existed to batch the first page of each sub-category, and the category page now asks the ordinary `/discover` feed once per sub-category, in parallel (same filters, same cache, same cursors as the scroll that follows), so there is no extra API. **Left:** the "bought together" lookup (100 ms with 50 seed products) becomes a precomputed table when orders reach the millions |
+| O5 | **Measured, keep:** the proxy adds 4 to 10 ms |
+| O6 | **Done:** `discover`, the popular shelf and `related` send `Cache-Control: public, max-age=30, stale-while-revalidate=120` (categories already did). Product detail stays uncached because stock matters |
+| O7 | **Measured, no change:** cards are about 900 bytes and responses are gzipped |
+| O8 | **Done:** 256 MB buffers, SSD planner costs, `pg_stat_statements` and a 200 ms slow-query log (`npm run db:slow-queries`); the database shrank from 1,219 MB to 158 MB after a full vacuum, and unloading the dev dataset now vacuums |
+| O9 | **Todo:** bundle analysis, lazy-loading dialogs, font loading |
+| O10 | **Todo:** write the budgets into the dashboard |
+| Also | Development cache lifetimes went from 15 seconds to 2 to 5 minutes (`npm run cache:flush` after loading data with SQL) |
+
+**Suggested order:** the remaining phase 6 and 7 work, phase O (so T3 has a baseline to test against), phases 8.4 and 9 (the big feature), then phase T, then phase 10.
+
+### Decisions only you can make
+
+Commit (nothing is committed or pushed; nothing is pushed until every stage is done); old agent worktrees; rotating the Temporal key; the black soap image; whether to rename the `/seed/` folder in the Cloudinary asset URLs; whether to delete the Render leftovers (`ops/render/`, `.github/workflows/deploy.yml`) and the live-storefront links in `README.md`.
 
 ## 1. Final decisions
 
@@ -29,7 +125,7 @@ Related: [how the system works](how-it-works.md), [how production teams run serv
 | **api** | Answers requests: data for pages, checkout, login | its own service |
 | **queue-worker** | Emails, notifications, analytics, stock updates, audit writing | its own service |
 | **scheduler** | Scheduled jobs. Exactly one copy | its own service |
-| workflow-worker | Long-running workflows, when Temporal is on | its own service, own image |
+| workflow-worker | Long-running workflows (Temporal is required) | its own service, own image |
 
 Plus PostgreSQL, Redis, RabbitMQ (and Temporal). All environments run the same programs from the same code and differ only in configuration. The one-process setting (`PM2_APP=all`, the current default) exists only as an emergency rollback; staging services set `PM2_APP` explicitly.
 
@@ -248,7 +344,7 @@ Read-only audit of fault isolation, independent scaling, database connections, m
 |---|---|
 | Roles cause trouble on a server | `PM2_APP=all` on the api service (one program does everything again) |
 | PM2 causes trouble | `PM2_ENABLED=false` (plain Node process) |
-| Temporal causes trouble | `TEMPORAL_ENABLED=false` (workflow starts become logged no-ops) |
+| Temporal causes trouble | There is no switch: Temporal is required since Stage 4a. Start events wait in the outbox and the trigger queues retry until it is back; stop the `workflow-worker` to pause workflows |
 | A bad deploy | Redeploy the previous image tag; migrations are additive, so the old version still runs |
 
 ## 6. Future directions considered

@@ -1,5 +1,7 @@
 # Platform Reliability Plan: Process Isolation, PM2, Audit Pipeline and Temporal Workflows
 
+> **Naming note (history).** This document was written before Stage 5a of the event-driven migration. Its process names are historical: `queue-worker` is now `events`, `workflow-worker` is now `workflows`, and the `scheduler` process no longer exists (all cron jobs are Temporal Schedules run by `workflows`). Current names: [Processes and monitoring](../operations/processes-and-monitoring.md#naming).
+
 - **Status:** Proposed. Decisions are in [ADR 0003](adr/0003-process-model-audit-pipeline-and-durable-workflows.md).
 - **Date:** 2026-11-25
 - **Relationship to the delivery plan:** this is a separate track. Its phases are named **P1-P7** so they are not confused with Phases 0-4 of the [hub fulfillment plan](hub-fulfillment-and-delivery-plan.md). The recommended order is in [section 9](#9-phases).

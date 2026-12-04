@@ -1,5 +1,7 @@
 # Isolation and scale audit (phase 3A)
 
+> **Naming note (history).** This document was written before Stage 5a of the event-driven migration. Its process names are historical: `queue-worker` is now `events`, `workflow-worker` is now `workflows`, and the `scheduler` process no longer exists (all cron jobs are Temporal Schedules run by `workflows`). Current names: [Processes and monitoring](../operations/processes-and-monitoring.md#naming).
+
 Date: 2026-11-27. Read-only audit of the code and compose files on `development`. Nothing was changed to produce it, and nothing here was load-tested. Where a statement needs a running system to confirm, it says **to verify** and names the phase that verifies it.
 
 The architecture stays a modular monolith. One image runs as separate roles, and each role can be given more or fewer containers.
@@ -101,7 +103,7 @@ Metrics, logs, traces and error tracking stay separate tools: Prometheus holds n
 
 ## 6. Temporal: what has actually been built
 
-- Foundation only, development only (`TEMPORAL_ENABLED=false` by default): client configuration, a worker started by `workflow-worker.ts` (glibc image), a task queue `q.nuts.workflows`, a workflow-start consumer on RabbitMQ, a sandbox rule that keeps workflow files deterministic (architecture rule api:4).
+- Foundation (historical; since Stage 4a Temporal is required and trigger consumers start every workflow): client configuration, a worker started by `workflow-worker.ts` (glibc image), a task queue `q.nuts.workflows`, a workflow-start consumer on RabbitMQ, a sandbox rule that keeps workflow files deterministic (architecture rule api:4).
 - No business workflow is implemented. Retry policies, timeouts, heartbeats, signals, timers, versioning and saga compensation are therefore not yet exercised; they are written per workflow in phase 8.
 - Suitable processes, in order of value: order payment expiry (replaces the unpaid-orders cron), refunds (multi-step, must not duplicate), fulfillment, creator payouts and settlement, abandoned-cart timers, account deletion. Checkout, payment initialisation and inventory reservation stay inside one database transaction plus the outbox; Temporal is for long waits and multi-step recovery, not for a single request.
 - Compatibility rule for later: each workflow change goes through Temporal's patching or a new workflow type name, so running executions are never broken by a deploy.
@@ -119,7 +121,7 @@ Never against staging or production data. Manual scripted drills, not part of CI
 | Redis down | api serves; throttler falls back; cron jobs skip a tick | api | cache-heavy endpoints slower, cron skipped | automatic reconnect | none | readiness `redis`, latency |
 | Postgres interrupted | readiness fails; requests error; pool reconnects | web, health | all writes | automatic | open transactions roll back | readiness, error rate, tx metrics |
 | Temporal worker down | workflows pause | everything else | workflow steps | restart resumes from history | none | task-queue backlog (not yet exported) |
-| Temporal server down | outbox-started workflows wait on the queue | everything else | workflow start | server returns | none | `WorkflowQueueStalled` |
+| Temporal server down | outbox-started workflows wait on the queue | everything else | workflow start | server returns | none | `QueueWithoutConsumers` on the `q.nuts.wf-*` queues |
 | Paystack slow or down | circuit opens; checkout shows a retry message | catalogue, cart | payment init and verify | circuit half-opens | webhook is the source of truth, no loss | breaker state (missing, 4.8) |
 
 ## 8. Answers to your direct questions

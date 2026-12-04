@@ -10,9 +10,10 @@ scrape_configs:
   - job_name: nuts-api
     authorization: { credentials: "${METRICS_TOKEN}" }   # only if METRICS_TOKEN is set
     static_configs: [{ targets: ["api:9464"] }]
-  - job_name: nuts-queue-worker
+  - job_name: nuts-events
     authorization: { credentials: "${METRICS_TOKEN}" }
-    static_configs: [{ targets: ["queue-worker:9464"] }]
-  - job_name: nuts-scheduler
-    authorization: { credentials: "${METRICS_TOKEN}" }
-    static_configs: [{ targets: ["scheduler:9464"] }]
+    static_configs: [{ targets: ["events:9464"] }]
+  # Required. The workflows program serves the Temporal SDK metrics on its own port
+  # (TEMPORAL_METRICS_PORT); its heartbeat is reported by the api as nuts_background_up{target="workflows"}.
+  - job_name: nuts-workflows
+    static_configs: [{ targets: ["workflows:9465"] }]

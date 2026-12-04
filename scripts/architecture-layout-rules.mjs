@@ -20,7 +20,7 @@ export const CLASS_SUFFIX = {
 
 /** Files with no kind: program entry points and start-up files. Relative to apps/api/src. */
 export const NO_KIND_FILES = new Set([
-  "main.ts", "bootstrap/worker.ts", "bootstrap/workflow-worker.ts", "bootstrap/instrument.ts", "bootstrap/load-env.ts",
+  "main.ts", "bootstrap/events.ts", "bootstrap/workflows.ts", "bootstrap/instrument.ts", "bootstrap/load-env.ts",
 ]);
 
 /** The only folders a module may contain (besides its own `*.module.ts` files). */
@@ -94,8 +94,13 @@ export function checkConsumerLocation(relFromSrc) {
   return [`queue consumers belong in modules/<domain>/consumers/ (or infrastructure/workflows); found ${relFromSrc}`];
 }
 
-/** A module's unit tests live in its `tests/` folder (mirroring the folders of what they test), not beside the source. */
+/** Unit tests live in a `tests/` folder (a module's directly, the shared layers' next to the code), not beside the source. */
 export function checkSpecLocation(relFromSrc) {
+  // The shared layers keep tests (and the test helpers named *-spec.ts) in a `tests/` folder next
+  // to what they test, at any depth below the layer.
+  if (/^(bootstrap|common|config|infrastructure)\/.+spec\.ts$/.test(relFromSrc)) {
+    return /\/tests\/[^/]+$/.test(relFromSrc) ? [] : [`tests belong in a tests/ folder next to the code they test; found ${relFromSrc}`];
+  }
   const m = relFromSrc.match(/^modules\/([^/]+)\/(.+\.spec\.ts)$/);
   if (!m) return [];
   return /^tests\/[^/]+$/.test(m[2]) ? [] : [`specs belong directly in modules/${m[1]}/tests/ (no subfolders); found ${relFromSrc}`];

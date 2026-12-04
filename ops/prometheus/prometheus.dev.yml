@@ -13,10 +13,8 @@ rule_files:
 scrape_configs:
   - job_name: nuts-api
     static_configs: [{ targets: ["api:9464"] }]
-  - job_name: nuts-queue-worker
-    static_configs: [{ targets: ["queue-worker:9465"] }]
-  - job_name: nuts-scheduler
-    static_configs: [{ targets: ["scheduler:9466"] }]
-  # Only present when the workflow-worker is running; down otherwise.
-  - job_name: nuts-workflow-worker
-    static_configs: [{ targets: ["workflow-worker:9467"] }]
+  - job_name: nuts-events
+    static_configs: [{ targets: ["events:9465"] }]
+  # The workflows program is required (Temporal is not optional), so ProgramDown pages when it is down.
+  - job_name: nuts-workflows
+    static_configs: [{ targets: ["workflows:9467"] }]

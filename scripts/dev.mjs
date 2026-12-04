@@ -20,8 +20,7 @@ if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) {
 const env = process.env;
 const port = (name, fallback) => Number(env[name]) || fallback;
 const apiPort = port('PORT', 3001);
-const queueWorkerPort = port('QUEUE_WORKER_HEALTH_PORT', 3002);
-const schedulerPort = port('SCHEDULER_HEALTH_PORT', 3003);
+const eventsPort = port('EVENTS_HEALTH_PORT', 3002);
 const webPort = 5173;
 const npm = process.platform === 'win32' ? 'npm.cmd' : 'npm';
 
@@ -32,8 +31,7 @@ if (!skipInfra) {
 steps.push(
   { name: 'compile', color: 'blue', command: npm, args: ['run', 'dev:compile'], ready: { log: /Found \d+ errors?\. Watching for file changes/ }, timeoutMs },
   { name: 'api', color: 'green', command: npm, args: ['run', 'dev:api'], ready: { http: `http://localhost:${apiPort}/api/v1/health` }, timeoutMs },
-  { name: 'queue-worker', color: 'magenta', command: npm, args: ['run', 'dev:queue-worker'], env: { QUEUE_WORKER_HEALTH_PORT: String(queueWorkerPort) }, ready: { http: `http://localhost:${queueWorkerPort}/health` }, timeoutMs },
-  { name: 'scheduler', color: 'cyan', command: npm, args: ['run', 'dev:scheduler'], env: { SCHEDULER_HEALTH_PORT: String(schedulerPort) }, ready: { http: `http://localhost:${schedulerPort}/health` }, timeoutMs },
+  { name: 'events', color: 'magenta', command: npm, args: ['run', 'dev:events'], env: { EVENTS_HEALTH_PORT: String(eventsPort) }, ready: { http: `http://localhost:${eventsPort}/health` }, timeoutMs },
   { name: 'web', color: 'red', command: npm, args: ['run', 'dev:web'], ready: { log: /Ready in|Local:\s+http/ }, timeoutMs },
 );
 

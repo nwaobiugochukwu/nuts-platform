@@ -1,6 +1,6 @@
 # Data Retention and Account Deletion Policy
 
-Last updated: 2026-11-29
+Last updated: 2026-12-03
 
 This document defines how long data is kept, when it is deleted, and what happens
 to a user's account after they deactivate it. All timers are enforced by either
@@ -9,21 +9,43 @@ environment.
 
 ## Retention periods
 
-| Data type | Retention | Why |
+Every number here is read from the code that enforces it, and each row names that code, so this page can be checked against it. A value changed in code must be changed here in the same pull request. These are the product's technical defaults, not legal advice: how long orders, payments and audit records must be kept is for an accountant or lawyer to confirm.
+
+### Removed automatically
+
+Each is a Temporal Schedule run by the `workflows` process (see [Temporal](temporal.md)).
+
+| Data | Kept for | Schedule | Code |
+|---|---|---|---|
+| Processed-event records (consumer idempotency) | 14 days | `processed-event-cleanup` | `ProcessedEventService.pruneOldRecords` |
+| Webhook inbox, processed | 30 days | `webhook-inbox-retention` | `WebhookInboxService.pruneProcessed` |
+| Webhook inbox, failed | 90 days | `webhook-inbox-retention` | `WebhookInboxService.pruneProcessed` |
+| Outbox events, published | 90 days | `outbox-published-retention-cleanup` | `OutboxRelay.prunePublishedEvents` |
+| Outbox events, dead (retries exhausted) | 180 days | `outbox-published-retention-cleanup` | `OutboxRelay.prunePublishedEvents` |
+| Notifications, read | 90 days | `notification-retention` | `NotificationRetentionJob` |
+| Notifications, unread | 180 days | `notification-retention` | `NotificationRetentionJob` |
+| Product views and shopper activity | 730 days | `activity-retention` | `ActivityRetentionJob` |
+| Recommendation events (follow and unfollow are kept) and guest recent views | 180 days | `activity-retention` | `ActivityRetentionJob` |
+| Abandoned carts | 30 days untouched | `abandoned-cart-purge` | `AbandonedCartPurgeJob` |
+| Voucher claims, expired or released | 7 days after expiry or release | `voucher-claim-cleanup` | `VoucherClaimCleanupJob` |
+
+Failed webhook and dead outbox rows are kept longer than processed ones so they can be investigated and replayed. They are removed after that because their payloads can contain personal data.
+
+### Kept with no automatic removal
+
+| Data | Why | Open question |
 |---|---|---|
-| Active user profile | Until deletion requested | Needed for the account |
-| Deactivated account | 60-day grace period | User can reactivate; see below |
-| Order records | Indefinitely | Legal and audit obligation |
-| Payment records | Indefinitely | Financial regulation requirement |
-| Wallet ledger | Indefinitely | Financial regulation requirement |
-| Notifications | 90 days | Operational use only |
-| Product view events | 30 days | Analytics/recommendations |
-| Recommendation events | 30 days | Model training window |
-| Outbox published events | 90 days | Idempotency audit trail |
-| Processed message records | 14 days | Deduplication window |
-| Webhook inbox records | 30 days | Paystack reconciliation window |
-| Session tokens / refresh tokens | Revoked on deactivation / logout | Security |
-| Audit events | Indefinitely | Compliance |
+| Active user profile | Needed for the account | Removed by the deletion flow below |
+| Order records | Legal and audit obligation | Required period to be confirmed |
+| Payment records and refunds | Financial regulation | Required period to be confirmed |
+| Wallet ledger | Financial regulation | Required period to be confirmed |
+| Audit log (`audit_logs`) | Evidence of who changed what; the database rejects any change or delete (see [Audit trail](audit-trail.md)) | Retention, archiving and read access are planned, not implemented |
+| Search queries | Search quality | No period set |
+| Session and refresh tokens | Security | Revoked on logout and on deactivation |
+
+### Giving a person their data
+
+A signed-in user can download their data at `GET /account/data-export` (`UserDataExportService`). It never includes credentials or session secrets. Promotional email carries a one-click unsubscribe link and is sent only to people who opted in to promotions (`marketingPromos`, off by default).
 
 ## Account deactivation and deletion
 
@@ -36,14 +58,13 @@ immediately:
 
 After the grace period (default **60 days**, overridable via
 `ACCOUNT_DELETION_GRACE_DAYS` env var), the account is permanently deleted by
-either:
+the:
 
-- **W8 Temporal workflow** (when `TEMPORAL_ENABLED=true`): started on deactivation;
+- **W8 Temporal workflow**: started on deactivation by the account-deletion trigger consumer (from `user.deactivated`);
   sleeps for the grace period; cancels if `accountReactivated` signal arrives; then
   calls `UsersService.deleteSingleAccount`.
-- **Daily maintenance cron** (`UserAccountCleanupJob`, runs at 02:00 Lagos time):
-  finds accounts where `scheduledPermanentDeleteAt <= now` and calls
-  `UsersService.purgeScheduledDeletions`. Used when Temporal is disabled.
+
+There is no separate cron backstop: the old daily cleanup job and `UsersService.purgeScheduledDeletions` were removed in Stage 4b (they had no caller). If the workflow fails after its retries, `workflow.failed` alerts the admins. A Temporal Schedule that sweeps for accounts past `scheduledPermanentDeleteAt` is planned.
 
 If the user logs back in during the grace period their account is reactivated and
 the deletion workflow is cancelled. If an admin suspended the account the user
@@ -51,14 +72,13 @@ must contact support to reactivate.
 
 ## What "permanent deletion" does
 
-When a user is permanently deleted:
+When the grace period ends, `UsersService.deleteSingleAccount` runs:
 
-1. Personal fields are **anonymised** (email, name, phone, password → empty/null).
-2. The user row itself is deleted.
-3. Orders, payments and wallet ledger rows are **kept** (legal obligation). The
-   `userId` foreign key on orders is set to null by the database cascade.
-4. Cart, wishlist, review and notification rows are deleted by cascade.
-5. An audit event `USER_PERMANENTLY_DELETED` is written to the audit log.
+1. Personal fields are **anonymised** (email freed, name, phone, password, Google id and avatar cleared), sessions and tokens are revoked, and push subscriptions, shipping addresses and known devices are removed.
+2. An account with **no history** (orders, carts, payments, wallet) has its row deleted.
+3. An account **with history** keeps its anonymised row. Orders and payments are **kept** (legal obligation) with `userId` set to null; carts are removed; wallet ledger rows stay on the kept row.
+4. `user.anonymised` and `user.deleted` events are published in the same transaction.
+5. Wishlist, review and notification rows are deleted by cascade when the row is deleted.
 
 ## Vendor accounts
 
@@ -73,5 +93,4 @@ retained indefinitely.
 - Env override: `ACCOUNT_DELETION_GRACE_DAYS` (integer, days)
 - Temporal workflow: `apps/api/src/infrastructure/workflows/workflows/account-deletion.workflow.ts`
 - Activity: `apps/api/src/modules/users/activities/account-deletion.activities.ts`
-- Maintenance cron: `apps/api/src/modules/users/jobs/user-account-cleanup.job.ts`
-- Service method: `UsersService.deleteSingleAccount` / `UsersService.purgeScheduledDeletions`
+- Service method: `UsersService.deleteSingleAccount`

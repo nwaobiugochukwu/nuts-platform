@@ -16,7 +16,7 @@ How failed background work is handled, and what to do when it needs a person. Tw
 | Alert | Meaning | First look |
 |---|---|---|
 | `OutboxDeadEvents` | The relay gave up on events | `npm run outbox -- list` |
-| `OutboxStuck` | Oldest pending event is over 2 minutes old | Is the broker up (`BrokerDown`)? Is the queue-worker role running? |
+| `OutboxStuck` | Oldest pending event is over 2 minutes old | Is the broker up (`BrokerDown`)? Is the events role running? |
 | `DeadLetterQueueNotEmpty` | Something is in the DLQ | `npm run dlq -- list` |
 | `ConsumerDeadLettering` | A consumer dead-lettered messages in the last 15 minutes; the `queue` label says which | Worker logs for that queue |
 | `DeadLetterQueueOldMessage` | The oldest dead letter is over an hour old | Nobody has handled it; follow below |

@@ -50,21 +50,13 @@ groups:
           summary: "Queue {{ $labels.queue }} has a growing backlog"
 
       - alert: QueueWithoutConsumers
-        # q.nuts.workflows has a consumer only when Temporal is on; its own rule below
-        # covers it, so an environment without Temporal does not alert forever.
-        expr: max by (queue) (nuts_rabbitmq_queue_consumers{queue!~"q.nuts.dlq|q.nuts.workflows"}) == 0
+        # Every work queue has a consumer now, the workflow ones included (Temporal is required), so none is excluded.
+        # The workflow trigger queues (q.nuts.wf-*) and q.nuts.workflows run in the events role.
+        expr: max by (queue) (nuts_rabbitmq_queue_consumers{queue!="q.nuts.dlq"}) == 0
         for: 5m
         labels: { severity: critical }
         annotations:
-          summary: "Queue {{ $labels.queue }} has no consumers (is the queue-worker role running?)"
-
-      - alert: WorkflowQueueStalled
-        # Workflow start requests are waiting and nothing is consuming them (Temporal worker down).
-        expr: max(nuts_rabbitmq_queue_messages{queue="q.nuts.workflows"}) > 0 and max(nuts_rabbitmq_queue_consumers{queue="q.nuts.workflows"}) == 0
-        for: 5m
-        labels: { severity: critical }
-        annotations:
-          summary: Workflow start requests are waiting but no Temporal worker is consuming them
+          summary: "Queue {{ $labels.queue }} has no consumers (is the events role running?)"
 
       - alert: OutboxStuck
         expr: max(nuts_outbox_oldest_pending_age_seconds) > 120
@@ -72,7 +64,7 @@ groups:
         labels: { severity: critical }
         annotations:
           summary: The oldest pending outbox event is older than 2 minutes
-          description: Events are not reaching the broker. Check the broker connection and the queue-worker role.
+          description: Events are not reaching the broker. Check the broker connection and the events role.
 
       - alert: OutboxDeadEvents
         expr: max(nuts_outbox_dead_events) > 0
@@ -92,19 +84,32 @@ groups:
   - name: nuts-processes
     rules:
       - alert: BackgroundProgramNotRunning
+        # Covers events and workflows: Temporal is required, so the workflows heartbeat is always
+        # exported and always counts. Scheduled jobs are Temporal Schedules run by workflows.
         expr: min by (target) (nuts_background_up) == 0
         for: 3m
         labels: { severity: critical }
         annotations:
           summary: "The {{ $labels.target }} program is not running"
-          description: Emails, notifications and queued work (queue-worker) or scheduled jobs (scheduler) have stopped. Start the queue-worker-prod and scheduler-prod services, or set PROCESS_ROLE=all on the api.
+          description: Emails, notifications and queued work (events), or Temporal workflows and scheduled jobs (workflows; order expiry, refund reconciliation, announcement publishing, cart recovery, account deletion, cleanups, retention, reports) have stopped. Start the missing service (events-prod, workflows-prod), or set PROCESS_ROLE=all on the api for events; check `GET /api/v1/health/background` and the Temporal server.
+
+      - alert: ProgramDown
+        # One alert per scrape target, workflows included (Temporal is required everywhere).
+        expr: up{job=~"nuts-.*"} == 0
+        for: 3m
+        labels: { severity: critical }
+        annotations:
+          summary: "{{ $labels.job }} is down (its metrics endpoint cannot be scraped)"
+          description: The process crashed, is restarting, or its metrics port is unreachable. Check the container and its logs.
 
       - alert: RoleMissing
-        expr: absent(up{job=~"nuts-(api|queue-worker|scheduler)"} == 1)
+        # Kept next to ProgramDown on purpose: `up == 0` only matches targets that exist. absent() also fires
+        # when the scrape jobs are gone or misconfigured (no series at all), and when every role is down.
+        expr: absent(up{job=~"nuts-(api|events)"} == 1)
         for: 2m
         labels: { severity: critical }
         annotations:
-          summary: A NUTS role is not reporting metrics (api, queue-worker or scheduler)
+          summary: No NUTS role is reporting metrics (api and events are both down or not scraped)
 
       - alert: HighMemory
         expr: nuts_process_resident_memory_bytes > 500 * 1024 * 1024
@@ -119,6 +124,60 @@ groups:
         labels: { severity: warning }
         annotations:
           summary: "{{ $labels.role }} event loop is lagging (p99 above 500 ms)"
+
+  # Temporal SDK metrics, served by the workflows program itself (job nuts-workflows, port 9467 in
+  # development; see TEMPORAL_METRICS_PORT). Names come from the SDK core in @temporalio/worker 1.27.0
+  # (verified present in its native library). The core exports counters with or without a `_total` suffix
+  # depending on its exporter, so the rules match both. Durations are in milliseconds because the worker does
+  # not set `useSecondsForDurations`; if you turn that on, the histogram names gain `_seconds` and the
+  # threshold below must be divided by 1000.
+  - name: nuts-workflows
+    rules:
+      - alert: WorkflowFailures
+        expr: sum(increase({__name__=~"temporal_workflow_failed(_total)?", job="nuts-workflows"}[15m])) > 0
+        labels: { severity: warning }
+        annotations:
+          summary: A workflow failed (it ended in failure, not a retry)
+          description: Open the Temporal UI and look at failed executions for the workflow type in the `workflow_type` label of the series.
+
+      - alert: WorkflowTaskFailures
+        # A failed workflow task is workflow code throwing or a non-determinism error: it is retried forever
+        # and the workflow makes no progress, so it is more serious than an activity failing and retrying.
+        expr: sum(increase({__name__=~"temporal_workflow_task_execution_failed(_total)?", job="nuts-workflows"}[10m])) > 0
+        for: 5m
+        labels: { severity: critical }
+        annotations:
+          summary: Workflow tasks keep failing (workflow code error or non-deterministic change)
+          description: Workflows are stuck until the code is fixed or rolled back. Check the workflows logs and the Temporal UI.
+
+      - alert: ActivityFailuresHigh
+        # Counts every failed attempt, including ones that are retried and then succeed.
+        expr: sum by (activity_type) (increase({__name__=~"temporal_activity_execution_failed(_total)?", job="nuts-workflows"}[10m])) > 10
+        labels: { severity: warning }
+        annotations:
+          summary: "Activity {{ $labels.activity_type }} failed more than 10 times in 10 minutes"
+          description: A dependency (database, Paystack, email) is probably failing. Activities retry with backoff; check the workflows logs.
+
+      - alert: WorkflowTaskScheduleToStartLatencyHigh
+        # Time a workflow task waits for a free workflows slot (milliseconds). High means too few workers.
+        expr: |
+          histogram_quantile(0.95,
+            sum by (le, task_queue) (rate(temporal_workflow_task_schedule_to_start_latency_bucket{job="nuts-workflows"}[5m]))) > 5000
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "Workflow tasks wait over 5 s to start on {{ $labels.task_queue }}"
+          description: The workflows program is saturated or not polling that task queue.
+
+      - alert: ActivityScheduleToStartLatencyHigh
+        expr: |
+          histogram_quantile(0.95,
+            sum by (le, task_queue) (rate(temporal_activity_schedule_to_start_latency_bucket{job="nuts-workflows"}[5m]))) > 5000
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "Activities wait over 5 s to start on {{ $labels.task_queue }}"
+          description: The workflows program is saturated or not polling that task queue.
 
   - name: nuts-api
     rules:

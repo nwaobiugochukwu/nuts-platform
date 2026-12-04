@@ -50,40 +50,21 @@
       "problemMatcher": []
     },
     {
-      "label": "dev: queue-worker",
+      "label": "dev: events",
       "type": "shell",
-      "command": "npm run dev:queue-worker",
+      "command": "npm run dev:events",
       "isBackground": true,
-      "presentation": { "panel": "dedicated", "group": "queue-worker", "reveal": "always" },
+      "presentation": { "panel": "dedicated", "group": "events", "reveal": "always" },
       "problemMatcher": {
-        "owner": "queue-worker",
+        "owner": "events",
         "pattern": { "regexp": "^$" },
         "background": { "activeOnStart": true, "beginsPattern": "pm2-runtime|PM2", "endsPattern": "." }
       }
     },
     {
-      "label": "dev: wait queue-worker healthy",
+      "label": "dev: wait events healthy",
       "type": "shell",
       "command": "node scripts/wait-healthy.mjs http://localhost:3002/health --timeout 120",
-      "presentation": { "panel": "dedicated", "group": "wait", "reveal": "silent", "clear": true },
-      "problemMatcher": []
-    },
-    {
-      "label": "dev: scheduler",
-      "type": "shell",
-      "command": "npm run dev:scheduler",
-      "isBackground": true,
-      "presentation": { "panel": "dedicated", "group": "scheduler", "reveal": "always" },
-      "problemMatcher": {
-        "owner": "scheduler",
-        "pattern": { "regexp": "^$" },
-        "background": { "activeOnStart": true, "beginsPattern": "pm2-runtime|PM2", "endsPattern": "." }
-      }
-    },
-    {
-      "label": "dev: wait scheduler healthy",
-      "type": "shell",
-      "command": "node scripts/wait-healthy.mjs http://localhost:3003/health --timeout 120",
       "presentation": { "panel": "dedicated", "group": "wait", "reveal": "silent", "clear": true },
       "problemMatcher": []
     },
@@ -104,10 +85,8 @@
       "dependsOn": [
         "dev: api",
         "dev: wait api healthy",
-        "dev: queue-worker",
-        "dev: wait queue-worker healthy",
-        "dev: scheduler",
-        "dev: wait scheduler healthy",
+        "dev: events",
+        "dev: wait events healthy",
         "dev: web"
       ],
       "dependsOrder": "sequence",

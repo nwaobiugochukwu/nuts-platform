@@ -12,7 +12,7 @@ Do not estimate capacity by multiplying a per-process pool size, throttle settin
 
 1. **Set service targets and measure the current profile.** Define latency/error targets for browsing, search, checkout, analytics ingestion, reports, and notifications. Benchmark the checked-in Compose resource shape with representative data, then record the first bottleneck and recovery behavior.
 2. **Fix the measured bottleneck and bound work.** Prefer query/index improvements, short transactions, bounded buffers, batch writes, backpressure, queue-age alerts, and idempotent retries before adding infrastructure.
-3. **Scale application replicas with shared-resource budgets.** Budget database pools across every API process, worker, migration, and operator client. Verify shared scheduler coordination, consumer behavior, rate limits, cache/session consistency, and the deployment topology before increasing replicas. The production Compose API has a fixed container name, which must be removed before running multiple copies in the same Compose project.
+3. **Scale application replicas with shared-resource budgets.** Budget database pools across every API process, worker, migration, and operator client. Verify shared scheduled-job coordination, consumer behavior, rate limits, cache/session consistency, and the deployment topology before increasing replicas. The production Compose API has a fixed container name, which must be removed before running multiple copies in the same Compose project.
 4. **Separate workloads that compete with commerce.** Analytics reads and ingestion are the first candidates because they scan and write event data while sharing PostgreSQL with orders, inventory, payments, and wallets. Keep transactional business truth in PostgreSQL while moving derived analytics to separately sized storage only when measurements justify it.
 5. **Introduce specialized systems only for demonstrated needs.** A search cluster, stream processor, model-serving system, or independently deployed service adds data synchronization and operations. Adopt one only when a measured requirement cannot be met by a simpler stage and an owner can operate it.
 
@@ -40,11 +40,11 @@ Recommended steps:
 1. Record active and waiting database connections, pool acquisition wait, query latency, lock wait, slow queries, API CPU/memory, and request p95/p99 during representative workloads.
 2. Budget connections as `API replicas × pool limit + worker pools + migrations + operator clients`. Reserve capacity for database administration and maintenance. Do not raise every pool when requests queue; first determine whether the pool, database, or query plan is limiting.
 3. Reduce avoidable query work, shorten transactions, and cap expensive report or list requests. Keep migrations on `DIRECT_URL` when runtime uses a transaction pooler.
-4. Add API replicas only after checking total connection demand, distributed scheduler locks, RabbitMQ competing-consumer semantics, rate-limit consistency, health/readiness behavior, and the fixed Compose container-name constraint.
+4. Add API replicas only after checking total connection demand, distributed job locks, RabbitMQ competing-consumer semantics, rate-limit consistency, health/readiness behavior, and the fixed Compose container-name constraint.
 5. Consider a managed connection pooler when client connection count or churn exceeds the database's useful connection budget. Consider read replicas only for measured read pressure and only after the affected paths can tolerate replication lag. Payments, stock, order state, and wallet balance decisions must continue to use authoritative transactional state.
 6. Keep the modular monolith while shared deployment and ownership remain useful. Extract a service only when it needs independent scaling or release cadence, has a clear data boundary, and the team can operate its network, retry, observability, and failure contracts.
 
-**Trade-offs:** More API replicas add process capacity but also multiply pools, schedulers, and background consumers. Poolers reduce backend connection count but add a runtime boundary and can change transaction/session behavior. Read replicas lower primary read load but introduce lag and routing complexity.
+**Trade-offs:** More API replicas add process capacity but also multiply pools and background consumers. Poolers reduce backend connection count but add a runtime boundary and can change transaction/session behavior. Read replicas lower primary read load but introduce lag and routing complexity.
 
 ### Web rendering and delivery
 

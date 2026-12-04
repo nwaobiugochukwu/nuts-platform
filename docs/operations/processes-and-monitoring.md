@@ -1,41 +1,46 @@
 # Processes, health and monitoring
 
-The API image runs as independent roles (api, queue-worker, scheduler, plus the workflow-worker on its own image). Each role is its own container and runs under PM2 (`pm2-runtime`), so a crash in one does not stop the others. Design and rationale: [ADR 0003](../architecture/adr/0003-process-model-audit-pipeline-and-durable-workflows.md) and the [platform reliability plan](../architecture/platform-reliability-plan.md).
+The API image runs as independent roles (`api`, `events`, `workflows`, the last on its own Debian image). Each role is its own container and runs under PM2 (`pm2-runtime`), so a crash in one does not stop the others. Design and rationale: [ADR 0003](../architecture/adr/0003-process-model-audit-pipeline-and-durable-workflows.md) and the [platform reliability plan](../architecture/platform-reliability-plan.md).
 
 ## Roles
 
 | Role | Compose service | Starts | Health | Metrics port |
 |---|---|---|---|---|
 | `api` | `api-prod` | HTTP, SSE | `GET :3001/api/v1/health` (liveness), `/api/v1/health/ready` | 9464 |
-| `queue-worker` | `queue-worker-prod` | RabbitMQ consumers, outbox relay sweep | `GET :3002/health` | 9464 |
-| `scheduler` | `scheduler-prod` | Scheduled (cron) jobs. **Run exactly one.** | `GET :3003/health` | 9464 |
-| `workflow-worker` | `workflow-worker-prod` (profile `workflow`) | Temporal workflows and activities | `GET :3004/health` | 9465 |
+| `events` | `events-prod` | RabbitMQ consumers (the groups in `EVENTS_GROUPS`, default all), outbox relay (its 10-second poll is the guarantee; a Redis hint on `nuts:outbox:wake` from the writing process wakes it at once) | `GET :3002/health` | 9464 |
+| `workflows` | `workflows-prod` | Temporal workflows, activities and the Temporal Schedules that run every scheduled job (see [temporal.md](temporal.md)) | `GET :3004/health` | 9465 (9467 in development) |
 
-In local development the same programs are the Compose services `api`, `queue-worker`, `scheduler`, `workflow-worker` and `web` (no `-prod` suffix: the suffix exists only because the dev and production variants share one compose file, where service keys must be unique).
+There is no `scheduler` process: the nine former cron jobs are Temporal Schedules created and served by `workflows`. `all` (`PROCESS_ROLE=all`) is the single-process debug role.
+
+What each process runs is decided by the root module it boots, not by a check at run time: `api` boots `AppModule` (no consumers, no outbox relay), `events` boots `EventsModule.forGroups(...)`, `workflows` boots `WorkflowsModule`, and `all` boots `AllModule` (the api plus every consumer, each loaded once). See the Stage 5b section of [event-driven-design.md](../architecture/event-driven-design.md#composition-roots-each-process-loads-only-what-it-runs-stage-5b).
+
+In local development the same programs are the Compose services `api`, `events`, `workflows` and `web` (no `-prod` suffix: the suffix exists only because the dev and production variants share one compose file, where service keys must be unique).
 
 ## Naming
 
-One name per component, used identically everywhere: the Compose service, the PM2 program, the `PROCESS_ROLE` value, the image, the per-program env vars (`QUEUE_WORKER_HEALTH_PORT`, `SCHEDULER_METRICS_PORT`), the `npm run dev:<name>` script, dashboards and docs.
+One name per component, used identically everywhere: the Compose service, the PM2 program, the `PROCESS_ROLE` value, the image, the per-program env vars (`EVENTS_HEALTH_PORT`, `WORKFLOWS_METRICS_PORT`), the `npm run dev:<name>` script, dashboards and docs.
 
 | Component | Name | What it does |
 |---|---|---|
 | HTTP | `api` | requests, login, checkout, live notifications |
-| Queue consumer | `queue-worker` | consumes RabbitMQ, runs the outbox relay |
-| Workflow engine worker | `workflow-worker` | runs Temporal workflows and activities |
-| Scheduler | `scheduler` | cron-style scheduled jobs (exactly one) |
+| Event consumers | `events` | consumes RabbitMQ, runs the outbox relay |
+| Workflow engine | `workflows` | runs Temporal workflows, activities and Temporal Schedules (every scheduled job) |
+| Single process (debug) | `all` | everything in one process; not how staging runs |
 | Frontend | `web` | Next.js app |
 | Data and tools | `postgres`, `redis`, `rabbitmq`, `temporal`, `prometheus`, `grafana` | |
+
+History: `events` was `queue-worker`, `workflows` was `workflow-worker`, and the `scheduler` process was removed (Stage 5a of the event-driven migration). Older ADRs and audits still use the old names.
 
 Rules:
 
 1. Names say what the thing does; never a bare `worker` or `jobs`.
 2. The environment lives in the Compose **project name** (`nuts-dev`; use `-p nuts-staging` for staging), which groups the containers in Docker Desktop.
-3. Container names are fixed and clean, with no `-1` suffix: `nuts-dev-<service>` for development (`nuts-dev-api`, `nuts-dev-queue-worker`) and `nuts-<service>` for the production profiles (`nuts-api`). A fixed name means a service cannot be scaled with `--scale` in Compose; production scales on the host platform instead. `docker compose exec <service> ...` still works.
-4. Images are `nuts/<component>:<tag>`: `nuts/api:dev` (reused by `queue-worker` and `scheduler`), `nuts/api-workflow:dev` (the Debian build the Temporal worker needs), `nuts/web:dev`. Local production-profile builds use the tag `local`; releases should be tagged with the git SHA, never `latest`.
+3. Container names are fixed and clean, with no `-1` suffix: `nuts-dev-<service>` for development (`nuts-dev-api`, `nuts-dev-events`, `nuts-dev-workflows`) and `nuts-<service>` for the production profiles (`nuts-api`). A fixed name means a service cannot be scaled with `--scale` in Compose; production scales on the host platform instead. `docker compose exec <service> ...` still works.
+4. Images are `nuts/<component>:<tag>`: `nuts/api:dev` (reused by `events`), `nuts/api-workflow:dev` (the Debian build that runs the `workflows` program; its Dockerfile targets keep the older names `dev-workflow` / `runner-workflow`), `nuts/web:dev`. Local production-profile builds use the tag `local`; releases should be tagged with the git SHA, never `latest`.
 5. Volumes keep fixed names (`nuts_dev_postgres_data`, ...) so changing the project name never touches data.
-Under PM2 (every container) the program is chosen by **`PM2_APP`**: `all`, `api`, `queue-worker`, `scheduler` or `workflow-worker`. The PM2 file then sets `PROCESS_ROLE` itself, so setting `PROCESS_ROLE` in an environment has no effect there; it only matters when PM2 is disabled. **`PM2_APP` defaults to `all`** (everything in one process, exactly as before the split), so a service nobody has configured keeps working; split environments set it explicitly on each service.
+Under PM2 (every container) the program is chosen by **`PM2_APP`**: `all`, `api`, `events` or `workflows`. The PM2 file then sets `PROCESS_ROLE` itself, so setting `PROCESS_ROLE` in an environment has no effect there; it only matters when PM2 is disabled. **`PM2_APP` defaults to `all`** (everything in one process, exactly as before the split), so a service nobody has configured keeps working; split environments set it explicitly on each service.
 
-**Deploy order matters.** Crons and queue consumers run only in `queue-worker-prod` and `scheduler-prod`. The repository does not deploy to a host, so the host's compose file must contain all three services before `api-prod` moves to the `api` role; otherwise nothing consumes queues or runs jobs. To run everything in one container temporarily, set `PM2_APP=all` on `api-prod` (this is also the default).
+**Deploy order matters.** Queue consumers run only in `events-prod`, and workflows and scheduled jobs only in `workflows-prod`. The repository does not deploy to a host, so the host's compose file must contain all three services before `api-prod` moves to the `api` role; otherwise nothing consumes queues or runs jobs. To run everything in one container temporarily, set `PM2_APP=all` on `api-prod` (this is also the default).
 
 **Rollback:** set `PM2_ENABLED=false` to start one plain Node process instead of PM2 (the role then comes from `PROCESS_ROLE`, default `all`).
 
@@ -63,18 +68,34 @@ Alert rules are in [`ops/prometheus/alerts.yml`](../../ops/prometheus/alerts.yml
 ## Common checks
 
 - Is the pipeline healthy? `nuts_outbox_oldest_pending_age_seconds` near 0 and `nuts_rabbitmq_queue_messages{queue="q.nuts.dlq"}` equal to 0.
-- A queue is not draining: confirm `queue-worker-prod` is up (`curl :3002/health` inside the network) and the queue's consumer count is above 0.
-- Scheduled jobs did not run: confirm `scheduler-prod` is up; its logs show each job. Never start a second `scheduler` container.
+- A queue is not draining: confirm `events-prod` is up (`curl :3002/health` inside the network) and the queue's consumer count is above 0.
+- Scheduled jobs did not run: they are Temporal Schedules now. Check `temporal schedule list` and `temporal schedule describe --schedule-id job:<name>` for recent actions, and that `workflows` is up (it creates the schedules and runs the jobs).
 
 ## Silent failures: heartbeats and `verify-deploy`
 
-If the queue-worker or scheduler program is not running, nothing errors: queued emails, notifications and scheduled jobs simply stop. To make that loud:
+If the events or workflows program is not running, nothing errors: queued emails, notifications, scheduled jobs and workflows simply stop. To make that loud:
 
-- The queue-worker and scheduler programs write a heartbeat to Redis every 30 s (`nuts:heartbeat:queue-worker`, `nuts:heartbeat:scheduler`); a program that is `all` writes both.
-- `GET /api/v1/health/background` returns 503 with a plain-language explanation if a heartbeat is stale or missing, or if any work queue has no consumer (the queue for workflows is ignored while Temporal is disabled). It is **not** used as a container health check, so a missing worker never takes the API out of rotation.
+- The events and workflows programs write a heartbeat to Redis every 30 s (`nuts:heartbeat:events`, `nuts:heartbeat:workflows`): `EventsModule` provides the first sender (so `events` and `all` write it) and `WorkflowsModule` the second (workflows is always its own process).
+- `GET /api/v1/health/background` returns 503 with a plain-language explanation if a heartbeat is stale or missing, or if any work queue has no consumer. The workflows heartbeat always counts: Temporal is required. It is **not** used as a container health check, so a missing program never takes the API out of rotation.
 - `scripts/verify-deploy.sh <base-url>` runs the three health checks and exits non-zero on any failure. Run it after every deploy.
-- The API logs an error 90 s after starting if the programs it relies on are missing.
-- Metric `nuts_background_up{target}` and alert `BackgroundProgramNotRunning` (critical after 3 minutes).
+- The API (and `all`) logs an error 90 s after starting if the programs it relies on are missing (`HeartbeatWatchdogModule`, imported by `AppModule`).
+- Metric `nuts_background_up{target}` (targets `events` and `workflows`) and alerts `BackgroundProgramNotRunning` (heartbeat stale or missing, either target) and `ProgramDown` (a scrape target is down, `workflows` included), critical after 3 minutes.
+
+## Alert rules for processes and workflows
+
+| Alert | Fires when |
+|---|---|
+| `ProgramDown` | any `nuts-*` scrape target is down for 3 minutes (`workflows` included: Temporal is required) |
+| `RoleMissing` | no api or events series is up. Kept next to `ProgramDown` because `up == 0` cannot fire when the targets are missing altogether (scrape jobs removed or misconfigured); `absent()` can |
+| `BackgroundProgramNotRunning` | heartbeat missing or stale (see above) |
+| `WorkflowFailures`, `WorkflowTaskFailures`, `ActivityFailuresHigh` | Temporal SDK counters `temporal_workflow_failed`, `temporal_workflow_task_execution_failed`, `temporal_activity_execution_failed` from the `workflows` program's own metrics endpoint (job `nuts-workflows`, port 9467 in development). A failed workflow task means workflow code is broken or a change is non-deterministic: critical |
+| `WorkflowTaskScheduleToStartLatencyHigh`, `ActivityScheduleToStartLatencyHigh` | p95 above 5 s (milliseconds: the program does not enable `useSecondsForDurations`) |
+
+The Temporal metric names were checked against the native library shipped with `@temporalio/worker` 1.27.0. The rules match the counters with or without a `_total` suffix because the exporter's suffix was not verified against a running `workflows` process. The dashboard has matching panels under "Workflows (Temporal)".
+
+## Operations alerts in the app
+
+Problems in the messaging pipeline also reach the admins as in-app notices through the `ops-alerts` consumer: a dead-lettered message, an outbox row marked DEAD, a stalled outbox, a failing payment webhook, an announcement that failed. One notice per kind and queue (or key) per 10 minutes, with a count of held-back repeats. Design: [Operations events and ops-alerts](../architecture/event-driven-design.md#operations-events-and-ops-alerts-stage-3g-2).
 
 ## Request ids
 
@@ -97,3 +118,23 @@ The limit only works if the API sees each visitor's real address:
 - **Production with nginx:** nginx sends `/api/` straight to the API with `X-Forwarded-For`, so each visitor has their own limit.
 - **Render:** the platform's edge adds `X-Forwarded-For` to the web service, and the web service's `/api` rewrite passes incoming headers on to the API. Check the API log of a rejected request (`Request rejected`) shows different `ip` values for different people.
 - **Local Docker (`npm run dev`):** nothing sits in front of the web server, so the API sees the web container's address for every browser call and all your tabs share one limit. Expect to reach the refresh limit sooner while testing; it is not what customers see.
+
+## Splitting events and workflows (optional)
+
+The default is one `events` process (every consumer group) and one `workflows` process (every task queue). Both can be split without changing queues or behaviour, to isolate a noisy area or scale it on its own.
+
+**Events: `EVENTS_GROUPS`.** A comma-separated list of consumer groups; empty or unset runs all of them; an unknown name stops the start-up with the list of valid names. Run each group in exactly one process type.
+
+| Group | Consumers |
+|---|---|
+| `payments` | payment-webhook, order-confirmation-email, refund-events, wallet-ledger, refund-reconcile and payment-verification triggers |
+| `orders` | stock-release, voucher-release, order-payment-expiry trigger, referral-reward |
+| `notifications` | emails, in-app and push notifications, user and vendor lifecycle mails, wallet events, wishlist alerts, announcement fan-out, security alerts, order events |
+| `catalog` | inventory, low-stock, review-aggregate, cache-invalidation |
+| `analytics` | tracking |
+| `platform` | audit, workflow-start, ops-alerts |
+| `lifecycle` | account-deletion, announcement-publish and cart-recovery triggers |
+
+Every events process also runs the outbox relay and the `events` heartbeat (the relay is safe to run in several processes: it claims rows with `FOR UPDATE SKIP LOCKED`). **Workflows: `TEMPORAL_TASK_QUEUES`** (already existed): `nuts-default`, `nuts-payments`, `nuts-fulfillment`, `nuts-comms`, `nuts-lifecycle`.
+
+**In production** the same image runs each group as its own deployment, with its own resources and autoscaling: events deployments scale on the depth of their queues, workflows deployments on Temporal schedule-to-start latency for their task queues. Serve every group and every task queue exactly once, or its queues stop being consumed. The `events` heartbeat is shared, so it stays fresh while any one events deployment is alive and `/api/v1/health/background` will not notice a single stopped group; alert per deployment (`up{job=...}`, queue depth). The repository ships no compose rehearsal of a split, and nothing here has been run against a live broker or Temporal.

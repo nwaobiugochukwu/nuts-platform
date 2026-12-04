@@ -1,0 +1,1498 @@
+[
+ {
+  "key": "perfume-bottle",
+  "title": "Vintage Glass Perfume Bottle",
+  "category": "Artisanal Fragrances",
+  "kind": "volume",
+  "price": [
+   8000,
+   65000
+  ],
+  "queries": [
+   "perfume bottle",
+   "glass perfume bottle product"
+  ]
+ },
+ {
+  "key": "incense-sticks",
+  "title": "Incense Sticks Bundle",
+  "category": "Artisanal Fragrances",
+  "kind": "none",
+  "price": [
+   1500,
+   9000
+  ],
+  "queries": [
+   "incense sticks",
+   "incense sticks burning"
+  ]
+ },
+ {
+  "key": "agarwood-chips",
+  "title": "Oud Agarwood Chips",
+  "category": "Artisanal Fragrances",
+  "kind": "none",
+  "price": [
+   12000,
+   90000
+  ],
+  "queries": [
+   "agarwood chips",
+   "oud wood chips"
+  ]
+ },
+ {
+  "key": "wireless-earbuds",
+  "title": "Wireless Earbuds with Charging Case",
+  "category": "Audio & Headphones",
+  "kind": "color",
+  "price": [
+   9000,
+   70000
+  ],
+  "queries": [
+   "wireless earbuds",
+   "earbuds charging case"
+  ]
+ },
+ {
+  "key": "bluetooth-speaker",
+  "title": "Portable Bluetooth Speaker",
+  "category": "Audio & Headphones",
+  "kind": "color",
+  "price": [
+   12000,
+   95000
+  ],
+  "queries": [
+   "portable bluetooth speaker",
+   "wireless speaker"
+  ]
+ },
+ {
+  "key": "leather-duffel",
+  "title": "Leather Weekender Duffel Bag",
+  "category": "Bags & Accessories",
+  "kind": "color",
+  "price": [
+   35000,
+   180000
+  ],
+  "queries": [
+   "leather duffel bag",
+   "leather weekender bag"
+  ]
+ },
+ {
+  "key": "leather-belt",
+  "title": "Genuine Leather Belt",
+  "category": "Bags & Accessories",
+  "kind": "size",
+  "price": [
+   5000,
+   40000
+  ],
+  "queries": [
+   "leather belt",
+   "men's leather belt buckle"
+  ]
+ },
+ {
+  "key": "leather-handbag",
+  "title": "Leather Handbag",
+  "category": "Bags & Accessories",
+  "kind": "color",
+  "price": [
+   25000,
+   150000
+  ],
+  "queries": [
+   "leather handbag",
+   "women's handbag"
+  ]
+ },
+ {
+  "key": "sunglasses",
+  "title": "Classic Sunglasses",
+  "category": "Bags & Accessories",
+  "kind": "color",
+  "price": [
+   6000,
+   60000
+  ],
+  "queries": [
+   "sunglasses",
+   "sunglasses product photo"
+  ]
+ },
+ {
+  "key": "benin-plaque",
+  "title": "Benin Bronze Plaque Replica",
+  "category": "Bronze & Brass Art",
+  "kind": "none",
+  "price": [
+   45000,
+   350000
+  ],
+  "queries": [
+   "Benin bronze plaque",
+   "Benin bronze"
+  ]
+ },
+ {
+  "key": "brass-bell",
+  "title": "Hand-Cast Brass Bell",
+  "category": "Bronze & Brass Art",
+  "kind": "none",
+  "price": [
+   8000,
+   60000
+  ],
+  "queries": [
+   "brass bell",
+   "bronze bell"
+  ]
+ },
+ {
+  "key": "bronze-figurine",
+  "title": "Bronze Figurine",
+  "category": "Bronze & Brass Art",
+  "kind": "none",
+  "price": [
+   30000,
+   280000
+  ],
+  "queries": [
+   "bronze statuette",
+   "bronze figurine"
+  ]
+ },
+ {
+  "key": "wooden-mask",
+  "title": "Carved Wooden Ceremonial Mask",
+  "category": "Bronze & Brass Art",
+  "kind": "none",
+  "price": [
+   20000,
+   220000
+  ],
+  "queries": [
+   "African wooden mask",
+   "carved wooden mask"
+  ]
+ },
+ {
+  "key": "leather-sandals",
+  "title": "Handmade Leather Sandals",
+  "category": "Footwear & Shoes",
+  "kind": "size",
+  "price": [
+   7000,
+   45000
+  ],
+  "queries": [
+   "leather sandals",
+   "sandals pair"
+  ]
+ },
+ {
+  "key": "running-shoes",
+  "title": "Running Shoes",
+  "category": "Footwear & Shoes",
+  "kind": "size",
+  "price": [
+   15000,
+   90000
+  ],
+  "queries": [
+   "running shoes",
+   "sneakers pair"
+  ]
+ },
+ {
+  "key": "high-heels",
+  "title": "High Heel Shoes",
+  "category": "Footwear & Shoes",
+  "kind": "size",
+  "price": [
+   12000,
+   80000
+  ],
+  "queries": [
+   "high heels shoes",
+   "women's pumps shoes"
+  ]
+ },
+ {
+  "key": "chili-powder",
+  "title": "Ground Chilli Pepper Spice",
+  "category": "Gourmet Spices & Seasonings",
+  "kind": "none",
+  "price": [
+   1200,
+   8000
+  ],
+  "queries": [
+   "chili powder",
+   "ground red pepper spice"
+  ]
+ },
+ {
+  "key": "smoked-fish",
+  "title": "Smoked Dried Fish",
+  "category": "Gourmet Spices & Seasonings",
+  "kind": "none",
+  "price": [
+   3500,
+   25000
+  ],
+  "queries": [
+   "smoked fish",
+   "dried fish"
+  ]
+ },
+ {
+  "key": "curry-powder",
+  "title": "Curry Powder Blend",
+  "category": "Gourmet Spices & Seasonings",
+  "kind": "none",
+  "price": [
+   1000,
+   7000
+  ],
+  "queries": [
+   "curry powder",
+   "turmeric powder bowl"
+  ]
+ },
+ {
+  "key": "dried-chilies",
+  "title": "Whole Dried Chilli Peppers",
+  "category": "Gourmet Spices & Seasonings",
+  "kind": "none",
+  "price": [
+   1500,
+   9000
+  ],
+  "queries": [
+   "dried chili peppers",
+   "dried red chillies"
+  ]
+ },
+ {
+  "key": "wooden-stool",
+  "title": "Handmade Wooden Stool",
+  "category": "Handmade Furniture",
+  "kind": "none",
+  "price": [
+   18000,
+   95000
+  ],
+  "queries": [
+   "wooden stool",
+   "carved wooden stool"
+  ]
+ },
+ {
+  "key": "wooden-chair",
+  "title": "Handcrafted Wooden Chair",
+  "category": "Handmade Furniture",
+  "kind": "color",
+  "price": [
+   35000,
+   220000
+  ],
+  "queries": [
+   "wooden chair",
+   "handmade chair"
+  ]
+ },
+ {
+  "key": "coffee-table",
+  "title": "Solid Wood Coffee Table",
+  "category": "Handmade Furniture",
+  "kind": "none",
+  "price": [
+   60000,
+   380000
+  ],
+  "queries": [
+   "wooden coffee table",
+   "coffee table"
+  ]
+ },
+ {
+  "key": "bookshelf",
+  "title": "Wooden Bookshelf",
+  "category": "Handmade Furniture",
+  "kind": "none",
+  "price": [
+   70000,
+   420000
+  ],
+  "queries": [
+   "wooden bookshelf",
+   "bookcase"
+  ]
+ },
+ {
+  "key": "woven-basket",
+  "title": "Hand-Woven Storage Basket",
+  "category": "Home Decor",
+  "kind": "size",
+  "price": [
+   4000,
+   35000
+  ],
+  "queries": [
+   "woven basket",
+   "wicker basket"
+  ]
+ },
+ {
+  "key": "wall-mirror",
+  "title": "Decorative Wall Mirror",
+  "category": "Home Decor",
+  "kind": "none",
+  "price": [
+   15000,
+   120000
+  ],
+  "queries": [
+   "decorative wall mirror",
+   "round mirror wall"
+  ]
+ },
+ {
+  "key": "candle",
+  "title": "Decorative Candle",
+  "category": "Home Decor",
+  "kind": "none",
+  "price": [
+   3000,
+   22000
+  ],
+  "queries": [
+   "scented candle",
+   "candles"
+  ]
+ },
+ {
+  "key": "throw-pillow",
+  "title": "Decorative Throw Pillow",
+  "category": "Home Decor",
+  "kind": "color",
+  "price": [
+   4500,
+   28000
+  ],
+  "queries": [
+   "decorative pillow",
+   "cushion sofa"
+  ]
+ },
+ {
+  "key": "agbada",
+  "title": "Hand-Woven Agbada Set",
+  "category": "Men's Clothing",
+  "kind": "size",
+  "price": [
+   45000,
+   280000
+  ],
+  "queries": [
+   "agbada Yoruba",
+   "agbada man"
+  ]
+ },
+ {
+  "key": "hoodie",
+  "title": "Heavyweight Pullover Hoodie",
+  "category": "Men's Clothing",
+  "kind": "size",
+  "price": [
+   12000,
+   55000
+  ],
+  "queries": [
+   "hoodie",
+   "pullover hoodie"
+  ]
+ },
+ {
+  "key": "dress-shirt",
+  "title": "Cotton Dress Shirt",
+  "category": "Men's Clothing",
+  "kind": "size",
+  "price": [
+   9000,
+   45000
+  ],
+  "queries": [
+   "dress shirt",
+   "men's shirt"
+  ]
+ },
+ {
+  "key": "polo-shirt",
+  "title": "Classic Polo Shirt",
+  "category": "Men's Clothing",
+  "kind": "size",
+  "price": [
+   7000,
+   32000
+  ],
+  "queries": [
+   "polo shirt",
+   "polo shirts"
+  ]
+ },
+ {
+  "key": "denim-jeans",
+  "title": "Denim Jeans",
+  "category": "Men's Clothing",
+  "kind": "size",
+  "price": [
+   10000,
+   48000
+  ],
+  "queries": [
+   "denim jeans",
+   "blue jeans"
+  ]
+ },
+ {
+  "key": "honey-jar",
+  "title": "Raw Natural Honey",
+  "category": "Organic Pantry & Teas",
+  "kind": "volume",
+  "price": [
+   3500,
+   28000
+  ],
+  "queries": [
+   "honey jar",
+   "jar of honey"
+  ]
+ },
+ {
+  "key": "hibiscus-tea",
+  "title": "Dried Hibiscus Tea (Zobo)",
+  "category": "Organic Pantry & Teas",
+  "kind": "none",
+  "price": [
+   1500,
+   9000
+  ],
+  "queries": [
+   "dried hibiscus tea",
+   "hibiscus flowers dried"
+  ]
+ },
+ {
+  "key": "green-tea",
+  "title": "Loose-Leaf Green Tea",
+  "category": "Organic Pantry & Teas",
+  "kind": "none",
+  "price": [
+   2500,
+   16000
+  ],
+  "queries": [
+   "green tea leaves",
+   "loose leaf tea"
+  ]
+ },
+ {
+  "key": "palm-oil",
+  "title": "Pure Red Palm Oil",
+  "category": "Organic Pantry & Teas",
+  "kind": "volume",
+  "price": [
+   3000,
+   18000
+  ],
+  "queries": [
+   "red palm oil bottle",
+   "palm oil"
+  ]
+ },
+ {
+  "key": "coconut-oil",
+  "title": "Cold-Pressed Coconut Oil",
+  "category": "Organic Pantry & Teas",
+  "kind": "volume",
+  "price": [
+   3500,
+   22000
+  ],
+  "queries": [
+   "coconut oil jar",
+   "coconut oil"
+  ]
+ },
+ {
+  "key": "clay-pot",
+  "title": "Traditional Clay Cooking Pot",
+  "category": "Pottery & Kitchenware",
+  "kind": "size",
+  "price": [
+   5000,
+   40000
+  ],
+  "queries": [
+   "clay cooking pot",
+   "earthenware pot"
+  ]
+ },
+ {
+  "key": "ceramic-bowl",
+  "title": "Handmade Ceramic Bowl",
+  "category": "Pottery & Kitchenware",
+  "kind": "color",
+  "price": [
+   3500,
+   26000
+  ],
+  "queries": [
+   "ceramic bowl",
+   "pottery bowl handmade"
+  ]
+ },
+ {
+  "key": "teapot",
+  "title": "Ceramic Teapot",
+  "category": "Pottery & Kitchenware",
+  "kind": "none",
+  "price": [
+   6000,
+   42000
+  ],
+  "queries": [
+   "teapot",
+   "ceramic teapot"
+  ]
+ },
+ {
+  "key": "wooden-spoons",
+  "title": "Wooden Spoon Set",
+  "category": "Pottery & Kitchenware",
+  "kind": "none",
+  "price": [
+   2500,
+   15000
+  ],
+  "queries": [
+   "wooden spoons",
+   "wooden spoon set"
+  ]
+ },
+ {
+  "key": "solar-panel",
+  "title": "Portable Solar Panel",
+  "category": "Power & Solar Accessories",
+  "kind": "none",
+  "price": [
+   25000,
+   220000
+  ],
+  "queries": [
+   "portable solar panel",
+   "solar panel"
+  ]
+ },
+ {
+  "key": "power-bank",
+  "title": "High-Capacity Power Bank",
+  "category": "Power & Solar Accessories",
+  "kind": "color",
+  "price": [
+   8000,
+   45000
+  ],
+  "queries": [
+   "power bank",
+   "portable battery charger"
+  ]
+ },
+ {
+  "key": "solar-lantern",
+  "title": "Solar LED Light",
+  "category": "Power & Solar Accessories",
+  "kind": "none",
+  "price": [
+   6000,
+   38000
+  ],
+  "queries": [
+   "solar lantern",
+   "LED lantern"
+  ]
+ },
+ {
+  "key": "usb-cable",
+  "title": "USB Charging Cable",
+  "category": "Power & Solar Accessories",
+  "kind": "color",
+  "price": [
+   1500,
+   9000
+  ],
+  "queries": [
+   "USB cable",
+   "charging cable"
+  ]
+ },
+ {
+  "key": "black-soap",
+  "title": "African Black Soap",
+  "category": "Skincare & Organics",
+  "kind": "none",
+  "price": [
+   1500,
+   9000
+  ],
+  "queries": [
+   "African black soap",
+   "black soap bar"
+  ]
+ },
+ {
+  "key": "shea-butter",
+  "title": "Raw Unrefined Shea Butter",
+  "category": "Skincare & Organics",
+  "kind": "volume",
+  "price": [
+   2500,
+   18000
+  ],
+  "queries": [
+   "shea butter",
+   "shea butter jar"
+  ]
+ },
+ {
+  "key": "lotion-bottle",
+  "title": "Body Lotion Pump Bottle",
+  "category": "Skincare & Organics",
+  "kind": "volume",
+  "price": [
+   3000,
+   20000
+  ],
+  "queries": [
+   "lotion bottle",
+   "body lotion pump bottle"
+  ]
+ },
+ {
+  "key": "essential-oil",
+  "title": "Essential Oil Dropper Bottle",
+  "category": "Skincare & Organics",
+  "kind": "volume",
+  "price": [
+   3500,
+   24000
+  ],
+  "queries": [
+   "essential oil bottle",
+   "dropper bottle oil"
+  ]
+ },
+ {
+  "key": "fitness-tracker",
+  "title": "Fitness Tracker Band",
+  "category": "Smart Wearables",
+  "kind": "color",
+  "price": [
+   12000,
+   65000
+  ],
+  "queries": [
+   "fitness tracker",
+   "activity tracker wristband"
+  ]
+ },
+ {
+  "key": "coral-necklace",
+  "title": "Coral Bead Necklace",
+  "category": "Traditional Jewelry",
+  "kind": "none",
+  "price": [
+   15000,
+   140000
+  ],
+  "queries": [
+   "coral bead necklace",
+   "red coral beads necklace Nigeria"
+  ]
+ },
+ {
+  "key": "beaded-bracelet",
+  "title": "Handmade Beaded Bracelet",
+  "category": "Traditional Jewelry",
+  "kind": "color",
+  "price": [
+   2500,
+   25000
+  ],
+  "queries": [
+   "beaded bracelet",
+   "bead bracelet African"
+  ]
+ },
+ {
+  "key": "cowrie-necklace",
+  "title": "Cowrie Shell Necklace",
+  "category": "Traditional Jewelry",
+  "kind": "none",
+  "price": [
+   4000,
+   35000
+  ],
+  "queries": [
+   "cowrie shell necklace",
+   "cowrie shells"
+  ]
+ },
+ {
+  "key": "brass-bangle",
+  "title": "Brass Bangle",
+  "category": "Traditional Jewelry",
+  "kind": "size",
+  "price": [
+   5000,
+   45000
+  ],
+  "queries": [
+   "brass bangle",
+   "metal bangles African"
+  ]
+ },
+ {
+  "key": "ankara-dress",
+  "title": "Ankara Print Dress",
+  "category": "Women's Clothing",
+  "kind": "size",
+  "price": [
+   15000,
+   85000
+  ],
+  "queries": [
+   "Ankara dress",
+   "African print dress"
+  ]
+ },
+ {
+  "key": "ankara-fabric",
+  "title": "Ankara Wax Print Fabric (6 yards)",
+  "category": "Women's Clothing",
+  "kind": "none",
+  "price": [
+   8000,
+   40000
+  ],
+  "queries": [
+   "Ankara fabric",
+   "African wax print fabric"
+  ]
+ },
+ {
+  "key": "gele-headwrap",
+  "title": "Gele Headwrap",
+  "category": "Women's Clothing",
+  "kind": "color",
+  "price": [
+   5000,
+   30000
+  ],
+  "queries": [
+   "gele headtie",
+   "gele Nigerian headwrap"
+  ]
+ },
+ {
+  "key": "kaftan",
+  "title": "Flowing Kaftan Dress",
+  "category": "Women's Clothing",
+  "kind": "size",
+  "price": [
+   14000,
+   75000
+  ],
+  "queries": [
+   "kaftan",
+   "kaftan dress"
+  ]
+ },
+ {
+  "key": "adire-textile",
+  "title": "Hand-Dyed Adire Textile",
+  "category": "Artisan Crafts & Heritage",
+  "kind": "none",
+  "price": [
+   9000,
+   60000
+  ],
+  "queries": [
+   "Adire cloth",
+   "adire indigo textile"
+  ]
+ },
+ {
+  "key": "kente-cloth",
+  "title": "Hand-Woven Kente Cloth",
+  "category": "Artisan Crafts & Heritage",
+  "kind": "none",
+  "price": [
+   25000,
+   180000
+  ],
+  "queries": [
+   "kente cloth",
+   "kente textile"
+  ]
+ },
+ {
+  "key": "wood-carving-figure",
+  "title": "Hand-Carved Wooden Figure",
+  "category": "Artisan Crafts & Heritage",
+  "kind": "none",
+  "price": [
+   12000,
+   120000
+  ],
+  "queries": [
+   "African wood carving figure",
+   "wooden sculpture carved"
+  ]
+ },
+ {
+  "key": "calabash",
+  "title": "Decorated Calabash Bowl",
+  "category": "Artisan Crafts & Heritage",
+  "kind": "none",
+  "price": [
+   3500,
+   28000
+  ],
+  "queries": [
+   "calabash gourd",
+   "decorated calabash"
+  ]
+ },
+ {
+  "key": "wooden-comb",
+  "title": "Wooden Hair Comb",
+  "category": "Beauty & Personal Care",
+  "kind": "none",
+  "price": [
+   1500,
+   9000
+  ],
+  "queries": [
+   "wooden comb",
+   "hair comb"
+  ]
+ },
+ {
+  "key": "hair-oil",
+  "title": "Natural Hair Oil",
+  "category": "Beauty & Personal Care",
+  "kind": "volume",
+  "price": [
+   2500,
+   15000
+  ],
+  "queries": [
+   "hair oil bottle",
+   "oil dropper bottle"
+  ]
+ },
+ {
+  "key": "makeup-brushes",
+  "title": "Makeup Brush Set",
+  "category": "Beauty & Personal Care",
+  "kind": "none",
+  "price": [
+   4500,
+   30000
+  ],
+  "queries": [
+   "makeup brushes",
+   "cosmetic brushes"
+  ]
+ },
+ {
+  "key": "nail-polish",
+  "title": "Nail Polish Collection",
+  "category": "Beauty & Personal Care",
+  "kind": "color",
+  "price": [
+   1500,
+   12000
+  ],
+  "queries": [
+   "nail polish bottles",
+   "nail polish"
+  ]
+ },
+ {
+  "key": "smartphone",
+  "title": "Android Smartphone",
+  "category": "Electronics & Gadgets",
+  "kind": "color",
+  "price": [
+   65000,
+   650000
+  ],
+  "queries": [
+   "smartphone",
+   "mobile phone"
+  ]
+ },
+ {
+  "key": "keyboard",
+  "title": "Computer Keyboard",
+  "category": "Electronics & Gadgets",
+  "kind": "color",
+  "price": [
+   8000,
+   55000
+  ],
+  "queries": [
+   "computer keyboard",
+   "keyboard"
+  ]
+ },
+ {
+  "key": "computer-mouse",
+  "title": "Computer Mouse",
+  "category": "Electronics & Gadgets",
+  "kind": "color",
+  "price": [
+   3500,
+   28000
+  ],
+  "queries": [
+   "computer mouse",
+   "wireless mouse"
+  ]
+ },
+ {
+  "key": "tablet",
+  "title": "10-inch Tablet",
+  "category": "Electronics & Gadgets",
+  "kind": "color",
+  "price": [
+   90000,
+   520000
+  ],
+  "queries": [
+   "tablet computer",
+   "tablet"
+  ]
+ },
+ {
+  "key": "baseball-cap",
+  "title": "Cotton Baseball Cap",
+  "category": "Fashion & Apparel",
+  "kind": "color",
+  "price": [
+   3500,
+   18000
+  ],
+  "queries": [
+   "baseball cap",
+   "cap hat"
+  ]
+ },
+ {
+  "key": "denim-jacket",
+  "title": "Denim Jacket",
+  "category": "Fashion & Apparel",
+  "kind": "size",
+  "price": [
+   14000,
+   70000
+  ],
+  "queries": [
+   "denim jacket",
+   "jean jacket"
+  ]
+ },
+ {
+  "key": "plain-tshirt",
+  "title": "Unisex Cotton T-Shirt",
+  "category": "Fashion & Apparel",
+  "kind": "size",
+  "price": [
+   4000,
+   20000
+  ],
+  "queries": [
+   "t-shirt",
+   "plain t-shirt"
+  ]
+ },
+ {
+  "key": "plantain-chips",
+  "title": "Crispy Plantain Chips",
+  "category": "Food & Groceries",
+  "kind": "none",
+  "price": [
+   800,
+   5500
+  ],
+  "queries": [
+   "plantain chips",
+   "banana chips"
+  ]
+ },
+ {
+  "key": "rice-grains",
+  "title": "Long-Grain Rice (5kg)",
+  "category": "Food & Groceries",
+  "kind": "none",
+  "price": [
+   6000,
+   32000
+  ],
+  "queries": [
+   "rice grains",
+   "bag of rice"
+  ]
+ },
+ {
+  "key": "dried-beans",
+  "title": "Dried Brown Beans",
+  "category": "Food & Groceries",
+  "kind": "none",
+  "price": [
+   1800,
+   12000
+  ],
+  "queries": [
+   "dried beans",
+   "beans legumes"
+  ]
+ },
+ {
+  "key": "mango-fruit",
+  "title": "Fresh Mangoes",
+  "category": "Food & Groceries",
+  "kind": "none",
+  "price": [
+   1500,
+   9000
+  ],
+  "queries": [
+   "mango fruit",
+   "mangoes"
+  ]
+ },
+ {
+  "key": "bed-linen",
+  "title": "Cotton Bed Linen Set",
+  "category": "Home & Living",
+  "kind": "size",
+  "price": [
+   12000,
+   75000
+  ],
+  "queries": [
+   "bed sheets",
+   "bed linen"
+  ]
+ },
+ {
+  "key": "bath-towel",
+  "title": "Soft Cotton Bath Towel",
+  "category": "Home & Living",
+  "kind": "color",
+  "price": [
+   3500,
+   20000
+  ],
+  "queries": [
+   "towels folded",
+   "bath towel"
+  ]
+ },
+ {
+  "key": "throw-blanket",
+  "title": "Knitted Throw Blanket",
+  "category": "Home & Living",
+  "kind": "color",
+  "price": [
+   7000,
+   42000
+  ],
+  "queries": [
+   "knitted blanket",
+   "wool blanket"
+  ]
+ },
+ {
+  "key": "backpack",
+  "title": "Everyday Backpack",
+  "category": "Bags & Accessories",
+  "kind": "color",
+  "price": [
+   9000,
+   60000
+  ],
+  "existing": [
+   "jo7bxarzjlvzrbulwry3"
+  ]
+ },
+ {
+  "key": "graphic-tee",
+  "title": "Women's Graphic T-Shirt",
+  "category": "Women's Clothing",
+  "kind": "size",
+  "price": [
+   5000,
+   22000
+  ],
+  "existing": [
+   "d9hapub13rh3ddvzxu1l"
+  ]
+ },
+ {
+  "key": "drop-earrings",
+  "title": "Crystal Drop Earrings",
+  "category": "Fashion & Apparel",
+  "kind": "none",
+  "price": [
+   4000,
+   38000
+  ],
+  "existing": [
+   "gedqiwngjjvuxcginqkf"
+  ]
+ },
+ {
+  "key": "watermelon",
+  "title": "Fresh Watermelon",
+  "category": "Food & Groceries",
+  "kind": "none",
+  "price": [
+   1500,
+   6000
+  ],
+  "existing": [
+   "jyl3abbuuffoaypq0pm7"
+  ]
+ },
+ {
+  "key": "kraft-tote",
+  "title": "Kraft Paper Tote Bag",
+  "category": "Bags & Accessories",
+  "kind": "none",
+  "price": [
+   1500,
+   9000
+  ],
+  "existing": [
+   "p3ukfmnejxsbiywdajm1"
+  ]
+ },
+ {
+  "key": "leather-wallet",
+  "title": "Leather Bifold Wallet",
+  "category": "Bags & Accessories",
+  "kind": "color",
+  "price": [
+   6000,
+   38000
+  ],
+  "existing": [
+   "idrjhnbns6rudcijtpqr"
+  ]
+ },
+ {
+  "key": "business-suit",
+  "title": "Tailored Business Suit",
+  "category": "Men's Clothing",
+  "kind": "size",
+  "price": [
+   60000,
+   320000
+  ],
+  "existing": [
+   "igctarkn57lcvb9xn4xj",
+   "jkal56gfnmwd7xlxzag3"
+  ]
+ },
+ {
+  "key": "floral-print",
+  "title": "Floral Still-Life Art Print",
+  "category": "Home Decor",
+  "kind": "none",
+  "price": [
+   8000,
+   60000
+  ],
+  "existing": [
+   "bhfmx9qqchoob6bfcqzs"
+  ]
+ },
+ {
+  "key": "cat-print",
+  "title": "Vintage Cat Painting Print",
+  "category": "Home Decor",
+  "kind": "none",
+  "price": [
+   8000,
+   60000
+  ],
+  "existing": [
+   "okxxtlw3uiizsfygc6bs"
+  ]
+ },
+ {
+  "key": "leather-shoes",
+  "title": "Leather Derby Shoes",
+  "category": "Footwear & Shoes",
+  "kind": "size",
+  "price": [
+   20000,
+   110000
+  ],
+  "existing": [
+   "bbi2ta3yg9bzyqbfocat"
+  ]
+ },
+ {
+  "key": "smartwatch",
+  "title": "Smartwatch",
+  "category": "Smart Wearables",
+  "kind": "color",
+  "price": [
+   25000,
+   180000
+  ],
+  "existing": [
+   "qvusz4a8qj7up2r6vuko"
+  ]
+ },
+ {
+  "key": "leather-boots",
+  "title": "Leather Lace-Up Boots",
+  "category": "Footwear & Shoes",
+  "kind": "size",
+  "price": [
+   25000,
+   130000
+  ],
+  "existing": [
+   "cbx6fsjtnlvd55hcuunq"
+  ]
+ },
+ {
+  "key": "over-ear-headphones",
+  "title": "Over-Ear Headphones",
+  "category": "Audio & Headphones",
+  "kind": "color",
+  "price": [
+   15000,
+   120000
+  ],
+  "existing": [
+   "ube10vrnodyl0xwsz3gh",
+   "ifcovneohkde87cxxr2b"
+  ]
+ },
+ {
+  "key": "spice-collection",
+  "title": "Whole Spice Collection",
+  "category": "Gourmet Spices & Seasonings",
+  "kind": "none",
+  "price": [
+   2500,
+   16000
+  ],
+  "existing": [
+   "rrjwbaiowx2ludtokamh"
+  ]
+ },
+ {
+  "key": "coffee-mug",
+  "title": "Ceramic Coffee Mug",
+  "category": "Pottery & Kitchenware",
+  "kind": "color",
+  "price": [
+   2500,
+   14000
+  ],
+  "existing": [
+   "q01atpm4hicbrkwg9ufi"
+  ]
+ },
+ {
+  "key": "succulent-planter",
+  "title": "Ceramic Succulent Planter",
+  "category": "Home Decor",
+  "kind": "color",
+  "price": [
+   3500,
+   22000
+  ],
+  "existing": [
+   "iti5hmnchtodgrvef2vw"
+  ]
+ },
+ {
+  "key": "logo-market-stall",
+  "title": "logo-market-stall",
+  "logo": true,
+  "kind": "none",
+  "price": [
+   0,
+   0
+  ],
+  "queries": [
+   "market stall goods",
+   "street market stall"
+  ]
+ },
+ {
+  "key": "logo-shop-front",
+  "title": "logo-shop-front",
+  "logo": true,
+  "kind": "none",
+  "price": [
+   0,
+   0
+  ],
+  "queries": [
+   "shop front storefront",
+   "small shop facade"
+  ]
+ },
+ {
+  "key": "logo-boutique",
+  "title": "logo-boutique",
+  "logo": true,
+  "kind": "none",
+  "price": [
+   0,
+   0
+  ],
+  "queries": [
+   "boutique shop clothes interior",
+   "clothing store interior"
+  ]
+ },
+ {
+  "key": "benin-head",
+  "title": "Benin Bronze Head Sculpture",
+  "category": "Bronze & Brass Art",
+  "kind": "none",
+  "price": [
+   60000,
+   420000
+  ],
+  "queries": []
+ },
+ {
+  "key": "shirt-dress",
+  "title": "Shirt Dress",
+  "category": "Women's Clothing",
+  "kind": "size",
+  "price": [
+   14000,
+   65000
+  ],
+  "queries": []
+ },
+ {
+  "key": "casual-shirt",
+  "title": "Printed Casual Shirt",
+  "category": "Men's Clothing",
+  "kind": "size",
+  "price": [
+   8000,
+   38000
+  ],
+  "queries": []
+ },
+ {
+  "key": "canvas-sneakers",
+  "title": "Canvas Sneakers",
+  "category": "Footwear & Shoes",
+  "kind": "size",
+  "price": [
+   8000,
+   40000
+  ],
+  "queries": []
+ },
+ {
+  "key": "solar-radio",
+  "title": "Solar Emergency Radio",
+  "category": "Power & Solar Accessories",
+  "kind": "none",
+  "price": [
+   12000,
+   45000
+  ],
+  "queries": []
+ },
+ {
+  "key": "shea-nuts",
+  "title": "Raw Shea Nuts",
+  "category": "Food & Groceries",
+  "kind": "none",
+  "price": [
+   2000,
+   12000
+  ],
+  "queries": []
+ },
+ {
+  "key": "reed-diffuser",
+  "title": "Reed Diffuser Set",
+  "category": "Artisanal Fragrances",
+  "kind": "none",
+  "price": [
+   5000,
+   30000
+  ],
+  "queries": []
+ },
+ {
+  "key": "eyeshadow-palette",
+  "title": "Eyeshadow Palette",
+  "category": "Beauty & Personal Care",
+  "kind": "none",
+  "price": [
+   3500,
+   28000
+  ],
+  "queries": []
+ },
+ {
+  "key": "fabric-handbag",
+  "title": "Printed Fabric Handbag",
+  "category": "Bags & Accessories",
+  "kind": "color",
+  "price": [
+   8000,
+   45000
+  ],
+  "queries": []
+ },
+ {
+  "key": "handmade-soap",
+  "title": "Layered Glycerin Soap Bar",
+  "category": "Skincare & Organics",
+  "kind": "none",
+  "price": [
+   1000,
+   8000
+  ],
+  "queries": []
+ }
+]

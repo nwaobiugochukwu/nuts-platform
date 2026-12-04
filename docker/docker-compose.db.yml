@@ -9,6 +9,23 @@ services:
     container_name: nuts-dev-postgres
     image: postgres:16-alpine
     restart: unless-stopped
+    # Development tuning and visibility: a bigger buffer cache (the dev data is about 160 MB), SSD-friendly
+    # planner costs, a log line for every statement over 200 ms, and per-query timings in
+    # pg_stat_statements (read them with `npm run db:slow-queries`).
+    command:
+      - postgres
+      - -c
+      - shared_buffers=256MB
+      - -c
+      - random_page_cost=1.1
+      - -c
+      - effective_io_concurrency=200
+      - -c
+      - shared_preload_libraries=pg_stat_statements
+      - -c
+      - pg_stat_statements.track=all
+      - -c
+      - log_min_duration_statement=200
     networks:
       - nuts_net
     ports:

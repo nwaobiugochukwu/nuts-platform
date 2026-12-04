@@ -13,20 +13,7 @@
     "to": "now"
   },
   "templating": {
-    "list": [
-      {
-        "name": "DS_PROMETHEUS",
-        "label": "Prometheus",
-        "type": "datasource",
-        "query": "prometheus",
-        "current": {},
-        "hide": 0,
-        "includeAll": false,
-        "multi": false,
-        "options": [],
-        "refresh": 1
-      }
-    ]
+    "list": []
   },
   "annotations": {
     "list": []
@@ -52,7 +39,7 @@
       "description": "Failed side effects waiting for a human. Should be 0.",
       "datasource": {
         "type": "prometheus",
-        "uid": "${DS_PROMETHEUS}"
+        "uid": "prometheus"
       },
       "gridPos": {
         "x": 0,
@@ -64,7 +51,7 @@
         {
           "datasource": {
             "type": "prometheus",
-            "uid": "${DS_PROMETHEUS}"
+            "uid": "prometheus"
           },
           "expr": "max(nuts_rabbitmq_queue_messages{queue=\"q.nuts.dlq\"})",
           "legendFormat": "",
@@ -121,7 +108,7 @@
       "description": "If this keeps growing, events are not reaching the broker.",
       "datasource": {
         "type": "prometheus",
-        "uid": "${DS_PROMETHEUS}"
+        "uid": "prometheus"
       },
       "gridPos": {
         "x": 6,
@@ -133,7 +120,7 @@
         {
           "datasource": {
             "type": "prometheus",
-            "uid": "${DS_PROMETHEUS}"
+            "uid": "prometheus"
           },
           "expr": "max(nuts_outbox_oldest_pending_age_seconds)",
           "legendFormat": "",
@@ -190,7 +177,7 @@
       "description": "1 = every process reaches RabbitMQ.",
       "datasource": {
         "type": "prometheus",
-        "uid": "${DS_PROMETHEUS}"
+        "uid": "prometheus"
       },
       "gridPos": {
         "x": 12,
@@ -202,7 +189,7 @@
         {
           "datasource": {
             "type": "prometheus",
-            "uid": "${DS_PROMETHEUS}"
+            "uid": "prometheus"
           },
           "expr": "min(nuts_rabbitmq_up)",
           "legendFormat": "",
@@ -255,7 +242,7 @@
       "description": "Share of requests failing with 5xx (5m).",
       "datasource": {
         "type": "prometheus",
-        "uid": "${DS_PROMETHEUS}"
+        "uid": "prometheus"
       },
       "gridPos": {
         "x": 18,
@@ -267,7 +254,7 @@
         {
           "datasource": {
             "type": "prometheus",
-            "uid": "${DS_PROMETHEUS}"
+            "uid": "prometheus"
           },
           "expr": "sum(rate(nuts_http_request_duration_seconds_count{status=\"5xx\"}[5m])) / clamp_min(sum(rate(nuts_http_request_duration_seconds_count[5m])), 0.001)",
           "legendFormat": "",
@@ -337,7 +324,7 @@
       "description": "A growing line means a consumer is slow or down.",
       "datasource": {
         "type": "prometheus",
-        "uid": "${DS_PROMETHEUS}"
+        "uid": "prometheus"
       },
       "gridPos": {
         "x": 0,
@@ -349,7 +336,7 @@
         {
           "datasource": {
             "type": "prometheus",
-            "uid": "${DS_PROMETHEUS}"
+            "uid": "prometheus"
           },
           "expr": "max by (queue) (nuts_rabbitmq_queue_messages)",
           "legendFormat": "{{queue}}",
@@ -389,10 +376,10 @@
       "id": 8,
       "type": "timeseries",
       "title": "Consumers, by queue",
-      "description": "A queue at 0 has nobody consuming it (is the queue-worker role running?).",
+      "description": "A queue at 0 has nobody consuming it (is the events role running?).",
       "datasource": {
         "type": "prometheus",
-        "uid": "${DS_PROMETHEUS}"
+        "uid": "prometheus"
       },
       "gridPos": {
         "x": 12,
@@ -404,7 +391,7 @@
         {
           "datasource": {
             "type": "prometheus",
-            "uid": "${DS_PROMETHEUS}"
+            "uid": "prometheus"
           },
           "expr": "max by (queue) (nuts_rabbitmq_queue_consumers)",
           "legendFormat": "{{queue}}",
@@ -447,7 +434,7 @@
       "description": "",
       "datasource": {
         "type": "prometheus",
-        "uid": "${DS_PROMETHEUS}"
+        "uid": "prometheus"
       },
       "gridPos": {
         "x": 0,
@@ -459,7 +446,7 @@
         {
           "datasource": {
             "type": "prometheus",
-            "uid": "${DS_PROMETHEUS}"
+            "uid": "prometheus"
           },
           "expr": "max(nuts_outbox_pending_events)",
           "legendFormat": "pending",
@@ -502,7 +489,7 @@
       "description": "",
       "datasource": {
         "type": "prometheus",
-        "uid": "${DS_PROMETHEUS}"
+        "uid": "prometheus"
       },
       "gridPos": {
         "x": 12,
@@ -514,7 +501,7 @@
         {
           "datasource": {
             "type": "prometheus",
-            "uid": "${DS_PROMETHEUS}"
+            "uid": "prometheus"
           },
           "expr": "max(nuts_outbox_oldest_pending_age_seconds)",
           "legendFormat": "oldest",
@@ -570,7 +557,7 @@
       "description": "",
       "datasource": {
         "type": "prometheus",
-        "uid": "${DS_PROMETHEUS}"
+        "uid": "prometheus"
       },
       "gridPos": {
         "x": 0,
@@ -582,7 +569,7 @@
         {
           "datasource": {
             "type": "prometheus",
-            "uid": "${DS_PROMETHEUS}"
+            "uid": "prometheus"
           },
           "expr": "sum by (status) (rate(nuts_http_request_duration_seconds_count[5m]))",
           "legendFormat": "{{status}}",
@@ -625,7 +612,7 @@
       "description": "",
       "datasource": {
         "type": "prometheus",
-        "uid": "${DS_PROMETHEUS}"
+        "uid": "prometheus"
       },
       "gridPos": {
         "x": 12,
@@ -637,7 +624,7 @@
         {
           "datasource": {
             "type": "prometheus",
-            "uid": "${DS_PROMETHEUS}"
+            "uid": "prometheus"
           },
           "expr": "topk(8, histogram_quantile(0.95, sum by (route, le) (rate(nuts_http_request_duration_seconds_bucket[5m]))))",
           "legendFormat": "{{route}}",
@@ -693,7 +680,7 @@
       "description": "",
       "datasource": {
         "type": "prometheus",
-        "uid": "${DS_PROMETHEUS}"
+        "uid": "prometheus"
       },
       "gridPos": {
         "x": 0,
@@ -705,7 +692,7 @@
         {
           "datasource": {
             "type": "prometheus",
-            "uid": "${DS_PROMETHEUS}"
+            "uid": "prometheus"
           },
           "expr": "histogram_quantile(0.95, sum by (name, le) (rate(nuts_db_transaction_duration_seconds_bucket[10m])))",
           "legendFormat": "{{name}}",
@@ -748,7 +735,7 @@
       "description": "Retries mean two writers fought over the same rows.",
       "datasource": {
         "type": "prometheus",
-        "uid": "${DS_PROMETHEUS}"
+        "uid": "prometheus"
       },
       "gridPos": {
         "x": 12,
@@ -760,7 +747,7 @@
         {
           "datasource": {
             "type": "prometheus",
-            "uid": "${DS_PROMETHEUS}"
+            "uid": "prometheus"
           },
           "expr": "sum by (name) (rate(nuts_db_transaction_retries_total[10m])) * 60",
           "legendFormat": "{{name}}",
@@ -816,7 +803,7 @@
       "description": "PM2 restarts a process gracefully at 600 MB.",
       "datasource": {
         "type": "prometheus",
-        "uid": "${DS_PROMETHEUS}"
+        "uid": "prometheus"
       },
       "gridPos": {
         "x": 0,
@@ -828,7 +815,7 @@
         {
           "datasource": {
             "type": "prometheus",
-            "uid": "${DS_PROMETHEUS}"
+            "uid": "prometheus"
           },
           "expr": "max by (role) (nuts_process_resident_memory_bytes)",
           "legendFormat": "{{role}}",
@@ -871,7 +858,7 @@
       "description": "",
       "datasource": {
         "type": "prometheus",
-        "uid": "${DS_PROMETHEUS}"
+        "uid": "prometheus"
       },
       "gridPos": {
         "x": 12,
@@ -883,7 +870,7 @@
         {
           "datasource": {
             "type": "prometheus",
-            "uid": "${DS_PROMETHEUS}"
+            "uid": "prometheus"
           },
           "expr": "max by (role) (nuts_nodejs_eventloop_lag_p99_seconds)",
           "legendFormat": "{{role}}",
@@ -926,7 +913,7 @@
       "description": "",
       "datasource": {
         "type": "prometheus",
-        "uid": "${DS_PROMETHEUS}"
+        "uid": "prometheus"
       },
       "gridPos": {
         "x": 0,
@@ -938,7 +925,7 @@
         {
           "datasource": {
             "type": "prometheus",
-            "uid": "${DS_PROMETHEUS}"
+            "uid": "prometheus"
           },
           "expr": "sum by (role) (rate(nuts_process_cpu_seconds_total[5m]))",
           "legendFormat": "{{role}}",
@@ -981,7 +968,7 @@
       "description": "Each role should show at least 1.",
       "datasource": {
         "type": "prometheus",
-        "uid": "${DS_PROMETHEUS}"
+        "uid": "prometheus"
       },
       "gridPos": {
         "x": 12,
@@ -993,7 +980,7 @@
         {
           "datasource": {
             "type": "prometheus",
-            "uid": "${DS_PROMETHEUS}"
+            "uid": "prometheus"
           },
           "expr": "count by (role) (nuts_process_start_time_seconds)",
           "legendFormat": "{{role}}",
@@ -1005,6 +992,162 @@
       "fieldConfig": {
         "defaults": {
           "unit": "short",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 22,
+      "type": "row",
+      "title": "Workflows (Temporal)",
+      "collapsed": false,
+      "gridPos": {
+        "x": 0,
+        "y": 57,
+        "w": 24,
+        "h": 1
+      },
+      "panels": []
+    },
+    {
+      "id": 23,
+      "type": "timeseries",
+      "title": "Workflow and activity failures (per 5 min)",
+      "description": "Counts failed workflows, failed workflow tasks (code errors) and failed activity attempts reported by the workflows program. Empty when workflows is not running.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 58,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum(increase({__name__=~\"temporal_workflow_failed(_total)?\", job=\"nuts-workflows\"}[5m]))",
+          "legendFormat": "workflows failed",
+          "refId": "A",
+          "editorMode": "code",
+          "range": true
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum(increase({__name__=~\"temporal_workflow_task_execution_failed(_total)?\", job=\"nuts-workflows\"}[5m]))",
+          "legendFormat": "workflow tasks failed",
+          "refId": "B",
+          "editorMode": "code",
+          "range": true
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum(increase({__name__=~\"temporal_activity_execution_failed(_total)?\", job=\"nuts-workflows\"}[5m]))",
+          "legendFormat": "activity attempts failed",
+          "refId": "C",
+          "editorMode": "code",
+          "range": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 24,
+      "type": "timeseries",
+      "title": "Schedule-to-start latency p95 (ms)",
+      "description": "How long workflow tasks and activities wait for a free workflows slot, by task queue.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 58,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "histogram_quantile(0.95, sum by (le, task_queue) (rate(temporal_workflow_task_schedule_to_start_latency_bucket{job=\"nuts-workflows\"}[5m])))",
+          "legendFormat": "workflow task {{task_queue}}",
+          "refId": "A",
+          "editorMode": "code",
+          "range": true
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "histogram_quantile(0.95, sum by (le, task_queue) (rate(temporal_activity_schedule_to_start_latency_bucket{job=\"nuts-workflows\"}[5m])))",
+          "legendFormat": "activity {{task_queue}}",
+          "refId": "B",
+          "editorMode": "code",
+          "range": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ms",
           "custom": {
             "lineWidth": 1,
             "fillOpacity": 10,

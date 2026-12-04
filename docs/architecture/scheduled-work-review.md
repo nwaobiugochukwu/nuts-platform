@@ -1,10 +1,14 @@
 # Scheduled work review
 
+> **Naming note (history).** This document was written before Stage 5a of the event-driven migration. Its process names are historical: `queue-worker` is now `events`, `workflow-worker` is now `workflows`, and the `scheduler` process no longer exists (all cron jobs are Temporal Schedules run by `workflows`). Current names: [Processes and monitoring](../operations/processes-and-monitoring.md#naming).
+
 Date: 2026-11-28. Every scheduled task in the API, what it does, whether it should stay a cron, become an event, or wait for a Temporal workflow, and why. Evidence is the code on `development`; nothing here was load-tested.
 
 **Rule used:** a cron is right for housekeeping that is fine running late and is safe to repeat (deleting old rows). Work that belongs to one business object and has a deadline (expire *this* order after 30 minutes, remind *this* cart after 2 hours, publish *this* announcement at 09:00) is a timer for that object: a delayed event or, better, a Temporal timer, because it needs to survive restarts, be visible per object, and be cancelled when the object changes.
 
-All tasks run in the `scheduler` role (one instance) and every one now holds a distributed lock, so a second instance, or `all` next to `scheduler`, cannot run them twice.
+**Update (Stage 4c-2):** the `@Cron` decorators are gone. Each task below is a Temporal Schedule (`job:<name>`) that starts `scheduledJobWorkflow`, and runs in the workflow-worker; the list, cron expressions and timezones are `SCHEDULED_JOBS`, see [event-driven-design.md](event-driven-design.md#scheduled-jobs-on-temporal-schedules-stage-4c-2). The tasks keep their distributed lock, so overlapping runs are still impossible. The table names below are the old cron names; where a name changed (for example `processed-events-retention` is now `processed-event-cleanup`, and the analytics, recommendation and recent-view retention tasks are one `activity-retention` job) the schedule id is the new one.
+
+All tasks held a distributed lock, so a second instance, or `all` next to `scheduler`, could not run them twice.
 
 ## Stay as they are: plain housekeeping
 
@@ -37,8 +41,8 @@ All tasks run in the `scheduler` role (one instance) and every one now holds a d
 
 | Task | Why it is a candidate | Why it is not built |
 |---|---|---|
-| `wishlist-price-and-restock-alerts` (every 15 minutes) | scans all wishlist rows to find price drops and restocks (finding H19) | the right trigger is `product.price_changed` and `product.restocked`, which nothing publishes yet; building the publishers only for this is the same work as a first real consumer, so it goes with the catalog events in the backlog |
-| `low-stock-alert` | scans products below a threshold | `product.low_stock_detected` published when stock changes would replace the scan; same reason |
+| `wishlist-price-and-restock-alerts` (was every 15 minutes) | scanned all wishlist rows to find price drops and restocks (finding H19) | **Done in Stage 3f-1, job deleted:** `product.price_changed` and `product.restocked` are published with the change and the wishlist-alerts consumer reacts (chunked, time-boxed; see [event-driven-design.md](event-driven-design.md)) |
+| `low-stock-alert` (was daily) | scanned products below a threshold | **Done in Stage 3f-1, job deleted:** `product.low_stock_detected` is published with the stock change, and a checkout (`stock.reserved`) is judged by the same single rule; the low-stock consumer notifies the vendor |
 
 ## Verified, no change needed: announcement delivery (finding E12)
 

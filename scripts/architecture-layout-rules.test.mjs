@@ -14,7 +14,7 @@ test("accepts <kebab-name>.<allowed-kind>.ts and rejects the rest", () => {
 });
 
 test("exempts entry points, barrels, declaration files and test helpers", () => {
-  for (const f of ["main.ts", "bootstrap/worker.ts", "bootstrap/instrument.ts", "modules/x/utils/index.ts", "common/types/redlock.d.ts", "infrastructure/messaging/rabbitmq/consumer-harness-spec.ts"]) {
+  for (const f of ["main.ts", "bootstrap/events.ts", "bootstrap/instrument.ts", "modules/x/utils/index.ts", "common/types/redlock.d.ts", "infrastructure/messaging/rabbitmq/consumer-harness-spec.ts"]) {
     assert.deepEqual(checkFileName(f), [], f);
   }
   assert.match(checkFileName("modules/x/random.ts")[0], /has no kind/);
@@ -71,6 +71,10 @@ test("a module's specs live in its tests folder", () => {
   assert.match(checkSpecLocation("modules/orders/services/order-status.service.spec.ts")[0], /belong directly in modules\/orders\/tests/);
   assert.match(checkSpecLocation("modules/orders/orders.module.spec.ts")[0], /belong directly in modules\/orders\/tests/);
   // outside the modules the rule does not apply, and end-to-end specs are not unit specs
-  assert.deepEqual(checkSpecLocation("common/utils/x.util.spec.ts"), []);
+  assert.deepEqual(checkSpecLocation("common/utils/tests/x.util.spec.ts"), []);
+  assert.deepEqual(checkSpecLocation("infrastructure/messaging/rabbitmq/tests/consumer-harness-spec.ts"), []);
+  assert.match(checkSpecLocation("common/utils/x.util.spec.ts")[0], /tests\/ folder/);
+  assert.match(checkSpecLocation("infrastructure/database/fake-transaction-runner-spec.ts")[0], /tests\/ folder/);
+  assert.match(checkSpecLocation("bootstrap/module-graph.spec.ts")[0], /tests\/ folder/);
   assert.deepEqual(checkSpecLocation("modules/payments/tests/payment-flow.e2e-spec.ts"), []);
 });

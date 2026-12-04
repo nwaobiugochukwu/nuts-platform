@@ -62,3 +62,17 @@ Redis failure sends product views to PostgreSQL; buffered views still synchronou
 ## Scaling and traffic direction
 
 The [Scaling Strategy](../scaling/README.md#analytics-ingestion-and-reporting) contains the staged concurrency, traffic, and growth recommendations for this domain. Scale analytics ingestion and reporting only after measuring event age, buffer/queue depth, shared-database load, and dashboard freshness. Compare options in [Analytics at Scale](../scaling/analytics-at-scale.md); benchmark methodology is in [Performance and Capacity](../performance/README.md).
+
+## Rollups: measured, and not built yet
+
+On 3 December 2026 the heaviest read shapes were timed on the development dataset (9,027 orders, 14,842 order items, 30,333 product views, 1,900 products), warm, straight in PostgreSQL:
+
+| Read | Time |
+|---|---|
+| Revenue and orders per day, last 90 days | about 45 ms |
+| Top 10 products by revenue | 95 to 120 ms |
+| Revenue per vendor per day, last 30 days | 65 to 110 ms |
+| Most viewed products | 80 to 115 ms |
+| New users per day | 6 to 12 ms |
+
+The endpoints also cache their answer for about 20 seconds. At this size every read is far below the point where a person would notice it, so a rollup table would add a consumer, a backfill and a second copy of every number for no gain. **Decision: no rollups yet.** Add them when a measurement crosses either line: a dashboard read above 500 ms warm, or `order_items` / `product_views` above roughly 2 million rows (the earlier 2 million row dataset is the size to test at; `bash scripts/dev-data/run.sh measure` gives the per-case numbers). The first candidates are the per-vendor per-day revenue and the product view counts, rebuilt by an event consumer from the same events the dashboards read today.

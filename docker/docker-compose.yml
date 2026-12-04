@@ -27,25 +27,42 @@ x-web-env: &web-env
   NODE_ENV: ${NODE_ENV:-development}
   INTERNAL_API_URL: http://api:3001
 
-# ── Shared by the development backend containers (api, queue-worker, scheduler, workflow-worker) ──
+# ── Shared by the development backend containers (api, events, workflows) ──
 x-api-dev-common: &api-dev-common
   restart: unless-stopped
+  # Longer than PM2 kill_timeout (30s) and the consumer drain (25s), so Docker never SIGKILLs a
+  # process that is still finishing in-flight work. Docker's default is 10s.
+  stop_grace_period: 40s
   profiles: ["dev"]
-  command: ["npm", "run", "dev:role"]
+  # One compiler for all of them (the `compile` service below); each role only runs its own program.
+  command: ["npm", "run", "dev:role:shared"]
   env_file:
     - ../apps/api/.env.development
   volumes:
     - ../apps/api/src:/app/apps/api/src
+    # The PM2 program list lives outside src; mounting it means renaming a program never needs an image rebuild.
+    - ../apps/api/ecosystem.dev.config.cjs:/app/apps/api/ecosystem.dev.config.cjs:ro
     - ../apps/api/prisma.config.ts:/app/apps/api/prisma.config.ts:ro
+    # The npm scripts and the helper scripts they call (wait-for-dist, compile-watch): editing them
+    # needs a container restart, not an image rebuild.
+    - ../apps/api/package.json:/app/apps/api/package.json:ro
+    - ../apps/api/scripts:/app/apps/api/scripts:ro
     # The schema is read at start (npm run db:generate in dev:role), so a schema change
     # needs a container restart, not an image rebuild.
     - ../packages/database:/app/packages/database:ro
+    # The compiled output, written by the `compile` service and read by the roles.
+    - api_dist:/app/apps/api/dist
 
 x-api-dev-env: &api-dev-env
   <<: *api-env
   NODE_ENV: development
   SWAGGER_ENABLED: "true"
   RABBITMQ_ENABLED: "true"
+  # Node tries each address of a host with a 250 ms limit and gives up on the whole request if
+  # every try is cut off. A slow network (a connect that takes 0.6 s) and an IPv6 address with no
+  # route made every outbound call fail with ETIMEDOUT (Brevo, Paystack, Cloudinary), while curl
+  # worked. A 5 s limit per address keeps the IPv4 fallback and removes the false timeouts.
+  NODE_OPTIONS: "--network-family-autoselection-attempt-timeout=5000"
   # Containers reach Temporal by service name; the env file's localhost is for host-run programs.
   TEMPORAL_ADDRESS: temporal:7233
   # Postgres, Redis and RabbitMQ run from docker-compose.db.yml on the same network
@@ -77,11 +94,39 @@ services:
     networks:
       - nuts_net
 
+  # ── The one TypeScript compiler (Development) ──────────────────────────────
+  # Compiles apps/api on every change and writes dist/ to the shared `api_dist` volume. The api,
+  # events and workflows containers used to run a compiler each (about 1.9 GB of memory for three
+  # copies of the same build). It is healthy after the first build, and the programs start after it.
+  compile:
+    container_name: nuts-dev-compile
+    <<: *api-dev-common
+    image: nuts/api:dev
+    pull_policy: never
+    stop_grace_period: 5s
+    command: ["sh", "-c", "npm run db:generate && node scripts/compile-watch.mjs"]
+    environment:
+      <<: *api-dev-env
+      DEV_LABEL: compile
+      # The native compiler is a Go program that keeps whatever memory it is allowed. Without a limit it
+      # held 1.15 GB; this makes it collect garbage sooner and stay near the limit.
+      GOMEMLIMIT: 600MiB
+    networks:
+      - nuts_net
+    healthcheck:
+      test: ["CMD-SHELL", "test -f /app/apps/api/dist/.ready"]
+      interval: 5s
+      timeout: 3s
+      retries: 60
+      start_period: 20s
+
   # ── Backend programs (Development) ─────────────────────────────────────────
   # Same shape as staging: separate containers from ONE image, each running one program
-  # (api, queue-worker, scheduler) with a TypeScript watcher and PM2. The image is built
-  # once by `api`; queue-worker and scheduler reuse it (they never build or pull).
-  # The workflow-worker has its own Debian image (Temporal's native core has no musl build).
+  # (api, events) with a TypeScript watcher and PM2. The image is built once by `api`;
+  # `events` reuses it (it never builds or pulls). The `workflows` program has its own
+  # Debian image (Temporal's native core has no musl build; the image and Dockerfile
+  # targets keep the older names dev-workflow / runner-workflow / nuts/api-workflow).
+  # Scheduled jobs are Temporal Schedules run by `workflows`; there is no separate cron container.
   # DEV_LABEL is the PM2 program name each container runs (see ecosystem.dev.config.cjs).
   api:
     container_name: nuts-dev-api
@@ -100,19 +145,22 @@ services:
       PROCESS_ROLE: api
       DEV_LABEL: api
       METRICS_PORT: "9464"
+    depends_on:
+      compile:
+        condition: service_healthy
     networks:
       nuts_net:
         aliases:
           - api
     healthcheck:
-      test: ["CMD-SHELL", "curl -fsS http://localhost:3001/api/v1/health || exit 1"]
+      test: ["CMD-SHELL", "curl -fsS http://localhost:3001/api/v1/health/ready || exit 1"]
       interval: 10s
       timeout: 5s
       retries: 12
       start_period: 60s
 
-  queue-worker:
-    container_name: nuts-dev-queue-worker
+  events:
+    container_name: nuts-dev-events
     <<: *api-dev-common
     image: nuts/api:dev
     pull_policy: never
@@ -120,10 +168,12 @@ services:
       - "127.0.0.1:9465:9465"
     environment:
       <<: *api-dev-env
-      PROCESS_ROLE: queue-worker
-      DEV_LABEL: queue-worker
+      PROCESS_ROLE: events
+      DEV_LABEL: events
       HEALTH_PORT: "3002"
     depends_on:
+      compile:
+        condition: service_healthy
       api:
         condition: service_healthy
     networks:
@@ -135,32 +185,8 @@ services:
       retries: 12
       start_period: 60s
 
-  scheduler:
-    container_name: nuts-dev-scheduler
-    <<: *api-dev-common
-    image: nuts/api:dev
-    pull_policy: never
-    ports:
-      - "127.0.0.1:9466:9466"
-    environment:
-      <<: *api-dev-env
-      PROCESS_ROLE: scheduler
-      DEV_LABEL: scheduler
-      HEALTH_PORT: "3003"
-    depends_on:
-      queue-worker:
-        condition: service_healthy
-    networks:
-      - nuts_net
-    healthcheck:
-      test: ["CMD-SHELL", "curl -fsS http://localhost:3003/health || exit 1"]
-      interval: 10s
-      timeout: 5s
-      retries: 12
-      start_period: 60s
-
-  workflow-worker:
-    container_name: nuts-dev-workflow-worker
+  workflows:
+    container_name: nuts-dev-workflows
     <<: *api-dev-common
     build:
       context: ..
@@ -169,16 +195,17 @@ services:
     image: nuts/api-workflow:dev
     ports:
       - "127.0.0.1:3005:3005"
-      # Metrics for the local Prometheus (dev default port for the workflow-worker).
+      # Metrics for the local Prometheus (dev default port for workflows).
       - "127.0.0.1:9467:9467"
     environment:
       <<: *api-dev-env
-      PROCESS_ROLE: workflow-worker
-      DEV_LABEL: workflow-worker
+      PROCESS_ROLE: workflows
+      DEV_LABEL: workflows
       HEALTH_PORT: "3005"
-      TEMPORAL_ENABLED: "true"
       TEMPORAL_NAMESPACE: "nuts-dev"
     depends_on:
+      compile:
+        condition: service_healthy
       temporal:
         condition: service_started
       api:
@@ -233,9 +260,9 @@ services:
       NODE_ENV: ${NODE_ENV:-production}
       SWAGGER_ENABLED: "${SWAGGER_ENABLED:-false}"
       AUTO_MIGRATE: "false"
-      # HTTP and SSE only. Queue consumers and scheduled jobs run in the
-      # queue-worker-prod and scheduler-prod services below, so a crash there cannot
-      # interrupt checkout.
+      # HTTP and SSE only. Queue consumers run in the events-prod service and
+      # workflows and scheduled jobs in workflows-prod (both below), so a crash there
+      # cannot interrupt checkout.
       PROCESS_ROLE: api
       PM2_APP: api
       # Internal Prometheus port (compose network only; never publish it).
@@ -265,8 +292,8 @@ services:
   # ── Queue consumers + outbox relay (Production) ────────────────────────────
   # Same image as the API, different role. Add replicas for throughput; the
   # queues use competing consumers and the outbox relay claims rows safely.
-  queue-worker-prod:
-    container_name: nuts-queue-worker
+  events-prod:
+    container_name: nuts-events
     image: nuts/api:local
     restart: unless-stopped
     profiles: ["prod", "staging"]
@@ -277,8 +304,8 @@ services:
       APP_ENV: ${APP_ENV:-production}
       NODE_ENV: ${NODE_ENV:-production}
       AUTO_MIGRATE: "false"
-      PROCESS_ROLE: queue-worker
-      PM2_APP: queue-worker
+      PROCESS_ROLE: events
+      PM2_APP: events
       # Internal Prometheus port (compose network only; never publish it).
       METRICS_PORT: "9464"
       HEALTH_PORT: "3002"
@@ -296,7 +323,7 @@ services:
     networks:
       nuts_net:
         aliases:
-          - queue-worker
+          - events
     healthcheck:
       test: ["CMD-SHELL", "curl -fsS http://localhost:3002/health || exit 1"]
       interval: 30s
@@ -304,11 +331,18 @@ services:
       retries: 5
       start_period: 40s
 
-  # ── Scheduled jobs (Production) ────────────────────────────────────────────
-  # Exactly ONE instance: scheduled jobs must not be scaled out.
-  scheduler-prod:
-    container_name: nuts-scheduler
-    image: nuts/api:local
+  # ── Workflows + scheduled jobs (Production) ───────────────────────────────
+  # Required: Temporal workflows (order expiry, refunds, announcements, cart
+  # recovery, account deletion) are started by the events program's trigger
+  # consumers and run here, together with every scheduled job (Temporal Schedules).
+  # Runs the Debian image (target runner-workflow); its ENTRYPOINT runs the `workflows` program. Needs TEMPORAL_ADDRESS and TEMPORAL_NAMESPACE in the env file.
+  workflows-prod:
+    container_name: nuts-workflows
+    build:
+      context: ..
+      dockerfile: apps/api/Dockerfile
+      target: runner-workflow
+    image: nuts/api-workflow:local
     restart: unless-stopped
     profiles: ["prod", "staging"]
     env_file:
@@ -317,53 +351,6 @@ services:
       <<: *api-env
       APP_ENV: ${APP_ENV:-production}
       NODE_ENV: ${NODE_ENV:-production}
-      AUTO_MIGRATE: "false"
-      PROCESS_ROLE: scheduler
-      PM2_APP: scheduler
-      # Internal Prometheus port (compose network only; never publish it).
-      METRICS_PORT: "9464"
-      HEALTH_PORT: "3003"
-    depends_on:
-      api-migrate:
-        condition: service_completed_successfully
-    deploy:
-      resources:
-        limits:
-          memory: 512M
-          cpus: "0.5"
-        reservations:
-          memory: 192M
-          cpus: "0.1"
-    networks:
-      nuts_net:
-        aliases:
-          - scheduler
-    healthcheck:
-      test: ["CMD-SHELL", "curl -fsS http://localhost:3003/health || exit 1"]
-      interval: 30s
-      timeout: 5s
-      retries: 5
-      start_period: 40s
-
-  # ── Workflow worker (opt-in: `--profile workflow`) ─────────────────────────
-  # Not part of the prod/staging profiles, so enabling Temporal is an explicit
-  # step. Needs TEMPORAL_ENABLED=true plus an address and namespace in the env file.
-  workflow-worker-prod:
-    container_name: nuts-workflow-worker
-    build:
-      context: ..
-      dockerfile: apps/api/Dockerfile
-      target: runner-workflow
-    image: nuts/api-workflow:local
-    restart: unless-stopped
-    profiles: ["workflow"]
-    env_file:
-      - ../apps/api/.env.${APP_ENV:-production}
-    environment:
-      <<: *api-env
-      APP_ENV: ${APP_ENV:-production}
-      NODE_ENV: ${NODE_ENV:-production}
-      TEMPORAL_ENABLED: "true"
       HEALTH_PORT: "3004"
       TEMPORAL_METRICS_PORT: "9465"
     deploy:
@@ -546,13 +533,16 @@ networks:
 volumes:
   temporal_data:
     name: nuts_app_temporal_data
+  # The compiled api (dist/), shared by the compile service and the three backend programs.
+  api_dist:
+    name: nuts_dev_api_dist
 
 # ==============================================================================
 # DOCKER COMMAND REFERENCE CHEAT SHEET
 # ==============================================================================
 #
 # ── 1. DEVELOPMENT WORKFLOW (--profile dev) ──────────────────────────────────
-# The 'dev' profile launches the NestJS programs (api, queue-worker, scheduler, workflow-worker) and the Next.js web app
+# The 'dev' profile launches the NestJS programs (api, events, workflows) and the Next.js web app
 # (web) with local source directory bind-mounts, hot-reloading (Turbopack
 # & nest --watch), and direct port bindings (API: 3001, Client: 5173/3000).
 #
@@ -593,7 +583,7 @@ volumes:
 #   docker compose --profile prod up -d --build
 #   (or: npm run prod)
 #
-# • Gracefully stop and remove all production containers (api, web, nginx, workers):
+# • Gracefully stop and remove all production containers (api, web, nginx, events, workflows):
 #   docker compose --profile prod down
 #   (or: npm run prod:down)
 #

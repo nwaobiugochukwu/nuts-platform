@@ -1,5 +1,7 @@
 # ADR 0003: Independent processes under PM2, an asynchronous audit pipeline and Temporal for durable workflows
 
+> **Naming note (history).** This document was written before Stage 5a of the event-driven migration. Its process names are historical: `queue-worker` is now `events`, `workflow-worker` is now `workflows`, and the `scheduler` process no longer exists (all cron jobs are Temporal Schedules run by `workflows`). Current names: [Processes and monitoring](../../operations/processes-and-monitoring.md#naming).
+
 - **Status:** Proposed (decisions below, awaiting go-ahead); implementation not started. See the [platform reliability plan](../platform-reliability-plan.md).
 - **Date:** 2026-11-25
 - **Owners:** Platform engineering

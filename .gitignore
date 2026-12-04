@@ -84,3 +84,6 @@ apps/api/.pm2/
 
 # Local dev service logs
 .logs/
+
+# Agent worktrees (full copies of the repository)
+.claude/worktrees/
