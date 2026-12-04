@@ -1,8 +1,9 @@
 "use client";
 
 import { Label } from "@/components/ui/label";
+import { getNestedError } from "@/lib/form-errors";
 import { cn } from "@/lib/util";
-import { useFormContext,type FieldError } from "react-hook-form";
+import { useFormContext } from "react-hook-form";
 
 interface FormTextareaProps {
   name: string;
@@ -12,6 +13,7 @@ interface FormTextareaProps {
   className?: string;
   textareaClassName?: string;
   required?: boolean;
+  autoComplete?: string;
 }
 
 export function FormTextarea({
@@ -22,12 +24,13 @@ export function FormTextarea({
   className,
   textareaClassName,
   required,
+  autoComplete,
 }: FormTextareaProps) {
   const {
     register,
     formState: { errors },
   } = useFormContext();
-  const error = errors[name] as FieldError | undefined;
+  const error = getNestedError(errors, name);
 
   return (
     <div className={cn("space-y-1.5", className)}>
@@ -39,6 +42,7 @@ export function FormTextarea({
         id={name}
         rows={rows}
         placeholder={placeholder}
+        autoComplete={autoComplete}
         aria-invalid={error ? "true" : "false"}
         className={cn(
           "flex w-full rounded-xl border border-input/80 bg-background/70 px-3.5 py-3 text-sm sm:text-base shadow-xs placeholder:text-muted-foreground/60 transition-all duration-200 hover:border-input focus:bg-background focus:border-primary focus-visible:outline-hidden focus-visible:ring-4 focus-visible:ring-primary/10 disabled:cursor-not-allowed disabled:opacity-50",

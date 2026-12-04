@@ -387,7 +387,7 @@ export function CartPageView({ initialCart, categories }: CartPageViewProps) {
                       className="h-10 rounded-xl px-4 text-sm font-medium"
                     >
                       {isApplyingDiscount ? (
-                        <Loader2 className="h-3 w-3 animate-spin" />
+                        <Loader2 className="h-3 w-3 animate-spin" aria-label="Applying discount code" role="img" />
                       ) : (
                         "Apply"
                       )}

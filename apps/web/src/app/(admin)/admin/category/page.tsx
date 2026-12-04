@@ -4,30 +4,23 @@ import { RemoteImage } from "@/components/ui/RemoteImage";
 import { zodResolver } from "@/lib/zod-resolver";
 import { useMutation,useQuery,useQueryClient } from "@tanstack/react-query";
 import { useCallback,useMemo,useState } from "react";
-import { FormProvider,useForm,useWatch } from "react-hook-form";
-import { z } from "zod";
+import { useForm,useWatch } from "react-hook-form";
 
 import { adminCategoryService,adminSystemService } from "@/api";
 import type { CreateCategoryPayload, UpdateCategoryPayload } from "@/api/services/category";
-import type { CategoryResponseDto,CategoryStatus } from "@/api/dto/category";
+import type { CategoryResponseDto } from "@/api/dto/category";
 import { DataTable,type Column } from "@/components/data/DataTable";
-import { FormInput } from "@/components/form/FormInput";
-import { FormSelect } from "@/components/form/FormSelect";
-import { FormTextarea } from "@/components/form/FormTextarea";
-import { ConfirmDialog } from "@/components/modal/ConfirmDialog";
+import { CategoryConfirmDialogs } from "@/components/domain/category/admin/CategoryConfirmDialogs";
+import { CategoryFormDialog } from "@/components/domain/category/admin/CategoryFormDialog";
+import { CategoryDetailDialog } from "@/components/domain/category/admin/CategoryDetailDialog";
+import { MoveCategoryDialog } from "@/components/domain/category/admin/MoveCategoryDialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import {
-Dialog,
-DialogContent,
-DialogFooter,
-DialogHeader,
-DialogTitle,
-} from "@/components/ui/dialog";
 import { queryKey } from "@/lib/query-key";
 import { getApiErrorMessage } from "@/lib/api-error";
+import { flattenTree, type FlatAdminCategory } from "@/lib/admin-category-tree";
+import { createCategorySchema, type CategoryFormData } from "@/components/domain/category/admin/category-form.schema";
 import {
-AlertTriangle,
 Archive,
 ArrowRightLeft,
 CheckCircle2,
@@ -49,72 +42,6 @@ MoreHorizontal,
 } from "lucide-react";
 import Link from "@/components/navigation/AppLink";
 import { toast } from "sonner";
-
-interface FlatAdminCategory {
-  id: string;
-  name: string;
-  slug: string;
-  path: string;
-  depth: number;
-  status: CategoryStatus;
-  isActive: boolean;
-  parentId?: string | null;
-  parentName: string;
-  fullPath: string;
-  description?: string | null;
-  imageUrl?: string | null;
-  childrenCount: number;
-  productCount: number;
-  node: CategoryResponseDto;
-}
-
-function flattenTree(
-  nodes: CategoryResponseDto[],
-  parentName = "Root",
-  ancestorPath = "",
-  currentDepth = 0
-): FlatAdminCategory[] {
-  const result: FlatAdminCategory[] = [];
-  for (const node of nodes) {
-    const currentPath = ancestorPath ? `${ancestorPath} › ${node.name}` : node.name;
-    const children = node.children || node.subCategories || [];
-    result.push({
-      id: node.id,
-      name: node.name,
-      slug: node.slug,
-      path: node.path || node.slug,
-      depth: currentDepth,
-      status: node.status || (node.isActive ? "ACTIVE" : "INACTIVE"),
-      isActive: node.isActive,
-      parentId: node.parentId,
-      parentName,
-      fullPath: currentPath,
-      description: node.description,
-      imageUrl: node.imageUrl,
-      childrenCount: children.length,
-      productCount: node.productCount ?? 0,
-      node,
-    });
-    if (children.length > 0) {
-      result.push(
-        ...flattenTree(children, node.name, currentPath, currentDepth + 1)
-      );
-    }
-  }
-  return result;
-}
-
-const createCategorySchema = z.object({
-  name: z.string().min(2, "Category name must be at least 2 characters").max(100),
-  slug: z.string().max(120).optional().or(z.literal("")),
-  parentId: z.string().optional().or(z.literal("")),
-  description: z.string().max(500).optional().or(z.literal("")),
-  imageUrl: z.string().optional().or(z.literal("")),
-  status: z.enum(["ACTIVE", "INACTIVE", "ARCHIVED"]).default("ACTIVE"),
-  sortOrder: z.coerce.number().min(0).default(0),
-});
-
-type CategoryFormData = z.infer<typeof createCategorySchema>;
 
 export default function AdminCategoryPage() {
   const [openForm, setOpenForm] = useState(false);
@@ -969,423 +896,75 @@ export default function AdminCategoryPage() {
         </div>
       )}
 
-      {/* CREATE / EDIT CATEGORY MODAL */}
-      <Dialog
+      <CategoryFormDialog
         open={openForm}
         onOpenChange={(next) => {
           setOpenForm(next);
           if (!next) setEditingCategory(null);
         }}
-      >
-        <DialogContent className="max-w-lg rounded-3xl p-6 sm:p-8">
-          <DialogHeader>
-            <DialogTitle className="text-lg font-semibold">
-              {editingCategory
-                ? `Edit Category: ${editingCategory.name}`
-                : "Create Category Node"}
-            </DialogTitle>
-          </DialogHeader>
-
-          <FormProvider {...methods}>
-            <form
-              onSubmit={methods.handleSubmit((data) =>
-                editingCategory
-                  ? updateMutation.mutate({
-                      id: editingCategory.id,
-                      values: data,
-                    })
-                  : createMutation.mutate(data)
-              )}
-              className="space-y-4 pt-2"
-            >
-              <div className="space-y-1">
-                <FormSelect
-                  name="parentId"
-                  label="Parent Category Node"
-                  options={parentOptions}
-                />
-                <p className="text-xs text-muted-foreground">
-                  Select &quot;None&quot; for root departments, or select an existing parent category.
-                </p>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <FormInput
-                  name="name"
-                  label="Category Name"
-                  placeholder="e.g. Android Phones"
-                  required
-                />
-                <FormInput
-                  name="slug"
-                  label="URL Slug (Optional)"
-                  placeholder="e.g. android-phones"
-                />
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <FormSelect
-                  name="status"
-                  label="Lifecycle Status"
-                  options={[
-                    { value: "ACTIVE", label: "ACTIVE (Visible & Selectable)" },
-                    { value: "INACTIVE", label: "INACTIVE (Hidden)" },
-                    { value: "ARCHIVED", label: "ARCHIVED (Historical Only)" },
-                  ]}
-                  required
-                />
-                <FormInput
-                  name="sortOrder"
-                  label="Display Sort Order"
-                  type="number"
-                  placeholder="0"
-                />
-              </div>
-
-              {(!selectedParentId || selectedParentId === "none") ? (
-                <FormInput
-                  name="imageUrl"
-                  label="Root Department SVG Icon URL"
-                  placeholder="https://.../icon.svg"
-                />
-              ) : (
-                <div className="rounded-2xl border border-dashed border-border bg-secondary/30 p-3.5 text-xs text-muted-foreground flex items-start gap-2.5">
-                  <FolderTree className="h-4 w-4 text-primary shrink-0 mt-0.5" />
-                  <div>
-                    <p className="font-semibold text-foreground">Iconography is scoped to Root Categories</p>
-                    <p className="mt-0.5 text-[11px] leading-relaxed">
-                      Subcategories render as clean, stress-free navigation pills across the storefront and do not use icons or images.
-                    </p>
-                  </div>
-                </div>
-              )}
-
-              <FormTextarea
-                name="description"
-                label="Description"
-                placeholder="Category description for customer discovery and SEO..."
-              />
-
-              <DialogFooter className="mt-6 flex flex-row items-center justify-end gap-2 pt-2">
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={() => setOpenForm(false)}
-                  className="rounded-xl text-xs h-9 px-4 font-medium"
-                >
-                  Cancel
-                </Button>
-                <Button
-                  type="submit"
-                  disabled={createMutation.isPending || updateMutation.isPending}
-                  className="rounded-xl text-xs h-9 px-4 font-semibold bg-neutral-900 text-white hover:bg-neutral-800 dark:bg-white dark:text-neutral-950 dark:hover:bg-neutral-200 shadow-xs"
-                >
-                  {createMutation.isPending || updateMutation.isPending
-                    ? "Saving..."
-                    : editingCategory
-                    ? "Update Category"
-                    : "Create Category"}
-                </Button>
-              </DialogFooter>
-            </form>
-          </FormProvider>
-        </DialogContent>
-      </Dialog>
-
-      {/* MOVE CATEGORY MODAL */}
-      <Dialog
-        open={Boolean(moveTarget)}
-        onOpenChange={(v) => !v && setMoveTarget(null)}
-      >
-        <DialogContent mobile="center" className="max-w-md rounded-3xl p-6">
-          <DialogHeader>
-            <DialogTitle className="text-base font-semibold flex items-center gap-2">
-              <ArrowRightLeft className="h-4 w-4 text-sky-500" />
-              Move Category: {moveTarget?.name}
-            </DialogTitle>
-          </DialogHeader>
-
-          <div className="space-y-4 py-2 text-xs">
-            <div className="rounded-xl bg-secondary/50 p-3 space-y-1">
-              <span className="font-semibold text-muted-foreground">Current Hierarchy Path:</span>
-              <p className="font-bold text-foreground">{moveTarget?.fullPath}</p>
-            </div>
-
-            <div className="space-y-1">
-              <label className="font-semibold text-foreground">Select New Parent Node:</label>
-              <select
-                id="category-new-parent-select"
-                name="newParentId"
-                aria-label="Select new parent node"
-                value={newParentId}
-                onChange={(e) => setNewParentId(e.target.value)}
-                className="flex h-10 w-full rounded-xl border border-input bg-background px-3 text-xs text-foreground focus:outline-none focus:ring-1 focus:ring-primary shadow-2xs"
-              >
-                {moveParentOptions.map((opt) => (
-                  <option key={opt.value} value={opt.value}>
-                    {opt.label}
-                  </option>
-                ))}
-              </select>
-              <p className="text-[11px] text-muted-foreground">
-                Descendants and the category itself cannot be chosen to prevent circular dependencies.
-              </p>
-            </div>
-          </div>
-
-          <DialogFooter className="mt-4 flex items-center justify-end gap-2">
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => setMoveTarget(null)}
-              className="rounded-xl text-xs h-9 px-4"
-            >
-              Cancel
-            </Button>
-            <Button
-              type="button"
-              disabled={moveMutation.isPending}
-              onClick={() => {
-                if (moveTarget) {
-                  moveMutation.mutate({
-                    id: moveTarget.id,
-                    targetParentId: newParentId === "none" ? null : newParentId,
-                  });
-                }
-              }}
-              className="rounded-xl text-xs h-9 px-4 font-semibold bg-sky-600 hover:bg-sky-700 text-white shadow-xs"
-            >
-              {moveMutation.isPending ? "Moving..." : "Confirm Move"}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-
-      {/* ARCHIVE CATEGORY CONFIRMATION MODAL */}
-      <ConfirmDialog
-        open={Boolean(archiveTarget)}
-        onOpenChange={(v) => !v && setArchiveTarget(null)}
-        title="Archive Category"
-        description={
-          <div className="space-y-2 text-xs text-foreground">
-            <p>
-              Are you sure you want to archive <strong>&quot;{archiveTarget?.name}&quot;</strong>?
-            </p>
-            <div className="rounded-xl border border-amber-500/20 bg-amber-500/10 p-3 space-y-1.5 text-amber-800 dark:text-amber-300">
-              <div className="flex items-center gap-1.5 font-semibold">
-                <AlertTriangle className="h-4 w-4 shrink-0" />
-                <span>Consequence Summary</span>
-              </div>
-              <ul className="list-disc list-inside space-y-0.5 text-[11px]">
-                <li>
-                  Contains <strong>{archiveTarget?.productCount}</strong> assigned products
-                </li>
-                <li>
-                  Contains <strong>{archiveTarget?.childrenCount}</strong> child subcategories
-                </li>
-                <li>Existing product relationships and historical orders remain intact</li>
-                <li>New product creations cannot be assigned to this category</li>
-              </ul>
-            </div>
-          </div>
+        editingCategory={editingCategory}
+        methods={methods}
+        parentOptions={parentOptions}
+        selectedParentId={selectedParentId}
+        saving={createMutation.isPending || updateMutation.isPending}
+        onSubmit={(data) =>
+          editingCategory
+            ? updateMutation.mutate({ id: editingCategory.id, values: data })
+            : createMutation.mutate(data)
         }
-        confirmText="Archive Category"
-        variant="destructive"
-        isLoading={archiveMutation.isPending}
-        onConfirm={() => archiveTarget && archiveMutation.mutate(archiveTarget.id)}
       />
 
-      {/* HARD DELETE CONFIRMATION MODAL */}
-      <ConfirmDialog
-        open={Boolean(deleteTarget)}
-        onOpenChange={(v) => !v && setDeleteTarget(null)}
-        title="Permanently Delete Category"
-        description={
-          <div className="space-y-2 text-xs">
-            <p>
-              Are you sure you want to irreversibly delete{" "}
-              <strong>&quot;{deleteTarget?.name}&quot;</strong>?
-            </p>
-            <p className="text-muted-foreground text-[11px]">
-              Categories containing child categories or assigned products cannot be hard-deleted.
-              If this category contains products, please archive it instead.
-            </p>
-          </div>
-        }
-        confirmText="Delete Permanently"
-        variant="destructive"
-        isLoading={deleteMutation.isPending}
-        onConfirm={() => deleteTarget && deleteMutation.mutate(deleteTarget.id)}
+      <MoveCategoryDialog
+        target={moveTarget}
+        newParentId={newParentId}
+        onNewParentChange={setNewParentId}
+        options={moveParentOptions}
+        pending={moveMutation.isPending}
+        onClose={() => setMoveTarget(null)}
+        onConfirm={(id, targetParentId) => moveMutation.mutate({ id, targetParentId })}
       />
 
-      {/* CATEGORY DETAIL DRAWER / DIALOG */}
-      <Dialog
-        open={Boolean(selectedDetail)}
-        onOpenChange={(v) => !v && setSelectedDetail(null)}
-      >
-        <DialogContent className="max-w-md rounded-3xl p-6">
-          <DialogHeader>
-            <DialogTitle className="text-base font-semibold flex items-center justify-between">
-              <span>Category Details</span>
-            </DialogTitle>
-          </DialogHeader>
-
-          {selectedDetail && (
-            <div className="space-y-4 py-2 text-xs">
-              <div className="flex items-center gap-3">
-                <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-neutral-100 dark:bg-neutral-800 text-neutral-600 dark:text-neutral-300">
-                  {!selectedDetail.parentId ? (
-                    selectedDetail.imageUrl ? (
-                      <RemoteImage src={selectedDetail.imageUrl} alt={selectedDetail.name} className="h-6 w-6 object-contain" />
-                    ) : (
-                      <span className="text-base font-bold text-foreground">{selectedDetail.name.charAt(0)}</span>
-                    )
-                  ) : (
-                    <FolderTree className="h-6 w-6 text-muted-foreground" />
-                  )}
-                </div>
-                <div>
-                  <h4 className="text-sm font-bold text-foreground">
-                    {selectedDetail.name}
-                  </h4>
-                  <p className="font-mono text-xs text-muted-foreground">
-                    /{selectedDetail.path || selectedDetail.slug}
-                  </p>
-                </div>
-              </div>
-
-              {selectedDetail.breadcrumbs && selectedDetail.breadcrumbs.length > 0 && (
-                <div className="space-y-1">
-                  <span className="font-semibold text-muted-foreground">Hierarchy Trail:</span>
-                  <div className="flex items-center gap-1 flex-wrap">
-                    {selectedDetail.breadcrumbs.map((crumb, idx) => (
-                      <span key={crumb.id} className="flex items-center gap-1">
-                        <span className="bg-secondary px-2 py-0.5 rounded-md font-semibold text-foreground">
-                          {crumb.name}
-                        </span>
-                        {idx < selectedDetail.breadcrumbs!.length - 1 && (
-                          <ChevronRight className="h-3 w-3 text-muted-foreground" />
-                        )}
-                      </span>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              <div className="grid grid-cols-2 gap-2 rounded-xl bg-secondary/40 p-3">
-                <div>
-                  <span className="text-[11px] text-muted-foreground">Status</span>
-                  <p className="font-bold text-foreground">
-                    {selectedDetail.status || (selectedDetail.isActive ? "ACTIVE" : "INACTIVE")}
-                  </p>
-                </div>
-                <div>
-                  <span className="text-[11px] text-muted-foreground">Direct Products</span>
-                  <p className="font-bold text-foreground">
-                    {selectedDetail.productCount ?? 0}
-                  </p>
-                </div>
-                <div>
-                  <span className="text-[11px] text-muted-foreground">Sort Order</span>
-                  <p className="font-bold text-foreground">
-                    {selectedDetail.sortOrder ?? 0}
-                  </p>
-                </div>
-                <div>
-                  <span className="text-[11px] text-muted-foreground">Direct Children</span>
-                  <p className="font-bold text-foreground">
-                    {(selectedDetail.children || selectedDetail.subCategories || []).length}
-                  </p>
-                </div>
-              </div>
-
-              {selectedDetail.description && (
-                <div className="space-y-1">
-                  <span className="font-semibold text-muted-foreground">Description:</span>
-                  <p className="text-muted-foreground">{selectedDetail.description}</p>
-                </div>
-              )}
-
-              <div className="flex items-center justify-between pt-2 border-t border-border/40">
-                <Link
-                  href={`/admin/product?categoryId=${selectedDetail.id}`}
-                  className="inline-flex items-center gap-1.5 text-xs font-semibold text-primary hover:underline"
-                >
-                  <Package className="h-4 w-4" />
-                  View Assigned Products
-                </Link>
-
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={() => {
-                    openEdit(selectedDetail);
-                    setSelectedDetail(null);
-                  }}
-                  className="rounded-xl text-xs h-8"
-                >
-                  <Pencil className="h-3 w-3 mr-1" /> Edit Node
-                </Button>
-              </div>
-            </div>
-          )}
-        </DialogContent>
-      </Dialog>
-
-      {/* CONFIRM PURGE REDIS CACHE DIALOG */}
-      <ConfirmDialog
-        open={showPurgeConfirm}
-        onOpenChange={setShowPurgeConfirm}
-        title="Purge Category Cache"
-        description="Are you sure you want to invalidate all cached category hierarchies in Redis? The system will reload fresh canonical trees from the primary database on the next query."
-        confirmText="Purge Cache"
-        variant="warning"
-        isLoading={purgeCacheMutation.isPending}
-        onConfirm={() => purgeCacheMutation.mutate()}
+      <CategoryDetailDialog
+        category={selectedDetail}
+        onClose={() => setSelectedDetail(null)}
+        onEdit={(category) => {
+          openEdit(category);
+          setSelectedDetail(null);
+        }}
       />
 
-      {/* CONFIRM RESTORE CATEGORY DIALOG */}
-      <ConfirmDialog
-        open={Boolean(restoreTarget)}
-        onOpenChange={(v) => !v && setRestoreTarget(null)}
-        title="Restore Category"
-        description={
-          <>
-            Are you sure you want to restore archived category <strong>&quot;{restoreTarget?.name}&quot;</strong>? It will return to active taxonomy and become available for product assignments.
-          </>
-        }
-        confirmText="Restore Category"
-        variant="default"
-        isLoading={restoreMutation.isPending}
-        onConfirm={() => restoreTarget && restoreMutation.mutate(restoreTarget.id)}
-      />
-
-      {/* CONFIRM TOGGLE CATEGORY STATUS DIALOG */}
-      <ConfirmDialog
-        open={Boolean(statusToggleTarget)}
-        onOpenChange={(v) => !v && setStatusToggleTarget(null)}
-        title={statusToggleTarget?.activate ? "Activate Category" : "Deactivate Category"}
-        description={
-          statusToggleTarget?.activate ? (
-            <>
-              Are you sure you want to activate category <strong>&quot;{statusToggleTarget?.name}&quot;</strong>? It will become visible in marketplace navigation menus.
-            </>
-          ) : (
-            <>
-              Are you sure you want to deactivate category <strong>&quot;{statusToggleTarget?.name}&quot;</strong>? It will be hidden from customer navigation and storefront browsing.
-            </>
-          )
-        }
-        confirmText={statusToggleTarget?.activate ? "Activate Category" : "Deactivate Category"}
-        variant={statusToggleTarget?.activate ? "default" : "warning"}
-        isLoading={toggleStatusMutation.isPending}
-        onConfirm={() =>
-          statusToggleTarget &&
-          toggleStatusMutation.mutate({
-            id: statusToggleTarget.id,
-            activate: statusToggleTarget.activate,
-          })
-        }
+      <CategoryConfirmDialogs
+        archive={{
+          target: archiveTarget,
+          onClose: () => setArchiveTarget(null),
+          pending: archiveMutation.isPending,
+          onConfirm: (id) => archiveMutation.mutate(id),
+        }}
+        hardDelete={{
+          target: deleteTarget,
+          onClose: () => setDeleteTarget(null),
+          pending: deleteMutation.isPending,
+          onConfirm: (id) => deleteMutation.mutate(id),
+        }}
+        purge={{
+          open: showPurgeConfirm,
+          onOpenChange: setShowPurgeConfirm,
+          pending: purgeCacheMutation.isPending,
+          onConfirm: () => purgeCacheMutation.mutate(),
+        }}
+        restore={{
+          target: restoreTarget,
+          onClose: () => setRestoreTarget(null),
+          pending: restoreMutation.isPending,
+          onConfirm: (id) => restoreMutation.mutate(id),
+        }}
+        statusToggle={{
+          target: statusToggleTarget,
+          onClose: () => setStatusToggleTarget(null),
+          pending: toggleStatusMutation.isPending,
+          onConfirm: (target) =>
+            toggleStatusMutation.mutate({ id: target.id, activate: target.activate }),
+        }}
       />
     </div>
   );

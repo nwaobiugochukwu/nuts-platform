@@ -39,11 +39,8 @@ export function buildContentSecurityPolicy(nonce: string): string {
     "https://api.paystack.co",
     "https://standard.paystack.co",
     "https://accounts.google.com/gsi/",
-    // Exact API host only. A wildcard (*.onrender.com) would also allow
-    // connections to ANY app hosted on that platform, i.e. an exfiltration
-    // channel for an attacker who finds an injection point. Other deployments
-    // are covered by the NEXT_PUBLIC_* origins added below.
-    "https://nutsonline-api.onrender.com",
+    // The API origin comes from the NEXT_PUBLIC_* settings below; no third-party host is
+    // listed here, so a script injected into a page has nowhere else to send data.
   ]);
 
   for (const rawUrl of [
@@ -58,7 +55,10 @@ export function buildContentSecurityPolicy(nonce: string): string {
   const scriptSources = [
     "'self'",
     `'nonce-${nonce}'`,
-    "'unsafe-eval'",
+    // `eval` is for development only (React's refresh tooling needs it). A built app never
+    // evaluates strings as code, so a production CSP must not allow it: it would let an
+    // injected script run text it fetches.
+    ...(isSecureContext ? [] : ["'unsafe-eval'"]),
     ...(isSecureContext ? ["'strict-dynamic'"] : ["'unsafe-inline'"]),
     "https://js.paystack.co",
     "https://accounts.google.com/gsi/client",

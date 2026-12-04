@@ -194,7 +194,7 @@ export function NotificationPreferencesContent() {
                     </span>
                   ) : (
                     <span className="text-[10px] font-semibold text-amber-600 dark:text-amber-400 bg-amber-500/10 px-2 py-0.5 rounded-full border border-amber-500/20">
-                      Setup required
+                      {prefs.pushEnabled === false ? "Off" : "Allow on this device"}
                     </span>
                   )}
                 </div>
@@ -225,7 +225,7 @@ export function NotificationPreferencesContent() {
               ) : (
                 <SwitchToggle
                   id="push-toggle"
-                  checked={Boolean(isSubscribed && pushPermission === "granted")}
+                  checked={prefs.pushEnabled !== false && pushPermission !== "denied"}
                   disabled={isUpdating || isPushLoading}
                   onChange={async (checked) => {
                     if (checked) {
@@ -235,10 +235,10 @@ export function NotificationPreferencesContent() {
                         );
                         return;
                       }
-                      const ok = await subscribePush({ silent: false });
-                      if (ok) {
-                        updatePreferences({ pushEnabled: true });
-                      }
+                      // Push is a preference first (on by default); the browser then needs the
+                      // person's own agreement, which subscribePush asks for from this click.
+                      updatePreferences({ pushEnabled: true });
+                      await subscribePush({ silent: false });
                     } else {
                       await unsubscribePush();
                       updatePreferences({ pushEnabled: false });

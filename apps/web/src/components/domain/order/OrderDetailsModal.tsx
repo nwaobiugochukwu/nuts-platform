@@ -10,7 +10,7 @@ Dialog,
 DialogContent,
 DialogHeader
 } from "@/components/ui/dialog";
-import { formatPrice } from "@/lib/util";
+import { formatDateTime, formatPrice } from "@/lib/util";
 import {
 Calendar,
 Clock,
@@ -114,7 +114,7 @@ export function OrderDetailsModal({
               </div>
               <p className="mt-1 flex items-center gap-1.5 text-xs text-neutral-400">
                 <Calendar className="h-3.5 w-3.5" />
-                Placed on {new Date(order.createdAt).toLocaleString()}
+                Placed on {formatDateTime(order.createdAt)}
               </p>
             </div>
 
@@ -301,7 +301,7 @@ export function OrderDetailsModal({
                         <p className="text-xs text-neutral-500 mt-0.5">{h.note}</p>
                       )}
                       <p className="text-xs text-neutral-400 mt-0.5">
-                        {new Date(h.createdAt).toLocaleString()}
+                        {formatDateTime(h.createdAt)}
                       </p>
                     </div>
                   </div>

@@ -80,5 +80,5 @@ export function formatRelativeTime(dateString: string, now = Date.now()): string
   if (hours < 24) return `${hours}h`;
   const days = Math.floor(hours / 24);
   if (days < 7) return `${days}d`;
-  return new Date(time).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+  return new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", timeZone: "Africa/Lagos" }).format(new Date(time));
 }

@@ -357,11 +357,11 @@ export default function AccountSettingPage() {
                   className="space-y-4"
                 >
                   <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                    <FormInput name="firstName" label="First Name" placeholder="e.g. Hugo" />
-                    <FormInput name="lastName" label="Last Name" placeholder="e.g. Doe" />
+                    <FormInput name="firstName" autoComplete="given-name" label="First Name" placeholder="e.g. Hugo" />
+                    <FormInput name="lastName" autoComplete="family-name" label="Last Name" placeholder="e.g. Doe" />
                   </div>
                   <FormInput name="email" label="Email Address" type="email" placeholder="name@domain.com" />
-                  <FormInput name="phone" label="Primary Phone Number" placeholder="+2349064786655" />
+                  <FormInput name="phone" autoComplete="tel" label="Primary Phone Number" placeholder="+2349064786655" />
 
                   <div className="pt-2">
                     <Button

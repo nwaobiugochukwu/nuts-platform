@@ -15,7 +15,7 @@ COPY tsconfig.base.json tsconfig.node.json tsconfig.web.json ./
 COPY scripts/postinstall.js ./scripts/postinstall.js
 
 # 2. Install workspace dependencies
-RUN npm ci
+RUN --mount=type=cache,target=/root/.npm npm ci --fetch-retries=5 --fetch-retry-mintimeout=20000 --fetch-retry-maxtimeout=120000 --fetch-timeout=300000
 
 # 3. Copy source files
 COPY packages ./packages
@@ -50,7 +50,7 @@ COPY apps/web/package.json ./apps/web/
 COPY tsconfig.base.json tsconfig.node.json tsconfig.web.json ./
 COPY scripts/postinstall.js ./scripts/postinstall.js
 
-RUN npm ci
+RUN --mount=type=cache,target=/root/.npm npm ci --fetch-retries=5 --fetch-retry-mintimeout=20000 --fetch-retry-maxtimeout=120000 --fetch-timeout=300000
 
 COPY packages ./packages
 COPY apps/web ./apps/web

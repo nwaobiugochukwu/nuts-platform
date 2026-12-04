@@ -239,11 +239,13 @@ export default function VendorSettingPage() {
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                         <FormInput
                           name="firstName"
+                          autoComplete="given-name"
                           label="Contact First Name"
                           placeholder="First name"
                         />
                         <FormInput
                           name="lastName"
+                          autoComplete="family-name"
                           label="Contact Last Name"
                           placeholder="Last name"
                         />

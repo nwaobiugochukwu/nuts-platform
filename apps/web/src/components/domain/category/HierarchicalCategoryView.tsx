@@ -7,21 +7,24 @@ import { ProductCard } from "@/components/domain/product/ProductCard";
 import { ProductDetailView } from "@/components/domain/product/ProductDetailView";
 import { ProductGridSkeleton } from "@/components/domain/product/ProductGridSkeleton";
 import { CategoryFilterDrawer } from "@/components/domain/category/CategoryFilterDrawer";
-import { useQuery } from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { productService } from "@/api";
 import type { CategoryResponseDto } from "@/api/dto/category";
 import type { ProductCardDto, PublicProductResponseDto } from "@/api/dto/product";
 import type { CategoryProductPreview } from "@/api/services/product";
+import type { CursorPaginationMeta } from "@/api/core/types";
 import type { ProductReviewsMetaDto, ReviewResponseDto } from "@/api/dto/review";
 import {
   ChevronRight,
   Home,
+  Loader2,
   Search,
   SlidersHorizontal,
 } from "lucide-react";
 import { getNodeChildren, resolveCategoryPath } from "@/lib/category-tree";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import { useBatchProductDeals } from "@/hooks/use-product-deals";
+import { useLoadMoreOnScroll } from "@/hooks/use-load-more-on-scroll";
 import { analyticsEventService } from "@/api/services/analytics";
 import { createRecommendationRequestId, getRecommendationSessionId } from "@/lib/recommendation-session";
 import { useAuthStore } from "@/zustand/auth";
@@ -31,7 +34,7 @@ export interface HierarchicalCategoryViewProps {
   initialCategories: CategoryResponseDto[];
   initialCategoryNode?: CategoryResponseDto | null;
   initialProducts: ProductCardDto[];
-  initialProductMeta?: { totalItems?: number; total?: number; totalPages?: number } | null;
+  initialProductMeta?: { nextCursor?: string | null; hasNextPage?: boolean } | null;
   initialTopPicks?: ProductCardDto[];
   initialCategoryPreviews?: Record<string, CategoryProductPreview>;
   initialProduct?: PublicProductResponseDto | null;
@@ -98,7 +101,7 @@ function CategoryCatalogContent({
   categories: CategoryResponseDto[];
   categoryNode?: CategoryResponseDto | null;
   initialProducts: ProductCardDto[];
-  initialProductMeta?: { totalItems?: number; total?: number; totalPages?: number } | null;
+  initialProductMeta?: { nextCursor?: string | null; hasNextPage?: boolean } | null;
   initialTopPicks: ProductCardDto[];
   initialCategoryPreviews: Record<string, CategoryProductPreview>;
   initialFilters?: {
@@ -116,7 +119,6 @@ function CategoryCatalogContent({
   const [maxPrice, setMaxPrice] = useState(initialFilters?.maxPrice || "");
   const [inStock, setInStock] = useState(Boolean(initialFilters?.inStock));
   const [isFilterDrawerOpen, setIsFilterDrawerOpen] = useState(false);
-  const [page, setPage] = useState(1);
   const [activeSubcategorySlug, setActiveSubcategorySlug] = useState<string | null>(null);
 
   // Compute category ancestry and direct child categories
@@ -249,7 +251,9 @@ function CategoryCatalogContent({
     maxPrice === (initialFilters?.maxPrice || "") &&
     inStock === Boolean(initialFilters?.inStock);
 
-  const productQuery = useQuery({
+  // Subcategory products are paged by cursor: each response says where the next page starts, so
+  // the list stays correct when products are added or removed while someone is browsing.
+  const productQuery = useInfiniteQuery({
     queryKey: [
       "category-products",
       activeCategory?.id || slugs.join("/"),
@@ -258,11 +262,11 @@ function CategoryCatalogContent({
       minPrice,
       maxPrice,
       inStock,
-      page,
     ],
-    queryFn: async ({ signal }) => {
-      if (!activeCategory?.id) return { items: [], totalItems: 0, totalPages: 1 };
-      const res = await productService.getCards(
+    initialPageParam: undefined as string | undefined,
+    queryFn: async ({ pageParam, signal }) => {
+      if (!activeCategory?.id) return { items: [] as ProductCardDto[], nextCursor: null as string | null };
+      const res = await productService.getDiscovery(
         {
           categoryId: activeCategory.id,
           search: search || undefined,
@@ -270,26 +274,37 @@ function CategoryCatalogContent({
           minPrice: Number.isFinite(minPriceNum) ? minPriceNum : undefined,
           maxPrice: Number.isFinite(maxPriceNum) ? maxPriceNum : undefined,
           inStock: inStock || undefined,
-          page,
+          cursor: pageParam,
           limit: 24,
         },
         signal,
       );
+      const meta = res.meta as CursorPaginationMeta | undefined;
       return {
         items: res.data ?? [],
-        totalItems: Number(res.meta?.totalItems ?? res.meta?.total ?? 0),
-        totalPages: Math.max(1, Number(res.meta?.totalPages ?? 1)),
+        nextCursor: meta?.hasNextPage ? (meta.nextCursor ?? null) : null,
       };
     },
+    getNextPageParam: (lastPage) => lastPage.nextCursor ?? undefined,
     enabled: Boolean(activeCategory?.id && !isRootCategory),
-    initialData: page === 1 && initialPageMatchesFilters
+    initialData: initialPageMatchesFilters
       ? {
-          items: initialProducts,
-          totalItems: Number(initialProductMeta?.totalItems ?? initialProductMeta?.total ?? initialProducts.length),
-          totalPages: Math.max(1, Number(initialProductMeta?.totalPages ?? 1)),
+          pages: [
+            {
+              items: initialProducts,
+              nextCursor: initialProductMeta?.hasNextPage ? (initialProductMeta.nextCursor ?? null) : null,
+            },
+          ],
+          pageParams: [undefined],
         }
       : undefined,
     staleTime: 1000 * 60 * 3,
+  });
+
+  const loadMoreRef = useLoadMoreOnScroll({
+    hasNextPage: productQuery.hasNextPage,
+    isFetchingNextPage: productQuery.isFetchingNextPage,
+    fetchNextPage: productQuery.fetchNextPage,
   });
 
   const topPicksQuery = useQuery({
@@ -314,7 +329,10 @@ function CategoryCatalogContent({
     staleTime: 1000 * 60 * 3,
   });
 
-  const products = productQuery.data?.items ?? initialProducts;
+  const products = useMemo(
+    () => productQuery.data?.pages.flatMap((page) => page.items) ?? initialProducts,
+    [productQuery.data, initialProducts],
+  );
   const dealProductIds = useMemo(
     () =>
       (isRootCategory ? topPicksQuery.data ?? [] : products).map(
@@ -522,12 +540,18 @@ function CategoryCatalogContent({
                     />
                   ))}
                 </div>
-                <div className="mt-8 flex items-center justify-between text-sm text-muted-foreground">
-                  <span>Page {page} of {productQuery.data?.totalPages ?? 1}</span>
-                  <div className="flex gap-2">
-                    <button type="button" onClick={() => setPage((current) => Math.max(1, current - 1))} disabled={page <= 1 || productQuery.isFetching} className="rounded-lg border border-border px-3 py-2 disabled:opacity-40">Previous</button>
-                    <button type="button" onClick={() => setPage((current) => Math.min(productQuery.data?.totalPages ?? current, current + 1))} disabled={page >= (productQuery.data?.totalPages ?? 1) || productQuery.isFetching} className="rounded-lg border border-border px-3 py-2 disabled:opacity-40">Next</button>
-                  </div>
+                {/* Marker for the auto-load: the next page starts loading before the reader reaches it. */}
+                <div ref={loadMoreRef} className="flex min-h-[4rem] items-center justify-center py-8">
+                  {productQuery.isFetchingNextPage ? (
+                    <div className="flex animate-pulse items-center gap-2 text-xs font-medium text-muted-foreground sm:text-sm">
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      <span>Loading products…</span>
+                    </div>
+                  ) : productQuery.hasNextPage ? (
+                    <div className="h-6" aria-hidden="true" />
+                  ) : (
+                    <p className="text-xs text-muted-foreground">All products loaded</p>
+                  )}
                 </div>
               </>
             )}
@@ -540,30 +564,24 @@ function CategoryCatalogContent({
         minPrice={minPrice}
         maxPrice={maxPrice}
         onMinPriceChange={(value) => {
-          setPage(1);
           setMinPrice(value);
         }}
         onMaxPriceChange={(value) => {
-          setPage(1);
           setMaxPrice(value);
         }}
         inStock={inStock}
         onInStockChange={(value) => {
-          setPage(1);
           setInStock(value);
         }}
         sortBy={sortBy}
         onSortByChange={(value) => {
-          setPage(1);
           setSortBy(value);
         }}
         searchValue={searchInput}
         onSearchChange={(value) => {
-          setPage(1);
           setSearchInput(value);
         }}
         onReset={() => {
-          setPage(1);
           setMinPrice("");
           setMaxPrice("");
           setInStock(false);
@@ -599,20 +617,20 @@ function CategoryPreviewSection({
   const query = useQuery({
     queryKey: ["category-preview", category.id, search, sortBy, minPrice, maxPrice, inStock],
     queryFn: async ({ signal }) => {
-      const response = await productService.getCards({
+      const response = await productService.getDiscovery({
         categoryId: category.id,
         search: search || undefined,
         sort: sortBy,
         minPrice,
         maxPrice,
         inStock: inStock || undefined,
-        page: 1,
         limit: 12,
       }, signal);
+      const meta = response.meta as CursorPaginationMeta | undefined;
       return {
         items: response.data ?? [],
-        totalItems: Number(response.meta?.totalItems ?? response.meta?.total ?? 0),
-        totalPages: Math.max(1, Number(response.meta?.totalPages ?? 1)),
+        nextCursor: meta?.nextCursor ?? null,
+        hasNextPage: Boolean(meta?.hasNextPage),
       };
     },
     enabled: true,

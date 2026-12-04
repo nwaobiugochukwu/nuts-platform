@@ -299,6 +299,7 @@ function CheckoutPanel({ total, discountCodes, discountPreview }: { total: numbe
               <Input
                 id="shipping-full-name"
                 name="fullName"
+                autoComplete="shipping name"
                 aria-label="Full name"
                 placeholder="Full name"
                 value={alternative.fullName}
@@ -307,6 +308,7 @@ function CheckoutPanel({ total, discountCodes, discountPreview }: { total: numbe
               <Input
                 id="shipping-phone"
                 name="phone"
+                autoComplete="shipping tel"
                 aria-label="Phone number"
                 placeholder="Phone number (e.g. +2349064786655)"
                 value={alternative.phone}
@@ -315,6 +317,7 @@ function CheckoutPanel({ total, discountCodes, discountPreview }: { total: numbe
               <Input
                 id="shipping-street"
                 name="street"
+                autoComplete="shipping street-address"
                 aria-label="Street address"
                 placeholder="Street address"
                 value={alternative.street}
@@ -324,6 +327,7 @@ function CheckoutPanel({ total, discountCodes, discountPreview }: { total: numbe
                 <Input
                   id="shipping-city"
                   name="city"
+                  autoComplete="shipping address-level2"
                   aria-label="City"
                   placeholder="City"
                   value={alternative.city}
@@ -332,6 +336,7 @@ function CheckoutPanel({ total, discountCodes, discountPreview }: { total: numbe
                 <Input
                   id="shipping-state"
                   name="state"
+                  autoComplete="shipping address-level1"
                   aria-label="State"
                   placeholder="State"
                   value={alternative.state}
@@ -341,6 +346,7 @@ function CheckoutPanel({ total, discountCodes, discountPreview }: { total: numbe
               <Input
                 id="shipping-country"
                 name="country"
+                autoComplete="shipping country-name"
                 aria-label="Country"
                 placeholder="Country"
                 value={alternative.country}
@@ -571,6 +577,7 @@ export function ShoppingDrawer() {
                           <button
                             type="button"
                             className="font-semibold text-muted-foreground hover:text-destructive"
+                            aria-label={`Remove voucher ${d.code}`}
                             onClick={() => {
                               void release(d.code);
                               toast.info(`Voucher ${d.code} removed`);

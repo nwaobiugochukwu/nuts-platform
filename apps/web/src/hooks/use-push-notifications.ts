@@ -269,6 +269,29 @@ export function usePushNotifications() {
     [isSupported, isAuthenticated, activeRole, user, setIsLoading, setPermission, setIsSubscribed],
   );
 
+  /**
+   * Asks only for the browser's notification permission, with no push registration. Where
+   * background push cannot work (Brave with Google push off) this still lets NUTS show system
+   * alerts while it is open, which is what the live notification stream uses. Must be called from
+   * a click so the browser will show its dialog.
+   */
+  const allowInPageNotifications = useCallback(async () => {
+    if (typeof window === "undefined" || !("Notification" in window)) return false;
+    try {
+      localStorage.removeItem(PUSH_DISABLED_KEY);
+    } catch {
+      // ignore
+    }
+    const result = Notification.permission === "default" ? await Notification.requestPermission() : Notification.permission;
+    setPermission(result);
+    if (result === "denied") {
+      toast.error("Notifications are blocked. Allow them from the lock icon in the address bar.");
+    } else if (result === "granted") {
+      toast.success("You will get alerts while NUTS is open.");
+    }
+    return result === "granted";
+  }, [setPermission]);
+
   const unsubscribe = useCallback(async () => {
     if (!isSupported || !isAuthenticated || typeof window === "undefined") return false;
 
@@ -467,6 +490,7 @@ export function usePushNotifications() {
     permission,
     isLoading,
     subscribe,
+    allowInPageNotifications,
     unsubscribe,
     sendTestPush,
   };

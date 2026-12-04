@@ -2,6 +2,7 @@
 
 import type { CartMetadataDto } from "@/api/dto/cart";
 import type { UserResponseDto } from "@/api/dto/user";
+import Link from "@/components/navigation/AppLink";
 import { CheckoutFlow } from "@/components/domain/cart/CheckoutFlow";
 import { Button } from "@/components/ui/button";
 import { Card,CardContent,CardFooter } from "@/components/ui/card";
@@ -38,9 +39,8 @@ export function CartSummary({
       </CardContent>
       <CardFooter className="flex-col gap-2">
         {itemCount > 0 && <CheckoutFlow user={user} />}
-        <Button variant="outline" className="w-full">
-          {/* clear handled in CartItemList; this is a spacer */}
-          Continue Shopping
+        <Button asChild variant="outline" className="w-full">
+          <Link href="/discover">Continue Shopping</Link>
         </Button>
       </CardFooter>
     </Card>

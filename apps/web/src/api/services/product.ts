@@ -10,10 +10,11 @@ VendorProductResponseDto,
 import type { VendorVariantResponseDto } from "@/api/dto/variant";
 import type { CursorPaginationMeta } from "@/api/core/types";
 
+/** The first page of a subcategory, with the cursor to keep paging it through `/discover`. */
 export interface CategoryProductPreview {
   items: ProductCardDto[];
-  totalItems: number;
-  totalPages: number;
+  nextCursor: string | null;
+  hasNextPage: boolean;
 }
 
 export interface ProductQueryParams {

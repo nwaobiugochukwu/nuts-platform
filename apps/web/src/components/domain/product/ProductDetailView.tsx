@@ -1,7 +1,6 @@
 "use client";
 
-import { RemoteImage } from "@/components/ui/RemoteImage";
-import { analyticsEventService, productService, recommendationService } from "@/api";
+import { productService } from "@/api";
 import type { RecommendationAttribution } from "@/api/services/analytics";
 import type { AddedFromType } from "@/api/dto/cart";
 import type { CategoryResponseDto } from "@/api/dto/category";
@@ -11,39 +10,28 @@ import type {
 } from "@/api/dto/product";
 import type { ProductReviewsMetaDto, ReviewResponseDto } from "@/api/dto/review";
 import { CustomerLayout } from "@/components/layout/CustomerLayout";
-import { RecommendationProductCard } from "@/components/domain/product/RecommendationProductCard";
 import { ProductReviews } from "@/components/domain/review/ProductReviews";
+import { useTrackProductView } from "@/hooks/use-track-product-view";
+import { ProductAccordions } from "@/components/domain/product/detail/ProductAccordions";
+import { ProductBreadcrumbs } from "@/components/domain/product/detail/ProductBreadcrumbs";
+import { ProductGallery } from "@/components/domain/product/detail/ProductGallery";
+import { ProductVariantSelector } from "@/components/domain/product/detail/ProductVariantSelector";
+import { RelatedProductsShelf } from "@/components/domain/product/detail/RelatedProductsShelf";
 import { ProductVoucherDock } from "@/components/domain/product/ProductVoucherDock";
 import { Button } from "@/components/ui/button";
 import { useCart } from "@/hooks/use-cart";
 import { useWishlist } from "@/hooks/use-wishlist";
-import { useBatchProductDeals } from "@/hooks/use-product-deals";
 import { findCategoryBreadcrumbs } from "@/lib/category-tree";
 import { queryKey } from "@/lib/query-key";
 import { getApiErrorMessage } from "@/lib/api-error";
-import { createRecommendationRequestId, getRecommendationSessionId, getRecommendationVisitorId } from "@/lib/recommendation-session";
 import { clearRecommendationAttribution, readRecommendationAttribution } from "@/lib/recommendation-attribution";
 import { formatPrice } from "@/lib/util";
 import { usePublicCategories } from "@/hooks/use-public-categories";
-import { useRecommendationSessionId } from "@/hooks/use-recommendation-session";
 import { useAuthStore } from "@/zustand/auth";
 import { useQuery } from "@tanstack/react-query";
-import {
-ChevronDown,
-ChevronRight,
-ChevronUp,
-Heart,
-LayoutDashboard,
-Minus,
-Plus,
-Share2,
-Shield,
-ShoppingBag,
-Star,
-Truck
-} from "lucide-react";
+import { Heart, LayoutDashboard, Minus, Plus, Share2, Shield, Star, Truck } from "lucide-react";
 import Link from "@/components/navigation/AppLink";
-import { useEffect,useMemo,useRef,useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 
@@ -92,20 +80,11 @@ export function ProductDetailView({
   const { addItem: addToCart } = useCart();
 
   const [selectedImageIndex, setSelectedImageIndex] = useState(0);
-  const recommendationSessionId = useRecommendationSessionId();
-  const [relatedRequestId, setRelatedRequestId] = useState("");
   const [recommendationContext, setRecommendationContext] = useState<RecommendationAttribution>();
   const [selectedOptions, setSelectedOptions] = useState<Record<string, string>>({});
   const [quantity, setQuantity] = useState(1);
-  const trackedProductViewRef = useRef<{
-    productId: string;
-    eventId: string;
-    status: "idle" | "pending" | "failed" | "accepted";
-  } | null>(null);
 
   // Accordion state (default closed per user requirement)
-  const [aboutVendorOpen, setAboutVendorOpen] = useState(false);
-  const [productDetailsOpen, setProductDetailsOpen] = useState(false);
 
   const { data: product, isLoading } = useQuery({
     queryKey: queryKey.product.detail(slug),
@@ -118,24 +97,6 @@ export function ProductDetailView({
     enabled: !!slug,
   });
 
-  const relatedProductsQuery = useQuery({
-    queryKey: queryKey.product.related(product?.id ?? ""),
-    queryFn: async () => product
-      ? (await recommendationService.related(product.id)).data
-      : [],
-    enabled: Boolean(product?.id),
-    staleTime: 1000 * 60 * 5,
-  });
-  const relatedProducts = useMemo(
-    () => relatedProductsQuery.data ?? [],
-    [relatedProductsQuery.data],
-  );
-  const relatedProductIds = useMemo(
-    () => relatedProducts.map(({ id }) => id),
-    [relatedProducts],
-  );
-  const { data: relatedDealsMap } = useBatchProductDeals(relatedProductIds);
-
   useEffect(() => {
     let cancelled = false;
     const nextContext = product?.id
@@ -143,7 +104,6 @@ export function ProductDetailView({
       : undefined;
     queueMicrotask(() => {
       if (cancelled) return;
-      setRelatedRequestId(createRecommendationRequestId());
       setRecommendationContext(nextContext);
     });
 
@@ -152,50 +112,13 @@ export function ProductDetailView({
     };
   }, [product?.id]);
 
-  useEffect(() => {
-    if (!product?.id || !isAuthInitialized) return;
-    let trackedView = trackedProductViewRef.current;
-    if (!trackedView || trackedView.productId !== product.id) {
-      trackedView = {
-        productId: product.id,
-        eventId: createRecommendationRequestId(),
-        status: "idle",
-      };
-      trackedProductViewRef.current = trackedView;
-    }
-    if (!trackedView.eventId || trackedView.status === "pending" || trackedView.status === "accepted") return;
-
-    const visitorId = getRecommendationVisitorId();
-    const sessionId = getRecommendationSessionId();
-    if (!sessionId) return;
-
-    trackedView.status = "pending";
-    const productId = product.id;
-    const eventId = trackedView.eventId;
-    void (async () => {
-      for (let attempt = 0; attempt < 3; attempt += 1) {
-        try {
-          await analyticsEventService.trackProductView(
-            productId,
-            eventId,
-            sessionId,
-            isAuthenticated && canPurchase,
-            visitorId,
-          );
-          trackedView.status = "accepted";
-          // Recommendation shelves are refreshed centrally by
-          // analyticsEventService.trackProductView once the view is accepted.
-          return;
-        } catch {
-          if (attempt === 2) {
-            trackedView.status = "failed";
-            return;
-          }
-          await new Promise((resolve) => setTimeout(resolve, 500 * 2 ** attempt));
-        }
-      }
-    })();
-  }, [product?.id, isAuthInitialized, isAuthenticated, canPurchase, userId]);
+  useTrackProductView({
+    productId: product?.id,
+    isAuthInitialized,
+    isAuthenticated,
+    canPurchase,
+    userId,
+  });
 
   const getVariantLabel = (v?: PublicVariantSummaryDto | null) => {
     if (!v) return "";
@@ -505,110 +428,18 @@ export function ProductDetailView({
   const content = (
     <div className="mx-auto max-w-7xl px-3 py-4 pb-28 sm:px-6 sm:py-8 sm:pb-12 lg:px-8">
       {/* Dynamic Breadcrumb Trail */}
-      <nav
-        className="mb-4 flex flex-wrap items-center gap-1.5 text-xs sm:mb-8 sm:gap-2.5 sm:text-base"
-        aria-label="Breadcrumb"
-      >
-        <Link
-          href="/"
-          className="text-muted-foreground hover:text-foreground transition-colors font-medium hover:underline underline-offset-4"
-        >
-          Home
-        </Link>
-
-        {effectiveBreadcrumbs && effectiveBreadcrumbs.length > 0 ? (
-          effectiveBreadcrumbs.map((crumb, idx) => (
-            <span key={crumb.href || idx} className="flex items-center gap-2 sm:gap-2.5">
-              <ChevronRight className="h-4 w-4 shrink-0 text-neutral-400 dark:text-neutral-500" />
-              <Link
-                href={crumb.href}
-                className="text-muted-foreground hover:text-foreground transition-colors font-medium hover:underline underline-offset-4"
-              >
-                {crumb.name}
-              </Link>
-            </span>
-          ))
-        ) : null}
-
-        <span className="flex items-center gap-2 sm:gap-2.5">
-          <ChevronRight className="h-4 w-4 shrink-0 text-neutral-400 dark:text-neutral-500" />
-          <span className="text-foreground font-bold line-clamp-1 max-w-xs sm:max-w-md">
-            {p.name}
-          </span>
-        </span>
-      </nav>
-
+      <ProductBreadcrumbs crumbs={effectiveBreadcrumbs} productName={p.name} />
       {/* ─── Main Product Details Grid (Screenshot 6 Layout) ─── */}
       <div className="grid grid-cols-1 gap-6 sm:gap-10 lg:grid-cols-2 lg:gap-16">
         {/* Left Column: Image Viewport & Thumbnails */}
-        <div className="flex flex-col gap-3 sm:gap-4">
-          <div className="relative aspect-square w-full max-h-[500px] overflow-hidden rounded-2xl bg-neutral-50 dark:bg-neutral-900/40 border border-border/40 flex items-center justify-center">
-            {activeImage ? (
-              <RemoteImage
-                src={activeImage}
-                alt={p.name}
-                className="h-full w-full object-contain p-2 sm:p-4 md:p-6 transition-all duration-300"
-                priority
-                loading="eager"
-              />
-            ) : (
-              <div className="flex h-full w-full items-center justify-center text-muted-foreground/30">
-                <ShoppingBag className="h-20 w-20 stroke-[1.2]" />
-              </div>
-            )}
-
-            {/* Floating Next Image Arrow */}
-            {images.length > 1 && (
-              <button
-                type="button"
-                onClick={nextImage}
-                aria-label="Next image"
-                className="absolute right-2 sm:right-4 top-1/2 -translate-y-1/2 flex h-9 w-9 sm:h-10 sm:w-10 items-center justify-center rounded-full bg-white/90 dark:bg-neutral-800/90 text-neutral-800 dark:text-neutral-100 dark:border dark:border-neutral-700/60 shadow-md backdrop-blur-xs hover:scale-105 active:scale-95 transition-all"
-              >
-                <ChevronRight className="h-5 w-5" />
-              </button>
-            )}
-
-          </div>
-
-          {/* Thumbnail Strip with Active Line Indicator */}
-          {images.length > 1 && (
-            <div className="flex items-center gap-2 sm:gap-3 overflow-x-auto pb-2 scrollbar-none [scrollbar-width:none]">
-              {images.map((img, idx) => {
-                const isActive = selectedImageIndex === idx;
-                return (
-                  <div key={idx} className="flex flex-col items-center gap-1.5 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => setSelectedImageIndex(idx)}
-                      aria-label={`View image ${idx + 1}`}
-                      className={`relative h-14 w-14 sm:h-20 sm:w-20 overflow-hidden rounded-lg sm:rounded-xl p-1 border transition-all ${
-                        isActive
-                          ? "border-black dark:border-white shadow-xs"
-                          : "border-border/60 opacity-60 hover:opacity-100"
-                      }`}
-                    >
-                      <RemoteImage
-                        src={img}
-                        alt={`${p.name} view ${idx + 1}`}
-                        className="h-full w-full object-contain"
-                      />
-                    </button>
-                    {/* Active line indicator under thumbnail */}
-                    <div
-                      className={`h-0.5 sm:h-1 rounded-full transition-all duration-200 ${
-                        isActive
-                          ? "w-6 sm:w-10 bg-black dark:bg-white"
-                          : "w-0 bg-transparent"
-                      }`}
-                    />
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </div>
-
+        <ProductGallery
+          images={images}
+          activeImage={activeImage}
+          selectedImageIndex={selectedImageIndex}
+          onSelectImage={setSelectedImageIndex}
+          onNextImage={nextImage}
+          productName={p.name}
+        />
         {/* Right Column: Title, Actions, Price, Accordions (Screenshot 6) */}
         <div className="flex flex-col">
           {/* Header: Title & Action Icons */}
@@ -714,56 +545,16 @@ export function ProductDetailView({
           </div>
 
           {/* Interactive Deals & Voucher Dock */}
-          <ProductVoucherDock productId={p.id} currentPrice={basePrice} />
+          <ProductVoucherDock productId={p.id} />
 
           {/* Variants Selector (if applicable) */}
-          {variantOptionGroups.length > 0 && (
-            <div className="mt-5 space-y-4 sm:mt-7 sm:space-y-5">
-              {variantOptionGroups.map(({ name, values }) => (
-                <fieldset key={name} className="space-y-2">
-                  <legend className="text-xs sm:text-sm font-semibold text-foreground">
-                    {name}: <span className="font-normal text-muted-foreground">{effectiveSelectedOptions[name] ?? "Choose an option"}</span>
-                  </legend>
-                  <div className="flex flex-wrap gap-2">
-                    {values.map((value) => {
-                      const isSelected = effectiveSelectedOptions[name] === value;
-                      const isAvailable = variants.some((v) =>
-                        v.options?.some((opt) => opt.name === name && opt.value === value)
-                      );
-                      const hasStock = variants.some((v) =>
-                        v.inStock &&
-                        v.stock > 0 &&
-                        v.options?.some((opt) => opt.name === name && opt.value === value)
-                      );
-                      return (
-                        <button
-                          key={`${name}:${value}`}
-                          type="button"
-                          aria-pressed={isSelected}
-                          disabled={!isAvailable}
-                          onClick={() => handleSelectOption(name, value)}
-                          className={`rounded-lg sm:rounded-xl border px-3 py-1.5 sm:px-4 sm:py-2 text-xs sm:text-sm font-medium transition-all disabled:cursor-not-allowed disabled:opacity-40 ${
-                            isSelected
-                              ? "border-primary bg-primary text-primary-foreground shadow-xs font-semibold"
-                              : "border-border bg-card text-foreground hover:border-foreground/40"
-                          } ${!hasStock && !isSelected ? "opacity-60" : ""}`}
-                        >
-                          <span className="capitalize">{value}</span>
-                          {!hasStock && (
-                            <span className="ml-1 text-[10px] sm:text-[11px] font-normal opacity-70">(Out of stock)</span>
-                          )}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </fieldset>
-              ))}
-              {Object.keys(effectiveSelectedOptions).length === variantOptionGroups.length && !selectedVariant && (
-                <p className="text-xs sm:text-sm text-muted-foreground">This option combination is unavailable.</p>
-              )}
-            </div>
-          )}
-
+          <ProductVariantSelector
+            optionGroups={variantOptionGroups}
+            selectedOptions={effectiveSelectedOptions}
+            variants={variants}
+            selectedVariant={selectedVariant}
+            onSelectOption={handleSelectOption}
+          />
           {/* Quantity Stepper & Add to Cart Row or Merchant Preview Mode */}
           {isMerchantOrAdmin ? (
             <div className="mt-6 sm:mt-8 rounded-2xl border border-border bg-secondary/50 p-4">
@@ -835,62 +626,11 @@ export function ProductDetailView({
           )}
 
           {/* ─── Expandable Accordions (Screenshot 6) ─── */}
-          <div className="mt-8 sm:mt-10 divide-y divide-border/60 border-t border-border/60">
-            {/* About the vendor Accordion */}
-            <div className="py-4 sm:py-5">
-              <button
-                type="button"
-                onClick={() => setAboutVendorOpen((prev) => !prev)}
-                className="flex w-full items-center justify-between text-left text-sm sm:text-base font-bold text-foreground transition-colors hover:text-muted-foreground"
-              >
-                <span>About the vendor</span>
-                {aboutVendorOpen ? (
-                  <ChevronUp className="h-4 w-4 sm:h-5 sm:w-5 text-muted-foreground" />
-                ) : (
-                  <ChevronDown className="h-4 w-4 sm:h-5 sm:w-5 text-muted-foreground" />
-                )}
-              </button>
-
-              {aboutVendorOpen && (
-                <div className="mt-3 text-xs sm:text-sm leading-relaxed text-muted-foreground animate-in fade-in-0 duration-200">
-                  <p>{vendorDescription || "No description provided by this vendor yet."}</p>
-                  {p.vendor?.storeSlug && (
-                    <Link
-                      href={`/vendor/${p.vendor.storeSlug}`}
-                      className="mt-2.5 inline-block font-semibold text-foreground underline underline-offset-4 hover:text-muted-foreground transition-colors"
-                    >
-                      Visit Vendor Store &rarr;
-                    </Link>
-                  )}
-                </div>
-              )}
-            </div>
-
-            {/* Product Details Accordion */}
-            <div className="py-4 sm:py-5">
-              <button
-                type="button"
-                onClick={() => setProductDetailsOpen((prev) => !prev)}
-                className="flex w-full items-center justify-between text-left text-sm sm:text-base font-bold text-foreground transition-colors hover:text-muted-foreground"
-              >
-                <span>Product Details</span>
-                {productDetailsOpen ? (
-                  <ChevronUp className="h-4 w-4 sm:h-5 sm:w-5 text-muted-foreground" />
-                ) : (
-                  <ChevronDown className="h-4 w-4 sm:h-5 sm:w-5 text-muted-foreground" />
-                )}
-              </button>
-
-              {productDetailsOpen && (
-                <div className="mt-3 text-xs sm:text-sm leading-relaxed text-muted-foreground whitespace-pre-line animate-in fade-in-0 duration-200">
-                  <p>
-                    {p.description ||
-                      "Handcrafted and curated with care by independent vendors."}
-                  </p>
-                </div>
-              )}
-            </div>
-          </div>
+          <ProductAccordions
+            vendorDescription={vendorDescription}
+            vendorSlug={p.vendor?.storeSlug}
+            description={p.description}
+          />
         </div>
       </div>
 
@@ -922,82 +662,7 @@ export function ProductDetailView({
           initialReviews={initialReviews}
         />
 
-        <section
-          className="mt-12 border-t border-border/60 pt-10 sm:mt-16 sm:pt-12"
-          aria-labelledby="related-products-heading"
-          aria-busy={relatedProductsQuery.isPending}
-        >
-          <div className="mb-6 flex items-end justify-between gap-4">
-            <div>
-              <p className="text-xs font-semibold uppercase tracking-[0.16em] text-muted-foreground">
-                Keep exploring
-              </p>
-              <h2
-                id="related-products-heading"
-                className="mt-1 text-2xl font-bold tracking-tight text-foreground sm:text-3xl"
-              >
-                You may also like
-              </h2>
-            </div>
-          </div>
-
-          {product?.id && relatedProductsQuery.isPending && (
-            <div
-              className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-5 lg:grid-cols-4"
-              role="status"
-            >
-              <span className="sr-only">Loading similar products</span>
-              {Array.from({ length: 4 }, (_, index) => (
-                <div key={index} className="animate-pulse">
-                  <div className="aspect-[3/4] rounded-2xl bg-muted" />
-                  <div className="mt-3 h-4 w-3/4 rounded bg-muted" />
-                  <div className="mt-2 h-4 w-1/3 rounded bg-muted" />
-                </div>
-              ))}
-            </div>
-          )}
-
-          {relatedProductsQuery.isError && (
-            <div className="rounded-xl border border-border bg-card px-4 py-5 text-center">
-              <p className="text-sm text-muted-foreground">
-                Similar products could not be loaded.
-              </p>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                className="mt-3"
-                onClick={() => void relatedProductsQuery.refetch()}
-              >
-                Try again
-              </Button>
-            </div>
-          )}
-
-          {relatedProductsQuery.isSuccess && relatedProducts.length > 0 && (
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-5 lg:grid-cols-4">
-              {relatedProducts.map((relatedProduct, position) => (
-                <RecommendationProductCard
-                  key={relatedProduct.id}
-                  product={relatedProduct}
-                  deal={relatedDealsMap?.[relatedProduct.id]?.bestDiscount ?? null}
-                  surface="PRODUCT_RELATED"
-                  requestId={relatedRequestId}
-                  sessionId={recommendationSessionId}
-                  position={position}
-                  size="default"
-                />
-              ))}
-            </div>
-          )}
-
-          {(relatedProductsQuery.isSuccess && relatedProducts.length === 0) ||
-          !product?.id ? (
-            <p className="rounded-xl border border-dashed border-border px-4 py-8 text-center text-sm text-muted-foreground">
-              No similar products are available right now.
-            </p>
-          ) : null}
-        </section>
+        <RelatedProductsShelf productId={product?.id} />
 
       </div>
   );

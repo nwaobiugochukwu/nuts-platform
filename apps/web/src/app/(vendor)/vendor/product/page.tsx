@@ -1,111 +1,29 @@
 "use client";
 
-import { RemoteImage } from "@/components/ui/RemoteImage";
 import { categoryService } from "@/api";
 import { vendorApi } from "@/api/core/client";
 import type { VendorVariantResponseDto } from "@/api/dto/variant";
 import { ManagementToolbar } from "@/components/data/ManagementToolbar";
-import { DataTable,type Column } from "@/components/data/DataTable";
-import { CategoryPicker } from "@/components/form/CategoryPicker";
-import { FormInput } from "@/components/form/FormInput";
-import { FormTextarea } from "@/components/form/FormTextarea";
-import { ImageUpload } from "@/components/form/ImageUpload";
+import { DataTable } from "@/components/data/DataTable";
 import { ConfirmDialog } from "@/components/modal/ConfirmDialog";
-import {
-ProductVariantBuilder,
-type ProductVariantItem,
-} from "@/components/domain/product/ProductVariantBuilder";
-import { Badge } from "@/components/ui/badge";
+import { type ProductVariantItem } from "@/components/domain/product/ProductVariantBuilder";
 import { Button } from "@/components/ui/button";
-import {
-Dialog,
-DialogContent,
-DialogFooter,
-DialogHeader,
-DialogTitle,
-} from "@/components/ui/dialog";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import { queryKey } from "@/lib/query-key";
 import { getApiErrorMessage } from "@/lib/api-error";
-import { formatPrice } from "@/lib/util";
 import { zodResolver } from "@/lib/zod-resolver";
-import { useMutation,useQuery,useQueryClient } from "@tanstack/react-query";
-import {
-Ban,
-Layers,
-Package,
-PackagePlus,
-Pencil,
-Plus,
-RotateCcw,
-Trash2
-} from "lucide-react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Plus } from "lucide-react";
 import { useMemo, useState } from "react";
 import { createIntentIds } from "@/lib/intent-id";
-import { FormProvider,useForm,useWatch } from "react-hook-form";
+import { useForm } from "react-hook-form";
 import { toast } from "sonner";
-import { z } from "zod";
 
-interface VendorProduct {
-  id: string;
-  name: string;
-  slug?: string;
-  sku: string;
-  price: number;
-  stock: number;
-  hasVariants?: boolean;
-  description?: string | null;
-  isActive: boolean;
-  createdAt: string;
-  category?: { id: string; name?: string; slug?: string; path?: string };
-  images?: Array<{ url?: string; publicId?: string }>;
-  imageUrl?: string | null;
-}
-
-const productSchema = z.object({
-  name: z.string().min(2, "Product name is required").max(200),
-  sku: z
-    .string()
-    .min(2, "SKU is required")
-    .max(100)
-    .regex(/^[A-Za-z0-9_-]+$/, "Letters, numbers, hyphens, and underscores only"),
-  price: z.coerce.number().min(0, "Price must be positive"),
-  stock: z.coerce.number().int().min(0, "Stock must be 0 or more").optional(),
-  hasVariants: z.boolean().default(false),
-  categoryId: z.string().min(1, "Choose a category"),
-  description: z.string().max(1500).optional().or(z.literal("")),
-  imageUrls: z.array(z.string()).max(6).optional(),
-});
-
-const stockSchema = z.object({
-  quantity: z
-    .coerce
-    .number()
-    .int("Use a whole number")
-    .refine((v) => v !== 0, "Adjustment cannot be 0"),
-  description: z.string().max(250).optional().or(z.literal("")),
-});
-
-type ProductFormData = z.infer<typeof productSchema>;
-type StockFormData = z.infer<typeof stockSchema>;
-
-const defaultProductValues: ProductFormData = {
-  name: "",
-  sku: "",
-  price: 0,
-  stock: 10,
-  hasVariants: false,
-  categoryId: "",
-  description: "",
-  imageUrls: [],
-};
-
-function productImages(product: VendorProduct) {
-  return (
-    product.images?.map((img) => img.url ?? img.publicId ?? "").filter(Boolean) ??
-    (product.imageUrl ? [product.imageUrl] : [])
-  );
-}
+import { StockAdjustmentDialog, VENDOR_STOCK_COPY } from "@/components/domain/product/StockAdjustmentDialog";
+import { stockSchema, type StockFormData } from "@/components/domain/product/stock-adjustment.model";
+import { VendorProductFormDialog } from "@/components/domain/product/vendor/VendorProductFormDialog";
+import { buildProductColumns } from "@/components/domain/product/vendor/vendor-product-columns";
+import { defaultProductValues, productImages, productSchema, type ProductFormData, type VendorProduct } from "@/components/domain/product/vendor/vendor-product.model";
 
 export default function DashboardProductPage() {
   const [open, setOpen] = useState(false);
@@ -156,7 +74,6 @@ export default function DashboardProductPage() {
     resolver: zodResolver(productSchema),
     defaultValues: defaultProductValues,
   });
-  const hasVariants = useWatch({ control: methods.control, name: "hasVariants" });
 
   const stockMethods = useForm<StockFormData>({
     resolver: zodResolver(stockSchema),
@@ -309,172 +226,12 @@ export default function DashboardProductPage() {
     setStockOpen(true);
   };
 
-  const columns: Column<VendorProduct>[] = [
-    {
-      key: "name",
-      header: "Product & Information",
-      render: (r) => {
-        const img = productImages(r)[0];
-        return (
-          <div className="flex items-center gap-3">
-            <div className="relative h-11 w-11 shrink-0 overflow-hidden rounded-xl border border-neutral-200 dark:border-neutral-800 bg-neutral-100 dark:bg-neutral-800 flex items-center justify-center">
-              {img ? (
-                <RemoteImage src={img} alt={r.name} className="h-full w-full object-cover" />
-              ) : (
-                <Package className="h-5 w-5 text-neutral-400" />
-              )}
-            </div>
-            <div className="flex flex-col min-w-0">
-              <span className="font-semibold text-neutral-900 dark:text-white truncate max-w-[200px] sm:max-w-xs">
-                {r.name}
-              </span>
-              <span className="text-xs font-mono text-neutral-400">
-                SKU: {r.sku}
-              </span>
-            </div>
-          </div>
-        );
-      },
-    },
-    {
-      key: "category",
-      header: "Category",
-      render: (r) =>
-        r.category?.name ? (
-          <div className="flex flex-col min-w-0">
-            <span className="text-xs font-semibold text-foreground">
-              {r.category.name}
-            </span>
-            {r.category.path && (
-              <span className="text-[10px] text-muted-foreground font-mono truncate max-w-[220px]" title={r.category.path.split("/").join(" › ")}>
-                {r.category.path.split("/").join(" › ")}
-              </span>
-            )}
-          </div>
-        ) : (
-          <span className="text-muted-foreground text-sm">—</span>
-        ),
-    },
-    {
-      key: "price",
-      header: "Price",
-      render: (r) => (
-        <span className="font-bold text-sm text-foreground">
-          {formatPrice(r.price)}
-        </span>
-      ),
-    },
-    {
-      key: "stock",
-      header: "Inventory Stock",
-      render: (r) => {
-        if (r.hasVariants) {
-          return (
-            <Badge variant="outline" className="text-xs font-semibold bg-primary/10 text-primary border-primary/20">
-              <Layers className="h-3 w-3 mr-1" />
-              {r.stock > 0 ? `${r.stock} in variants` : "Variants"}
-            </Badge>
-          );
-        }
-        const qty = r.stock ?? 0;
-        if (qty === 0) {
-          return (
-            <Badge variant="destructive" className="text-xs font-semibold">
-              Out of stock
-            </Badge>
-          );
-        }
-        if (qty <= 5) {
-          return (
-            <Badge variant="muted" className="text-xs font-semibold text-amber-600 dark:text-amber-400 border-amber-500/30">
-              Low: {qty}
-            </Badge>
-          );
-        }
-        return (
-          <span className="text-sm font-semibold text-foreground">
-            {qty} units
-          </span>
-        );
-      },
-    },
-    {
-      key: "isActive",
-      header: "Status",
-      render: (r) =>
-        r.isActive ? (
-          <Badge variant="success" className="text-xs font-semibold">
-            Active
-          </Badge>
-        ) : (
-          <Badge variant="muted" className="text-xs font-semibold">
-            Inactive
-          </Badge>
-        ),
-    },
-    {
-      key: "createdAt",
-      header: "Created",
-      render: (r) => (
-        <span className="text-sm text-muted-foreground">
-          {r.createdAt ? new Date(r.createdAt).toLocaleDateString() : "-"}
-        </span>
-      ),
-    },
-    {
-      key: "id",
-      header: "Actions",
-      render: (r) => (
-        <div className="flex items-center gap-1">
-          <Button
-            variant="ghost"
-            size="sm"
-            title="Edit product"
-            onClick={() => openEdit(r)}
-            className="h-8 w-8 p-0 rounded-lg"
-          >
-            <Pencil className="h-3.5 w-3.5" />
-          </Button>
-
-          <Button
-            variant="ghost"
-            size="sm"
-            title="Adjust stock quantity"
-            onClick={() => openStock(r)}
-            className="h-8 w-8 p-0 rounded-lg text-indigo-500 hover:text-indigo-600"
-          >
-            <PackagePlus className="h-3.5 w-3.5" />
-          </Button>
-
-          <Button
-            variant="ghost"
-            size="sm"
-            title={r.isActive ? "Deactivate product" : "Activate product"}
-            className={`h-8 w-8 p-0 rounded-lg ${
-              r.isActive
-                ? "text-amber-500 hover:text-amber-600"
-                : "text-emerald-500 hover:text-emerald-600"
-            }`}
-            onClick={() => setToggleActiveTarget(r)}
-          >
-            {r.isActive ? <Ban className="h-3.5 w-3.5" /> : <RotateCcw className="h-3.5 w-3.5" />}
-          </Button>
-
-          <Button
-            variant="ghost"
-            size="sm"
-            className="h-8 w-8 p-0 rounded-lg text-rose-500 hover:bg-rose-500/10 hover:text-rose-600"
-            title="Delete product"
-            onClick={() => setDeleteTarget(r)}
-          >
-            <Trash2 className="h-3.5 w-3.5" />
-          </Button>
-        </div>
-      ),
-    },
-  ];
-
-  const isEditing = Boolean(editingProduct);
+  const columns = buildProductColumns({
+    onEdit: openEdit,
+    onStock: openStock,
+    onToggleActive: setToggleActiveTarget,
+    onDelete: setDeleteTarget,
+  });
 
   return (
     <div className="space-y-6">
@@ -529,218 +286,30 @@ export default function DashboardProductPage() {
         }
       />
 
-      {/* CREATE / EDIT PRODUCT MODAL */}
-      <Dialog
+      <VendorProductFormDialog
         open={open}
-        onOpenChange={(next) => {
-          setOpen(next);
-          if (!next) setEditingProduct(null);
-        }}
-      >
-        <DialogContent className="max-w-2xl max-h-[90dvh] overflow-y-auto rounded-3xl p-6 sm:p-8">
-          <DialogHeader>
-            <DialogTitle className="text-lg font-bold">
-              {isEditing ? `Edit: ${editingProduct?.name}` : "Create New Product Listing"}
-            </DialogTitle>
-          </DialogHeader>
-
-          <FormProvider {...methods}>
-            <form
-              onSubmit={methods.handleSubmit((values) =>
-                editingProduct
-                  ? updateMutation.mutate({ id: editingProduct.id, values })
-                  : createMutation.mutate(values)
-              )}
-              className="space-y-4 pt-2"
-            >
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <FormInput
-                  name="name"
-                  label="Product Title"
-                  placeholder="e.g. Handmade Ceramic Mug"
-                  required
-                />
-                <FormInput
-                  name="sku"
-                  label="SKU Identifier"
-                  placeholder="e.g. HCM-001"
-                  required
-                />
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <FormInput
-                  name="price"
-                  label="Retail Price (NGN)"
-                  type="number"
-                  placeholder="8500"
-                  required
-                />
-                {!hasVariants && !isEditing && (
-                  <FormInput
-                    name="stock"
-                    label="Initial Stock Quantity"
-                    type="number"
-                    placeholder="20"
-                  />
-                )}
-              </div>
-
-              {/* Variants toggle */}
-              <div className="rounded-2xl border border-border/80 bg-secondary/30 p-3.5 flex items-center justify-between">
-                <div>
-                  <label htmlFor="hasVariants" className="text-xs font-bold text-foreground cursor-pointer flex items-center gap-1.5">
-                    <Layers className="h-3.5 w-3.5 text-primary" />
-                    Product Has Multiple Variants
-                  </label>
-                  <p className="text-[11px] text-muted-foreground mt-0.5">
-                    Enable if this item has different sizes, colors, or materials with individual stock and photos.
-                  </p>
-                </div>
-                <input
-                  id="hasVariants"
-                  name="hasVariants"
-                  type="checkbox"
-                  checked={Boolean(hasVariants)}
-                  onChange={(e) => {
-                    const checked = e.target.checked;
-                    methods.setValue("hasVariants", checked, { shouldDirty: true });
-                    if (checked && variantsList.length === 0) {
-                      setVariantsList([
-                        {
-                          options: [{ name: "Size", value: "Standard" }],
-                          stock: 10,
-                          images: [],
-                        },
-                      ]);
-                    }
-                  }}
-                  className="h-4 w-4 rounded border-border text-primary focus:ring-primary cursor-pointer"
-                />
-              </div>
-
-              {/* Variant builder section */}
-              {hasVariants && (
-                <ProductVariantBuilder
-                  authRole="vendor"
-                  variants={variantsList}
-                  onChange={setVariantsList}
-                />
-              )}
-
-              <CategoryPicker categories={categoriesData ?? []} />
-
-              <ImageUpload
-                authRole="vendor"
-                name="imageUrls"
-                label="Product Images (up to 6)"
-                aspectHint="square or portrait"
-                maxImages={6}
-              />
-
-              <FormTextarea
-                name="description"
-                label="Product Description"
-                placeholder="Share material composition, sizing, specifications, or care tips..."
-              />
-
-              <DialogFooter className="mt-6 flex flex-row items-center justify-end gap-2 pt-2">
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={() => setOpen(false)}
-                  className="rounded-xl text-xs h-9 px-4 font-semibold"
-                >
-                  Cancel
-                </Button>
-                <Button
-                  type="submit"
-                  disabled={createMutation.isPending || updateMutation.isPending}
-                  className="rounded-xl text-xs h-9 px-4 font-bold bg-neutral-900 text-white hover:bg-neutral-800 dark:bg-white dark:text-neutral-950 dark:hover:bg-neutral-200 shadow-xs"
-                >
-                  {isEditing
-                    ? updateMutation.isPending
-                      ? "Updating..."
-                      : "Save Listing"
-                    : createMutation.isPending
-                    ? "Listing..."
-                    : "Publish Product"}
-                </Button>
-              </DialogFooter>
-            </form>
-          </FormProvider>
-        </DialogContent>
-      </Dialog>
+        onOpenChange={setOpen}
+        onClosed={() => setEditingProduct(null)}
+        editingProduct={editingProduct}
+        methods={methods}
+        categories={categoriesData ?? []}
+        variantsList={variantsList}
+        onVariantsChange={setVariantsList}
+        isSaving={createMutation.isPending || updateMutation.isPending}
+        onCreate={(values) => createMutation.mutate(values)}
+        onUpdate={(id, values) => updateMutation.mutate({ id, values })}
+      />
 
       {/* ADJUST STOCK MODAL */}
-      <Dialog open={stockOpen} onOpenChange={setStockOpen}>
-        <DialogContent mobile="center" className="max-w-md rounded-2xl p-6">
-          <DialogHeader>
-            <DialogTitle className="text-base font-bold flex items-center gap-2">
-              <PackagePlus className="h-5 w-5 text-indigo-500" />
-              Adjust Stock Inventory
-            </DialogTitle>
-          </DialogHeader>
-
-          <FormProvider {...stockMethods}>
-            <form
-              onSubmit={stockMethods.handleSubmit((values) =>
-                stockProduct &&
-                adjustStockMutation.mutate({
-                  id: stockProduct.id,
-                  quantity: values.quantity,
-                  description: values.description?.trim() || undefined,
-                })
-              )}
-              className="space-y-4 pt-2"
-            >
-              <div className="rounded-xl bg-neutral-50 dark:bg-neutral-900/60 p-3 text-xs text-neutral-600 dark:text-neutral-400">
-                <p className="font-bold text-neutral-900 dark:text-white">
-                  {stockProduct?.name}
-                </p>
-                <p className="mt-0.5">
-                  Available in store:{" "}
-                  <span className="font-bold text-indigo-500">
-                    {stockProduct?.stock ?? 0} units
-                  </span>
-                </p>
-              </div>
-
-              <FormInput
-                name="quantity"
-                label="Adjustment (+ to add, - to deduct)"
-                type="number"
-                placeholder="e.g. 10 or -3"
-                required
-              />
-
-              <FormTextarea
-                name="description"
-                label="Inventory Reason (Optional)"
-                placeholder="e.g. New craft batch, personal restock, inspection deduction..."
-              />
-
-              <DialogFooter className="mt-6 flex flex-row items-center justify-end gap-2 pt-2">
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={() => setStockOpen(false)}
-                  className="rounded-xl text-xs h-9 px-4 font-semibold"
-                >
-                  Cancel
-                </Button>
-                <Button
-                  type="submit"
-                  disabled={adjustStockMutation.isPending}
-                  className="rounded-xl text-xs h-9 px-4 font-bold bg-neutral-900 text-white hover:bg-neutral-800 dark:bg-white dark:text-neutral-950 dark:hover:bg-neutral-200 shadow-xs"
-                >
-                  {adjustStockMutation.isPending ? "Applying..." : "Apply Adjustment"}
-                </Button>
-              </DialogFooter>
-            </form>
-          </FormProvider>
-        </DialogContent>
-      </Dialog>
+      <StockAdjustmentDialog
+        open={stockOpen}
+        onOpenChange={setStockOpen}
+        product={stockProduct}
+        copy={VENDOR_STOCK_COPY}
+        methods={stockMethods}
+        isPending={adjustStockMutation.isPending}
+        onSubmit={(adjustment) => adjustStockMutation.mutate(adjustment)}
+      />
 
       {/* CONFIRM DELETE DIALOG */}
       <ConfirmDialog

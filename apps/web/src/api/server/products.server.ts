@@ -82,25 +82,41 @@ export const serverGetProducts = cache(async function serverGetProducts(params: 
 
 export interface ServerCategoryProductPreview {
   items: ProductCardDto[];
-  totalItems: number;
-  totalPages: number;
+  nextCursor: string | null;
+  hasNextPage: boolean;
 }
 
-export const serverGetCategoryPreviews = cache(async function serverGetCategoryPreviews(
-  parentCategoryId: string,
+/**
+ * The first page of each sub-category, keyed by the sub-category's id.
+ *
+ * It asks the ordinary `/discover` feed once per sub-category, all at the same time, so there is no
+ * separate "previews" endpoint: the first page and every later page (the cursor in each result) come
+ * from the same route, with the same filters and the same cache. A sub-category whose page cannot be
+ * loaded is left out and the browser loads it itself when the shelf scrolls into view.
+ */
+export async function serverGetSubcategoryShelves(
+  categoryIds: string[],
   limit = 12,
 ): Promise<Record<string, ServerCategoryProductPreview>> {
-  if (!parentCategoryId) return {};
-  const query = new URLSearchParams({ parentCategoryId, limit: String(limit) });
-  const response = await serverFetchEnvelope<Record<string, ServerCategoryProductPreview>>(
-    `/products/category-previews?${query.toString()}`,
-    {
-      revalidate: 60,
-      tags: ["products", `category:${parentCategoryId}`],
-    },
+  const shelves = await Promise.all(
+    categoryIds.map(async (categoryId) => {
+      const result = await serverGetProductDiscovery({ categoryId, limit, sort: "newest" });
+      return [categoryId, result] as const;
+    }),
   );
-  return response?.data && typeof response.data === "object" ? response.data : {};
-});
+  return Object.fromEntries(
+    shelves
+      .filter(([, result]) => !result.failed)
+      .map(([categoryId, result]) => [
+        categoryId,
+        {
+          items: result.data,
+          nextCursor: result.meta?.nextCursor ?? null,
+          hasNextPage: result.meta?.hasNextPage ?? false,
+        },
+      ]),
+  );
+}
 
 export const serverGetTrendingProducts = cache(async function serverGetTrendingProducts(params: {
   categoryId?: string;

@@ -167,8 +167,13 @@ function showIncomingNotification(notification: AppNotification): void {
     });
   }
 
+  // A system notification is for someone who is not looking at NUTS. While the tab is in front the
+  // toast above already shows it, and a second pop-up would just repeat it.
+  const tabInFront =
+    typeof document !== "undefined" && document.visibilityState === "visible" && document.hasFocus();
   if (
     pushEnabled &&
+    !tabInFront &&
     typeof window !== "undefined" &&
     "Notification" in window &&
     Notification.permission === "granted"

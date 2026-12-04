@@ -32,6 +32,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { canGoBackInApp } from "@/lib/navigation-history";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
+import { formatDateTime } from "@/lib/util";
 
 function getNotificationPresentation(type: NotificationType) {
   switch (type) {
@@ -95,10 +96,7 @@ function getMetadataString(
 function formatNotificationDate(dateString: string): string {
   const date = new Date(dateString);
   if (Number.isNaN(date.getTime())) return "Date unavailable";
-  return date.toLocaleString(undefined, {
-    dateStyle: "long",
-    timeStyle: "short",
-  });
+  return formatDateTime(date, "long");
 }
 
 function NotificationDetailSkeleton() {

@@ -3,8 +3,8 @@ serverGetCategories,
 serverGetCategoryByPath,
 serverGetProductBySlug,
 serverGetProductReviews,
-serverGetProducts,
-  serverGetCategoryPreviews,
+serverGetProductDiscovery,
+  serverGetSubcategoryShelves,
   serverGetTrendingProducts,
 } from "@/api/server";
 import { HierarchicalCategoryView } from "@/components/domain/category/HierarchicalCategoryView";
@@ -74,7 +74,7 @@ export default async function CatchAllCategoryPage({
 
   let initialProduct = null;
   let initialTopPicks: ProductCardDto[] = [];
-  let initialCategoryPreviews: Awaited<ReturnType<typeof serverGetCategoryPreviews>> = {};
+  let initialCategoryPreviews: Awaited<ReturnType<typeof serverGetSubcategoryShelves>> = {};
   let initialReviews: Awaited<ReturnType<typeof serverGetProductReviews>> | null = null;
   let initialProductsResult: { data: ProductCardDto[]; meta: PaginationMeta | CursorPaginationMeta | null } = {
     data: [],
@@ -122,13 +122,14 @@ export default async function CatchAllCategoryPage({
     if (isRootCategory) {
       [initialTopPicks, initialCategoryPreviews] = await Promise.all([
         serverGetTrendingProducts({ categoryId: resolvedCategory.id, limit: 12, days: 30 }),
-        serverGetCategoryPreviews(resolvedCategory.id, 12),
+        serverGetSubcategoryShelves(
+          (resolvedCategory.children ?? resolvedCategory.subCategories ?? []).map((child) => child.id),
+          12,
+        ),
       ]);
     } else {
-      initialProductsResult = await serverGetProducts({
+      const discovery = await serverGetProductDiscovery({
         categoryId: resolvedCategory.id,
-        category: resolvedCategory.slug,
-        page: 1,
         limit: 24,
         search: sParams.search,
         sort: sParams.sort || "newest",
@@ -136,6 +137,7 @@ export default async function CatchAllCategoryPage({
         maxPrice: sParams.maxPrice,
         inStock: sParams.inStock,
       });
+      initialProductsResult = { data: discovery.data, meta: discovery.meta };
     }
   }
 

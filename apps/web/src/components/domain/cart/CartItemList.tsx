@@ -63,16 +63,18 @@ export function CartItemList({
                   variant="ghost"
                   className="h-7 w-7"
                   disabled={updateItem.isPending}
+                  aria-label={`Decrease quantity of ${item.product.name}`}
                   onClick={() => updateItem.mutate({ productId: item.productId, delta: -1, variantId: item.variant?.id })}
                 >
                   <Minus className="h-3 w-3" />
                 </Button>
-                <span className="w-6 text-center text-sm font-semibold">{item.quantity}</span>
+                <span className="w-6 text-center text-sm font-semibold" aria-label={`Quantity ${item.quantity}`}>{item.quantity}</span>
                 <Button
                   size="icon"
                   variant="ghost"
                   className="h-7 w-7"
                   disabled={updateItem.isPending}
+                  aria-label={`Increase quantity of ${item.product.name}`}
                   onClick={() => updateItem.mutate({ productId: item.productId, delta: 1, variantId: item.variant?.id })}
                 >
                   <Plus className="h-3 w-3" />
@@ -82,6 +84,7 @@ export function CartItemList({
                   variant="ghost"
                   className="h-7 w-7 text-destructive hover:bg-destructive/10"
                   disabled={removeItem.isPending}
+                  aria-label={`Remove ${item.product.name} from cart`}
                   onClick={() =>
                     removeItem.mutate(
                       { productId: item.productId, variantId: item.variant?.id },

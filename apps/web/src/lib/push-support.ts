@@ -131,3 +131,50 @@ export function nextPromptDelayMs(dismissals: number): number | null {
   const days = PROMPT_SNOOZE_DAYS[Math.min(dismissals, PROMPT_SNOOZE_DAYS.length) - 1] ?? 60;
   return days * 24 * 60 * 60 * 1000;
 }
+
+export type PushPromptKind =
+  /** Background push can work: ask for permission and register this device. */
+  | "allow"
+  /** Background push cannot work here yet, but alerts can still show while NUTS is open. */
+  | "limited"
+  | "none";
+
+export interface PushPromptInput {
+  isAuthenticated: boolean;
+  /** `null` while the browser is still being inspected. */
+  support: PushSupport | null;
+  permission: NotificationPermission;
+  isSubscribed: boolean;
+  /** The user turned push off on this device. */
+  optedOutOnDevice: boolean;
+  /** The user turned push off in their notification preferences (it is on by default). */
+  preferenceOff: boolean;
+  /** "Not now" was pressed recently, or the prompt was already handled this visit. */
+  snoozed: boolean;
+  /** The browser offers the in-page Notification API at all. */
+  hasNotificationApi: boolean;
+}
+
+/**
+ * Whether to show the centred "Turn on notifications" dialog, and which version of it.
+ * Only people who are signed in are asked (a device is registered to an account), only while the
+ * browser's own permission is still undecided, and never again once they said no or snoozed it.
+ */
+export function decidePushPrompt(input: PushPromptInput): PushPromptKind {
+  if (
+    !input.isAuthenticated ||
+    !input.support ||
+    input.permission !== "default" ||
+    input.isSubscribed ||
+    input.optedOutOnDevice ||
+    input.preferenceOff ||
+    input.snoozed
+  ) {
+    return "none";
+  }
+  if (input.support.status === "supported") return "allow";
+  // Fixable causes get a dialog that explains them; "this browser cannot do push" does not.
+  const fixable =
+    input.support.reason === "brave-push-disabled" || input.support.reason === "ios-install-required";
+  return fixable && input.hasNotificationApi ? "limited" : "none";
+}

@@ -16,6 +16,7 @@ import { RemoteImage } from "@/components/ui/RemoteImage";
 import { Button } from "@/components/ui/button";
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
+import { useLoadMoreOnScroll } from "@/hooks/use-load-more-on-scroll";
 import { useBatchProductDeals } from "@/hooks/use-product-deals";
 import { CategoryFilterDrawer } from "@/components/domain/category/CategoryFilterDrawer";
 import { Loader2, Search, SlidersHorizontal, Store, X } from "lucide-react";
@@ -83,7 +84,6 @@ export function ProductCatalogView({
   const [categoryId, setCategoryId] = useState(initialFilters?.categoryId || "");
   const [vendorId, setVendorId] = useState(initialFilters?.vendorId || "");
   const [isFilterDrawerOpen, setIsFilterDrawerOpen] = useState(false);
-  const loadMoreSentinelRef = useRef<HTMLDivElement>(null);
   const trackedSearchRef = useRef("");
   const userId = useAuthStore((state) => state.user?.id);
   const isAuthenticated = useAuthStore((state) => state.isAuthenticated);
@@ -266,24 +266,8 @@ export function ProductCatalogView({
     });
   }, [search, searchResultCount, userId, sessionId, visitorId, isAuthenticated, canPurchase, isLoading, isError]);
 
-  // Auto-load next page when user scrolls near the bottom of the feed
-  useEffect(() => {
-    const sentinel = loadMoreSentinelRef.current;
-    if (!sentinel) return;
-
-    const observer = new IntersectionObserver(
-      (entries) => {
-        const entry = entries[0];
-        if (entry?.isIntersecting && hasNextPage && !isFetchingNextPage) {
-          void fetchNextPage();
-        }
-      },
-      { rootMargin: "350px" }
-    );
-
-    observer.observe(sentinel);
-    return () => observer.disconnect();
-  }, [hasNextPage, isFetchingNextPage, fetchNextPage]);
+  // Auto-load the next page when the reader scrolls near the bottom of the feed.
+  const loadMoreSentinelRef = useLoadMoreOnScroll({ hasNextPage, isFetchingNextPage, fetchNextPage });
 
   const handleResetFilters = () => {
     setMinPrice("");

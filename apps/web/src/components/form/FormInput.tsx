@@ -2,10 +2,11 @@
 
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { getNestedError } from "@/lib/form-errors";
 import { cn } from "@/lib/util";
 import { Eye,EyeOff } from "lucide-react";
 import { useState } from "react";
-import { useFormContext,type FieldError } from "react-hook-form";
+import { useFormContext } from "react-hook-form";
 
 interface FormInputProps {
   name: string;
@@ -20,20 +21,6 @@ interface FormInputProps {
   required?: boolean;
   maxLength?: number;
   autoFocus?: boolean;
-}
-
-// Helper to resolve nested errors like 'shippingAddress.street'
-function getNestedError(errors: Record<string, unknown>, path: string): FieldError | undefined {
-  const parts = path.split(".");
-  let current: unknown = errors;
-  for (const part of parts) {
-    if (current && typeof current === "object" && part in current) {
-      current = (current as Record<string, unknown>)[part];
-    } else {
-      return undefined;
-    }
-  }
-  return current as FieldError | undefined;
 }
 
 export function FormInput({

@@ -66,3 +66,52 @@ test("browser and network push failures are expected, app errors are not", () =>
   assert.equal(isExpectedSubscribeError(Object.assign(new Error("denied"), { name: "NotAllowedError" })), true);
   assert.equal(isExpectedSubscribeError(new TypeError("x is undefined")), false);
 });
+
+import { decidePushPrompt } from "./push-support.ts";
+
+const prompt = {
+  isAuthenticated: true,
+  support: { status: "supported" },
+  permission: "default",
+  isSubscribed: false,
+  optedOutOnDevice: false,
+  preferenceOff: false,
+  snoozed: false,
+  hasNotificationApi: true,
+};
+const unsupported = (reason) => ({ status: "unsupported", reason, label: "x", message: "x", steps: [] });
+
+test("a signed-in visitor with undecided permission is asked to allow notifications", () => {
+  assert.equal(decidePushPrompt(prompt), "allow");
+});
+
+for (const [name, patch] of [
+  ["a guest", { isAuthenticated: false }],
+  ["a browser still being checked", { support: null }],
+  ["permission already granted", { permission: "granted" }],
+  ["permission already denied", { permission: "denied" }],
+  ["a device that is already subscribed", { isSubscribed: true }],
+  ["a device the user switched off", { optedOutOnDevice: true }],
+  ["push switched off in preferences", { preferenceOff: true }],
+  ["a snoozed prompt", { snoozed: true }],
+]) {
+  test(`${name} is not asked`, () => {
+    assert.equal(decidePushPrompt({ ...prompt, ...patch }), "none");
+  });
+}
+
+test("Brave with Google push off gets the limited dialog that explains the fix", () => {
+  assert.equal(decidePushPrompt({ ...prompt, support: unsupported("brave-push-disabled") }), "limited");
+});
+
+test("an unfixable browser or an insecure page is not asked", () => {
+  assert.equal(decidePushPrompt({ ...prompt, support: unsupported("no-push-api") }), "none");
+  assert.equal(decidePushPrompt({ ...prompt, support: unsupported("insecure-context") }), "none");
+});
+
+test("iOS outside the Home Screen app has no Notification API, so it is not asked", () => {
+  assert.equal(
+    decidePushPrompt({ ...prompt, support: unsupported("ios-install-required"), hasNotificationApi: false }),
+    "none",
+  );
+});

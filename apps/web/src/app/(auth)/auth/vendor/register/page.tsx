@@ -466,12 +466,14 @@ function VendorRegisterContent() {
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 sm:gap-4">
                     <FormInput
                       name="firstName"
+                      autoComplete="given-name"
                       label="Contact First Name"
                       placeholder="e.g. Adebayo"
                       hint="Optional"
                     />
                     <FormInput
                       name="lastName"
+                      autoComplete="family-name"
                       label="Contact Last Name"
                       placeholder="e.g. Adeleke"
                       hint="Optional"

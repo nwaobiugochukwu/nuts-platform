@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { CollapsibleSection } from "@/components/ui/CollapsibleSection";
 import { Check, Copy, Sparkles, Tag, Ticket } from "lucide-react";
 import { useProductDeal } from "@/hooks/use-product-deals";
 import { useDiscountStore } from "@/zustand/discount";
@@ -10,22 +11,14 @@ import type { ProductVoucherSummaryDto } from "@/api/dto/discount";
 
 interface ProductVoucherDockProps {
   productId: string;
-  currentPrice: number;
 }
 
-function calculateSavings(voucher: ProductVoucherSummaryDto, price: number): number {
-  if (voucher.type === "PERCENTAGE") {
-    const rawSavings = (price * voucher.value) / 100;
-    if (voucher.maxDiscountAmount && voucher.maxDiscountAmount > 0) {
-      return Math.min(rawSavings, voucher.maxDiscountAmount);
-    }
-    return rawSavings;
-  }
-  // FIXED
-  return Math.min(price, voucher.value);
-}
-
-export function ProductVoucherDock({ productId, currentPrice }: ProductVoucherDockProps) {
+/**
+ * Every offer on a product. All figures (the saving, the deal price, whether it applies, how much
+ * more must be spent) are worked out by the server with the rules checkout uses, so nothing here
+ * does discount maths and the page can never disagree with the price that is charged.
+ */
+export function ProductVoucherDock({ productId }: ProductVoucherDockProps) {
   const { data: dealData, isLoading } = useProductDeal(productId);
   const { claim } = useClaimVoucher();
   const claimedCodes = useDiscountStore((state) => state.claimedCodes);
@@ -57,40 +50,37 @@ export function ProductVoucherDock({ productId, currentPrice }: ProductVoucherDo
   };
 
   return (
-    <div className="mt-6 rounded-2xl border border-emerald-500/20 bg-emerald-500/[0.03] p-4 dark:border-emerald-500/20 dark:bg-emerald-950/10">
-      {/* Header */}
-      <div className="flex items-center justify-between pb-3 border-b border-dashed border-emerald-500/20">
+    <CollapsibleSection
+      className="mt-6 rounded-2xl border border-emerald-500/20 bg-emerald-500/[0.03] p-3 dark:border-emerald-500/20 dark:bg-emerald-950/10 sm:p-4"
+      contentClassName="mt-3 border-t border-dashed border-emerald-500/20 pt-3"
+      header={
         <div className="flex items-center gap-2">
-          <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-emerald-500/10 text-emerald-600 dark:text-emerald-400">
+          <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-emerald-500/10 text-emerald-600 dark:text-emerald-400">
             <Ticket className="h-4 w-4" />
           </div>
-          <div>
-            <h4 className="text-sm font-bold text-foreground flex items-center gap-1.5">
-              Available Deals & Vouchers
-              <span className="rounded-full bg-emerald-500/15 px-2 py-0.2 text-[10px] font-semibold text-emerald-600 dark:text-emerald-400">
+          <div className="min-w-0">
+            <h4 className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-sm font-bold text-foreground">
+              Available Deals &amp; Vouchers
+              <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-600 dark:text-emerald-400">
                 {vouchers.length} {vouchers.length === 1 ? "offer" : "offers"}
               </span>
             </h4>
+            <p className="text-[11px] text-muted-foreground">Tap to see offers · auto-applies at checkout</p>
           </div>
         </div>
-        <span className="text-[11px] text-muted-foreground hidden sm:inline">
-          Auto-applies at checkout
-        </span>
-      </div>
-
+      }
+    >
       {/* Voucher Tickets List */}
-      <div className="mt-3 space-y-2.5">
+      <div className="space-y-2.5">
         {vouchers.map((voucher) => {
           const isClaimed =
             isVoucherClaimed(voucher.code) || justClaimedCode === voucher.code;
 
           const isUsed = voucher.usedByYou === true;
           const isBest = !isUsed && voucher.code === bestVoucherCode;
-          const liveSavings = calculateSavings(voucher, currentPrice);
-          const effectivePrice = Math.max(0, currentPrice - liveSavings);
           const needsQuantity = (voucher.minQuantity ?? 1) > 1;
-          const meetsMinSpend = currentPrice >= voucher.minOrderAmount && !needsQuantity;
-          const spendDeficit = Math.max(0, voucher.minOrderAmount - currentPrice);
+          const meetsMinSpend = voucher.isApplicable === true;
+          const spendDeficit = voucher.minOrderShortfall ?? 0;
 
           return (
             <div
@@ -165,14 +155,9 @@ export function ProductVoucherDock({ productId, currentPrice }: ProductVoucherDo
                     {voucher.autoApply && voucher.description && (
                       <span className="text-xs font-medium text-foreground">{voucher.description}</span>
                     )}
-                    {liveSavings > 0 && meetsMinSpend && (
+                    {meetsMinSpend && voucher.dealPrice !== undefined && voucher.estimatedSavings > 0 && (
                       <span className="text-xs text-muted-foreground">
-                        (Pay {formatPrice(effectivePrice)} on this item)
-                      </span>
-                    )}
-                    {liveSavings > 0 && !meetsMinSpend && (
-                      <span className="text-xs text-muted-foreground">
-                        (Pay as low as {formatPrice(effectivePrice)} on {formatPrice(voucher.minOrderAmount)}+ orders)
+                        (Pay {formatPrice(voucher.dealPrice)} on this item)
                       </span>
                     )}
                   </div>
@@ -238,6 +223,6 @@ export function ProductVoucherDock({ productId, currentPrice }: ProductVoucherDo
           );
         })}
       </div>
-    </div>
+    </CollapsibleSection>
   );
 }
