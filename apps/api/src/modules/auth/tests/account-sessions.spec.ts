@@ -23,7 +23,10 @@ const vendor = {
 };
 
 function make(opts: { redisGrace?: string | null } = {}) {
-  const prisma = {
+  const prisma: Record<string, any> = {
+    $transaction: jest.fn((callback: (tx: unknown) => unknown) =>
+      callback(prisma),
+    ),
     accountAuthSession: {
       create: jest.fn().mockResolvedValue(undefined),
       deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
@@ -67,15 +70,16 @@ function make(opts: { redisGrace?: string | null } = {}) {
     invalidateSession: jest.fn(),
     invalidateAccountStamp: jest.fn(),
   };
+  const outbox = { appendEnvelope: jest.fn().mockResolvedValue('e-1') };
   const service = new RefreshSessionService(
     prisma as never,
-    new TransactionRunnerService(prisma as never, {} as never),
+    new TransactionRunnerService(prisma as never, outbox as never),
     jwt as never,
     config as never,
     sessions as never,
     redis as never,
   );
-  return { service, prisma, redis, sessions };
+  return { service, prisma, redis, sessions, outbox };
 }
 
 describe('per-device sessions for vendors and admins', () => {
@@ -127,7 +131,7 @@ describe('per-device sessions for vendors and admins', () => {
   });
 
   it('revokes only the stale session, never the whole account, when a token is reused', async () => {
-    const { service, prisma } = make();
+    const { service, prisma, outbox } = make();
     prisma.accountAuthSession.findUnique.mockResolvedValue({
       id: 's1',
       role: ROLE.VENDOR,
@@ -153,6 +157,20 @@ describe('per-device sessions for vendors and admins', () => {
       expect.objectContaining({
         where: { id: 's1', revokedAt: null },
       }),
+    );
+    // ...announced as one fact in the same transaction.
+    expect(outbox.appendEnvelope).toHaveBeenCalledWith(
+      prisma,
+      expect.objectContaining({
+        type: 'security.token_reuse_detected',
+        payload: {
+          userId: vendor.id,
+          role: 'VENDOR',
+          scope: 'SESSION',
+          sessionId: 's1',
+        },
+      }),
+      expect.anything(),
     );
     // ...and the account's token version (which signs out EVERY device) is untouched.
     expect(prisma.vendor.updateMany).not.toHaveBeenCalledWith(

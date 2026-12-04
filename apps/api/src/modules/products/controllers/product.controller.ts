@@ -210,28 +210,6 @@ export class ProductController {
     });
   }
 
-  @ModerateThrottle()
-  @Get('category-previews')
-  @ApiOperation({
-    summary: 'Load a small first page for each direct subcategory',
-    description:
-      'Returns at most 12 newest product cards per active direct child category for instant in-page browsing.',
-  })
-  async getCategoryPreviews(
-    @Query('parentCategoryId') parentCategoryId: string,
-    @Query('limit') limit?: string,
-  ): Promise<
-    Record<
-      string,
-      { items: ProductCardDto[]; totalItems: number; totalPages: number }
-    >
-  > {
-    return this.catalog.findCategoryPreviews(
-      parentCategoryId,
-      limit ? parseInt(limit, 10) : 12,
-    );
-  }
-
   /**
    * Public product detail.
    *

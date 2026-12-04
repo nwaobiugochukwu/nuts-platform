@@ -1,8 +1,14 @@
-import { RABBITMQ_QUEUES } from '@api/infrastructure/messaging/rabbitmq/rabbitmq.constants';
+import { FakeTransactionRunner } from '@api/infrastructure/database/tests/fake-transaction-runner-spec';
+import { DomainEvents } from '@api/infrastructure/messaging/events/domain-events.constants';
+import { buildEnvelope } from '@api/infrastructure/messaging/events/event-envelope.util';
 import {
+  RABBITMQ_QUEUES,
+  RABBITMQ_ROUTING_KEYS,
+} from '@api/infrastructure/messaging/rabbitmq/rabbitmq.constants';
+import {
+  fakeProcessed,
   fakeRabbit,
-  withRole,
-} from '@api/infrastructure/messaging/rabbitmq/consumer-harness-spec';
+} from '@api/infrastructure/messaging/rabbitmq/tests/consumer-harness-spec';
 import { LowStockConsumer } from '../consumers/low-stock.consumer';
 
 describe('LowStockConsumer', () => {
@@ -20,14 +26,23 @@ describe('LowStockConsumer', () => {
     vendor: { id: 'vendor-1', email: 'vendor@test.com', storeName: 'BagCo' },
   };
 
-  let publishMock: jest.Mock;
+  let runner: FakeTransactionRunner;
+  let idempotency: ReturnType<typeof fakeProcessed>;
+  /** The email commands written to the outbox. */
+  const emails = () =>
+    runner.emitted.filter(
+      (e) => e.eventType === RABBITMQ_ROUTING_KEYS.EMAIL_DISPATCH,
+    );
 
   beforeEach(() => {
     harness = fakeRabbit();
-    publishMock = jest.fn().mockResolvedValue(undefined);
-    (harness.rabbit as any).publish = publishMock;
+    runner = new FakeTransactionRunner();
+    idempotency = fakeProcessed();
     prisma = {
-      product: { findFirst: jest.fn().mockResolvedValue(product) },
+      product: {
+        findFirst: jest.fn().mockResolvedValue(product),
+        findUnique: jest.fn().mockResolvedValue({ stock: 3 }),
+      },
       productVariant: { findUnique: jest.fn().mockResolvedValue(null) },
     };
     emailTemplates = { lowStockAlert: jest.fn().mockReturnValue('<html>') };
@@ -42,6 +57,8 @@ describe('LowStockConsumer', () => {
       prisma as never,
       emailTemplates as never,
       redis as never,
+      runner as never,
+      idempotency.processed,
       notifications as never,
       preferencesService as never,
     );
@@ -50,9 +67,30 @@ describe('LowStockConsumer', () => {
       .mockImplementation(() => undefined);
   });
 
-  async function handle(payload: unknown) {
+  const lowStockEvent = (payload: Record<string, unknown>, eventId = 'e-1') =>
+    buildEnvelope(
+      {
+        type: DomainEvents.PRODUCT_LOW_STOCK_DETECTED,
+        aggregate: { type: 'product', id: 'p1' },
+        payload: payload as never,
+      },
+      { eventId },
+    );
+  const reservedEvent = (payload: Record<string, unknown>, eventId = 'e-r') =>
+    buildEnvelope(
+      {
+        type: DomainEvents.STOCK_RESERVED,
+        aggregate: { type: 'product', id: 'p1' },
+        payload: payload as never,
+      },
+      { eventId },
+    );
+
+  async function handle(payload: Record<string, unknown>) {
     await consumer.onModuleInit();
-    return harness.handlerFor(RABBITMQ_QUEUES.PRODUCT_ALERTS)(payload, {});
+    return harness.handlerFor(RABBITMQ_QUEUES.PRODUCT_ALERTS)(
+      lowStockEvent(payload),
+    );
   }
 
   it('sends an in-app notification and email to the vendor', async () => {
@@ -65,11 +103,13 @@ describe('LowStockConsumer', () => {
         priority: 'HIGH',
       }),
     );
-    expect(publishMock).toHaveBeenCalledWith(
-      RABBITMQ_QUEUES.EMAILS,
+    // The email is a command in the outbox (never a direct broker publish).
+    expect(emails()).toHaveLength(1);
+    expect(emails()[0].payload).toEqual(
       expect.objectContaining({
         to: 'vendor@test.com',
         type: 'low_stock_alert',
+        subject: 'Low Stock Alert - Canvas Bag',
       }),
     );
   });
@@ -108,7 +148,7 @@ describe('LowStockConsumer', () => {
     await handle({ productId: 'p1', currentStock: 2 });
 
     expect(notifications.create).toHaveBeenCalled();
-    expect(publishMock).not.toHaveBeenCalled();
+    expect(emails()).toHaveLength(0);
   });
 
   it('resolves a variant name from the variant options', async () => {
@@ -136,10 +176,78 @@ describe('LowStockConsumer', () => {
     );
   });
 
-  it('ignores a message with no productId', async () => {
-    await handle({ currentStock: 2 });
-
+  it('rejects a message with no productId (permanent: it can never succeed)', async () => {
+    await expect(handle({ currentStock: 2 })).rejects.toThrow(/no productId/);
     expect(notifications.create).not.toHaveBeenCalled();
+  });
+
+  it('skips a redelivered event', async () => {
+    idempotency = fakeProcessed(['e-1']);
+    (consumer as any).processed = idempotency.processed;
+    await handle({ productId: 'p1', currentStock: 2 });
+    expect(notifications.create).not.toHaveBeenCalled();
+    expect(emails()).toHaveLength(0);
+  });
+
+  describe('stock.reserved (checkout took stock)', () => {
+    const run = async (payload: Record<string, unknown>) => {
+      await consumer.onModuleInit();
+      await harness.handlerFor(RABBITMQ_QUEUES.PRODUCT_ALERTS)(
+        reservedEvent({
+          productId: 'p1',
+          quantity: 1,
+          orderId: 'o1',
+          ...payload,
+        }),
+      );
+    };
+
+    it.each([
+      [6, false],
+      [5, true],
+      [1, true],
+    ])('with %i left publishes low stock: %s', async (stock, expected) => {
+      prisma.product.findFirst.mockResolvedValue({ lowStockThreshold: 5 });
+      prisma.product.findUnique.mockResolvedValue({ stock });
+      await run({});
+      const types = runner.published.map((e) => e.type);
+      expect(types).toEqual(
+        expected ? [DomainEvents.PRODUCT_LOW_STOCK_DETECTED] : [],
+      );
+      if (expected) {
+        expect(runner.published[0].payload).toEqual({
+          productId: 'p1',
+          currentStock: stock,
+        });
+      }
+    });
+
+    it('publishes out of stock when nothing is left', async () => {
+      prisma.product.findFirst.mockResolvedValue({ lowStockThreshold: 5 });
+      prisma.product.findUnique.mockResolvedValue({ stock: 0 });
+      await run({});
+      expect(runner.published.map((e) => e.type)).toEqual([
+        DomainEvents.PRODUCT_OUT_OF_STOCK,
+      ]);
+    });
+
+    it("uses the product's own threshold, and a variant's own stock", async () => {
+      prisma.product.findFirst.mockResolvedValue({ lowStockThreshold: 10 });
+      prisma.productVariant.findUnique.mockResolvedValue({ stock: 9 });
+      await run({ variantId: 'v1' });
+      expect(runner.published).toHaveLength(1);
+      expect(runner.published[0].payload).toEqual({
+        productId: 'p1',
+        currentStock: 9,
+        variantId: 'v1',
+      });
+    });
+
+    it('does nothing for a product that is gone', async () => {
+      prisma.product.findFirst.mockResolvedValue(null);
+      await run({});
+      expect(runner.published).toHaveLength(0);
+    });
   });
 
   it('swallows a notification failure and still sends the email', async () => {
@@ -149,7 +257,7 @@ describe('LowStockConsumer', () => {
       handle({ productId: 'p1', currentStock: 2 }),
     ).resolves.toBeUndefined();
 
-    expect(publishMock).toHaveBeenCalled();
+    expect(emails()).toHaveLength(1);
   });
 
   it('resolves a variant name from object-shaped options', async () => {
@@ -184,15 +292,16 @@ describe('LowStockConsumer', () => {
       prisma as never,
       emailTemplates as never,
       redis as never,
+      runner as never,
+      idempotency.processed,
     );
 
     await noNotifConsumer.onModuleInit();
     await harness.handlerFor(RABBITMQ_QUEUES.PRODUCT_ALERTS)(
-      { productId: 'p1', currentStock: 2 },
-      {},
+      lowStockEvent({ productId: 'p1', currentStock: 2 }),
     );
 
-    expect(publishMock).toHaveBeenCalled();
+    expect(emails()).toHaveLength(1);
   });
 
   it('sends email even when preferences service is not injected', async () => {
@@ -201,20 +310,16 @@ describe('LowStockConsumer', () => {
       prisma as never,
       emailTemplates as never,
       redis as never,
+      runner as never,
+      idempotency.processed,
       notifications as never,
     );
 
     await noPrefsConsumer.onModuleInit();
     await harness.handlerFor(RABBITMQ_QUEUES.PRODUCT_ALERTS)(
-      { productId: 'p1', currentStock: 2 },
-      {},
+      lowStockEvent({ productId: 'p1', currentStock: 2 }),
     );
 
-    expect(publishMock).toHaveBeenCalled();
-  });
-
-  it('does not consume in the jobs program', async () => {
-    await withRole('scheduler', () => consumer.onModuleInit());
-    expect(harness.consume).not.toHaveBeenCalled();
+    expect(emails()).toHaveLength(1);
   });
 });

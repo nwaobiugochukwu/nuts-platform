@@ -1,4 +1,5 @@
-﻿import {
+﻿import { OtpThrottle } from '@api/common/decorators/custom-throttler.decorator';
+import {
   Body,
   Controller,
   Delete,
@@ -55,6 +56,7 @@ export class AdminUsersController {
   ) {}
 
   // REQUEST OTP FOR ADMIN ACTIONS
+  @OtpThrottle()
   @Post('request-otp')
   @HttpCode(HttpStatus.OK)
   @Message('Security verification code sent to your admin email')

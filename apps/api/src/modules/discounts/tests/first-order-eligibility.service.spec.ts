@@ -36,13 +36,12 @@ describe('FirstOrderEligibilityService', () => {
     expect(prisma.order.count).not.toHaveBeenCalled();
   });
 
-  it('answers from the cache when there is one, and forgets the answer on request', async () => {
+  it('answers from the cache when there is one (the cache-invalidation consumer forgets it when an order is placed)', async () => {
     const prisma = prismaWith(1);
     const cache = {
       wrap: jest.fn(
         (_key: string, _ttl: number, load: () => Promise<boolean>) => load(),
       ),
-      del: jest.fn().mockResolvedValue(undefined),
     };
     const service = new FirstOrderEligibilityService(
       prisma as never,
@@ -50,20 +49,12 @@ describe('FirstOrderEligibilityService', () => {
     );
 
     await service.hasPriorOrders('u1');
-    await service.invalidate('u1');
 
     expect(cache.wrap).toHaveBeenCalledWith(
       'user:has-prior-orders:u1',
       300,
       expect.any(Function),
     );
-    expect(cache.del).toHaveBeenCalledWith('user:has-prior-orders:u1');
-  });
-
-  it('invalidating with no cache is harmless', async () => {
-    await expect(
-      new FirstOrderEligibilityService(prismaWith(0) as never).invalidate('u1'),
-    ).resolves.toBeUndefined();
   });
 });
 

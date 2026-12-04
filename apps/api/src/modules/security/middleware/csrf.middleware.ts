@@ -34,6 +34,12 @@ export class CsrfMiddleware implements NestMiddleware {
       return next();
     }
 
+    // 0.05 Links in emails carry a signed token that proves who they are for, and they are opened
+    // by mail clients (one-click unsubscribe) that have no cookies and no trusted browser origin.
+    if (this.isSignedLinkPath(req.path)) {
+      return next();
+    }
+
     // 0.1 Server-Sent Events (SSE) streaming connections are persistent push streams
     // that never mutate state. They must never set CSRF cookies or churn tokens.
     if (this.isEventStream(req)) {
@@ -280,6 +286,13 @@ export class CsrfMiddleware implements NestMiddleware {
    *    users in decoupled cross-site architectures.
    * 3. Custom regex/string exemptions configured at initialization.
    */
+  /** Paths authenticated by a signed token in the URL instead of a session. */
+  private isSignedLinkPath(path: string | undefined): boolean {
+    if (!path) return false;
+    const cleanPath = path.split('?')[0].replace(/\/+$/, '').toLowerCase();
+    return /(^|\/)notifications\/unsubscribe$/.test(cleanPath);
+  }
+
   private isWebhookPath(path: string | undefined): boolean {
     if (!path) return false;
     const cleanPath = path.split('?')[0].replace(/\/+$/, '').toLowerCase();

@@ -11,6 +11,8 @@ export interface SendEmailOptions {
   cc?: string | string[];
   bcc?: string | string[];
   replyTo?: string;
+  /** Aborted when the caller gives up (a queue handler past its time limit); the send stops with it. */
+  signal?: AbortSignal;
 }
 
 export interface EmailProvider {

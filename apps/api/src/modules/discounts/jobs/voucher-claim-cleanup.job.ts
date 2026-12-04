@@ -1,5 +1,4 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
-import { Cron, CronExpression } from '@nestjs/schedule';
 import type Redis from 'ioredis';
 import { REDIS_CLIENT } from '@api/infrastructure/cache/redis.module';
 import { runWithCronLock } from '@api/infrastructure/cache/cron-lock.util';
@@ -18,7 +17,7 @@ export class VoucherClaimCleanupJob {
     @Inject(REDIS_CLIENT) private readonly redis: Redis,
   ) {}
 
-  @Cron(CronExpression.EVERY_DAY_AT_4AM)
+  /** Run by the `voucher-claim-cleanup` Temporal Schedule (scheduled-jobs.constants.ts). */
   async purge(): Promise<void> {
     try {
       await runWithCronLock(

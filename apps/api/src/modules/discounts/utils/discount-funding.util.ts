@@ -89,10 +89,18 @@ export function computeVendorEarnings(
  * same order twice decrements once. Run it inside the transaction that changes
  * the order status.
  */
+export interface ReleasedDiscountUsage {
+  discountId: string;
+  userId: string;
+  /** True when the shopper's voucher claim for this order went back to RELEASED. */
+  voucherReleased: boolean;
+}
+
 export async function releaseDiscountUsage(
   tx: Writer,
   orderId: string,
-): Promise<void> {
+): Promise<ReleasedDiscountUsage[]> {
+  const released: ReleasedDiscountUsage[] = [];
   const usages = await tx.discountCodeUsage.findMany({
     where: { orderId },
     select: { id: true, discountCodeId: true, userId: true },
@@ -110,7 +118,7 @@ export async function releaseDiscountUsage(
     });
     // The voucher that order consumed goes back to the customer's wallet
     // history as released (they may claim it again if it is still valid).
-    await tx.discountCodeClaim.updateMany({
+    const claim = await tx.discountCodeClaim.updateMany({
       where: {
         discountCodeId: usage.discountCodeId,
         userId: usage.userId,
@@ -127,7 +135,13 @@ export async function releaseDiscountUsage(
       },
       data: { usageCount: { decrement: 1 } },
     });
+    released.push({
+      discountId: usage.discountCodeId,
+      userId: usage.userId,
+      voucherReleased: (claim?.count ?? 0) > 0,
+    });
   }
+  return released;
 }
 
 /**

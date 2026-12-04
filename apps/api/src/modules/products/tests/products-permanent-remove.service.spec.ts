@@ -3,6 +3,7 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { Prisma } from '@prisma/client';
 import { CacheService } from '@api/infrastructure/cache/cache.service';
 import { PrismaService } from '@api/infrastructure/database/prisma.service';
+import { FakeTransactionRunner } from '@api/infrastructure/database/tests/fake-transaction-runner-spec';
 import { TransactionRunnerService } from '@api/infrastructure/database/transaction-runner.service';
 import { AuditLogService } from '@api/modules/audit/services/audit-log.service';
 import { CategoriesService } from '../../categories/services/categories.service';
@@ -58,10 +59,7 @@ describe('ProductsService: permanentRemove', () => {
         { provide: PrismaService, useValue: mockPrisma },
         {
           provide: TransactionRunnerService,
-          useValue: new TransactionRunnerService(
-            mockPrisma as never,
-            {} as never,
-          ),
+          useValue: new FakeTransactionRunner(mockPrisma),
         },
         { provide: CacheService, useValue: mockCacheService },
         { provide: AuditLogService, useValue: { log: jest.fn() } },
@@ -97,13 +95,13 @@ describe('ProductsService: permanentRemove', () => {
     expect(mockPrisma.product.delete).not.toHaveBeenCalled();
   });
 
-  it('deletes a product that was never ordered and clears its caches', async () => {
+  it('deletes a product that was never ordered and does not touch the shared cache (the consumer clears it)', async () => {
     await service.permanentRemove('prod-1');
 
     expect(mockPrisma.product.delete).toHaveBeenCalledWith({
       where: { id: 'prod-1' },
     });
-    expect(mockCacheService.del).toHaveBeenCalled();
+    expect(mockCacheService.del).not.toHaveBeenCalled();
   });
 
   it('reports an order placed during the delete as a conflict, not a bad request', async () => {

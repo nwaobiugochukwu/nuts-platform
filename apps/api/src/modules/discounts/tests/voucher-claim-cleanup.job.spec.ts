@@ -1,4 +1,4 @@
-import { fakeCronRedis } from '@api/infrastructure/cache/cron-lock-harness-spec';
+import { fakeCronRedis } from '@api/infrastructure/cache/tests/cron-lock-harness-spec';
 import { VoucherClaimCleanupJob } from '../jobs/voucher-claim-cleanup.job';
 
 describe('VoucherClaimCleanupJob', () => {
@@ -67,7 +67,7 @@ describe('VoucherClaimCleanupJob', () => {
     expect(claims.purgeStale).not.toHaveBeenCalled();
   });
 
-  it('logs a failure and does not throw, so the scheduler keeps running', async () => {
+  it('logs a failure and does not throw, so the schedule keeps running', async () => {
     claims.purgeStale.mockRejectedValue(new Error('db down'));
     const { cron } = build();
 

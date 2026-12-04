@@ -1,4 +1,4 @@
-import { fakeCronRedis } from '@api/infrastructure/cache/cron-lock-harness-spec';
+import { fakeCronRedis } from '@api/infrastructure/cache/tests/cron-lock-harness-spec';
 import { AbandonedCartPurgeJob } from '../jobs/abandoned-cart-purge.job';
 
 const DAY = 24 * 60 * 60 * 1000;

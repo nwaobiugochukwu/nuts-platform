@@ -4,7 +4,6 @@ import { runWithCronLock } from '@api/infrastructure/cache/cron-lock.util';
 import { REDIS_CLIENT } from '@api/infrastructure/cache/redis.constants';
 import { PrismaService } from '@api/infrastructure/database/prisma.service';
 import { Inject, Injectable, Logger } from '@nestjs/common';
-import { Cron } from '@nestjs/schedule';
 import type Redis from 'ioredis';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -110,10 +109,7 @@ export class ActivityRetentionJob {
     @Inject(REDIS_CLIENT) private readonly redis: Redis,
   ) {}
 
-  @Cron('0 30 3 * * *', {
-    name: 'activity-retention',
-    timeZone: 'Africa/Lagos',
-  })
+  /** Run by the `activity-retention` Temporal Schedule (scheduled-jobs.constants.ts). */
   async pruneExpiredActivity(): Promise<void> {
     try {
       await runWithCronLock(

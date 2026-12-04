@@ -3,6 +3,7 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { CacheService } from '@api/infrastructure/cache/cache.service';
 import { PrismaService } from '@api/infrastructure/database/prisma.service';
 import { ProductVariantsService } from '../services/product-variants.service';
+import { FakeTransactionRunner } from '@api/infrastructure/database/tests/fake-transaction-runner-spec';
 import { TransactionRunnerService } from '@api/infrastructure/database/transaction-runner.service';
 
 const mockPrisma = {
@@ -47,10 +48,7 @@ describe('ProductVariantsService', () => {
         { provide: PrismaService, useValue: mockPrisma },
         {
           provide: TransactionRunnerService,
-          useValue: new TransactionRunnerService(
-            mockPrisma as never,
-            {} as never,
-          ),
+          useValue: new FakeTransactionRunner(mockPrisma),
         },
         { provide: CacheService, useValue: mockCacheService },
       ],
@@ -115,6 +113,9 @@ describe('ProductVariantsService', () => {
           data: expect.objectContaining({ productId: 'prod-456' }) as unknown,
         }),
       );
+      // The cache is cleared by the cache-invalidation consumer, from product.variant_added.
+      expect(mockCacheService.del).not.toHaveBeenCalled();
+      expect(mockCacheService.invalidateProductCache).not.toHaveBeenCalled();
     });
 
     it('should throw NotFoundException if product does not exist', async () => {

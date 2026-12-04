@@ -3,12 +3,9 @@ import {
   BadRequestException,
   Injectable,
   NotFoundException,
-  OnModuleInit,
   Optional,
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
-import { roleCan } from '@api/config/process-role.config';
-import { RecommendationRefreshService } from '@api/modules/tracking/services/recommendation-refresh.service';
 import { PrismaService } from '@api/infrastructure/database/prisma.service';
 import { TransactionRunnerService } from '@api/infrastructure/database/transaction-runner.service';
 import { ProductCatalogService } from '@api/modules/products/services/product-catalog.service';
@@ -33,31 +30,14 @@ import {
 export const NOT_INTERESTED_EVENT = 'NOT_INTERESTED';
 
 @Injectable()
-export class PersonalizedFeedService implements OnModuleInit {
+export class PersonalizedFeedService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly transactions: TransactionRunnerService,
     private readonly products: ProductCatalogService,
     private readonly popular: PopularProductsService,
     @Optional() private readonly cacheService?: CacheService,
-    @Optional() private readonly refresh?: RecommendationRefreshService,
   ) {}
-
-  /**
-   * In the worker, after a shopper's burst of clicks has been stored and their cached feed
-   * cleared, recompute it here so the shopper's next read is a cache hit instead of a
-   * multi-second recompute on the request.
-   */
-  onModuleInit(): void {
-    if (!roleCan('consumers')) return;
-    this.refresh?.registerWarmer((actor) =>
-      this.forYou(
-        actor.userId ?? undefined,
-        actor.sessionId ?? undefined,
-        actor.visitorId ?? undefined,
-      ),
-    );
-  }
 
   async forYou(userId?: string, sessionId?: string, visitorId?: string) {
     const actorKey = userId ?? visitorId ?? sessionId ?? 'anonymous';

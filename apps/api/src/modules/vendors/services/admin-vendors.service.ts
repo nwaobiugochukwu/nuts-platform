@@ -1,21 +1,19 @@
 ﻿import {
   ConflictException,
   Injectable,
-  Logger,
   NotFoundException,
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { VendorProfileDto } from '@api/modules/vendors/dto/vendor-response.dto';
 import { VendorStatusResponseDto } from '@api/modules/vendors/dto/vendor-status-response.dto';
 import { assertVendorHasNoHistory } from '@api/modules/vendors/utils/vendor-history.util';
-import { CacheService } from '@api/infrastructure/cache/cache.service';
-import { EmailService } from '@api/infrastructure/mail/email.service';
 import { PrismaService } from '@api/infrastructure/database/prisma.service';
 import {
-  VENDOR_STORE,
-  VENDOR_STORE_PRODUCTS,
-} from '@api/common/constants/cache.constants';
-import { createPaginationMeta } from '@api/common/utils/pagination-meta.util';
+  TransactionRunnerService,
+  type TransactionContext,
+} from '@api/infrastructure/database/transaction-runner.service';
+import { DomainEvents } from '@api/infrastructure/messaging/events/domain-events.constants';
+import { buildPaginationMeta } from '@api/common/utils/pagination-meta.util';
 import { getPagination } from '@api/common/utils/pagination.util';
 import { QueryAdminVendorsDto } from '../dto/query-admin-vendors.dto';
 import { auditDetails } from '@api/modules/audit/utils/audit-details.util';
@@ -67,28 +65,18 @@ interface StatusTransition {
   extraData?: Prisma.VendorUpdateInput;
 }
 
-/**
- * Public listing caches (`VendorsService.getPublicVendors`) and product listings
- * embed vendor visibility. Any moderation change must evict them, otherwise a
- * deactivated/deleted vendor stays publicly visible until the TTL (1h in prod).
- */
-const PUBLIC_VENDOR_LIST_PATTERN = 'vendors:public:*';
-const PUBLIC_PRODUCT_LIST_PATTERN = 'products:public:*';
-
 @Injectable()
 export class AdminVendorsService {
-  private readonly logger = new Logger(AdminVendorsService.name);
   private readonly vendorSelect = vendorSelect;
 
   constructor(
     private readonly prisma: PrismaService,
-    private readonly cacheService: CacheService,
-    private readonly emailService: EmailService,
+    private readonly transactions: TransactionRunnerService,
   ) {}
 
   async findAll(query: QueryAdminVendorsDto): Promise<{
     data: VendorProfileDto[];
-    meta: ReturnType<typeof createPaginationMeta>;
+    meta: ReturnType<typeof buildPaginationMeta>;
   }> {
     const {
       page = 1,
@@ -141,7 +129,7 @@ export class AdminVendorsService {
 
     return {
       data: vendors.map((vendor) => this.toVendorProfile(vendor)),
-      meta: createPaginationMeta(total, page, limit),
+      meta: buildPaginationMeta(total, page, limit),
     };
   }
 
@@ -212,10 +200,27 @@ export class AdminVendorsService {
       storeSlug: string;
     };
     try {
-      vendor = await this.prisma.vendor.delete({
-        where: { id },
-        select: { id: true, email: true, storeName: true, storeSlug: true },
-      });
+      vendor = await this.transactions.run(
+        async (ctx) => {
+          const row = await ctx.tx.vendor.delete({
+            where: { id },
+            select: {
+              id: true,
+              email: true,
+              storeName: true,
+              storeSlug: true,
+            },
+          });
+          await ctx.publish({
+            type: DomainEvents.VENDOR_DELETED,
+            aggregate: { type: 'vendor', id },
+            actor: { type: 'admin', id: adminId },
+            payload: { vendorId: id, storeSlug: row.storeSlug },
+          });
+          return row;
+        },
+        { name: 'vendor.admin-delete', preset: 'short' },
+      );
     } catch (error) {
       if (
         error instanceof Prisma.PrismaClientKnownRequestError &&
@@ -235,7 +240,6 @@ export class AdminVendorsService {
         storeName: vendor.storeName,
       },
     });
-    await Promise.all([this.invalidateVendorCaches(vendor.storeSlug)]);
   }
 
   /**
@@ -263,12 +267,23 @@ export class AdminVendorsService {
     }
 
     let vendor: Prisma.VendorGetPayload<{ select: typeof statusSelect }>;
+    const previous = (before as Record<StatusField, boolean>)[field];
     try {
-      vendor = await this.prisma.vendor.update({
-        where: { id },
-        data: { ...extraData, [field]: value },
-        select: statusSelect,
-      });
+      vendor = await this.transactions.run(
+        async (ctx) => {
+          const row = await ctx.tx.vendor.update({
+            where: { id },
+            data: { ...extraData, [field]: value },
+            select: statusSelect,
+          });
+          // Only a real change is a fact: repeating a moderation call must not send the vendor a second email.
+          if (previous !== value) {
+            await this.publishTransition(ctx, adminId, action, row);
+          }
+          return row;
+        },
+        { name: `vendor.admin-${action.toLowerCase()}`, preset: 'short' },
+      );
     } catch (error) {
       // Vendor deleted between the read and the write.
       this.rethrowNotFound(error);
@@ -288,22 +303,6 @@ export class AdminVendorsService {
         },
       },
     });
-    await Promise.all([this.invalidateVendorCaches(vendor.storeSlug)]);
-
-    if (action === 'APPROVE_VENDOR' && value === true) {
-      void this.emailService
-        .sendVendorApprovedEmail(
-          vendor.email,
-          vendor.storeName,
-          vendor.firstName || undefined,
-        )
-        .catch((err) => {
-          this.logger.error(
-            `Failed to send vendor approval email to ${vendor.email}`,
-            err,
-          );
-        });
-    }
 
     return {
       id: vendor.id,
@@ -314,26 +313,69 @@ export class AdminVendorsService {
     };
   }
 
-  /**
-   * Cache eviction is best-effort: the DB write has already committed, so a
-   * Redis outage must not turn a successful moderation action into a 500.
-   * CacheService already logs Redis failures; this guards against anything else.
-   */
-  private async invalidateVendorCaches(storeSlug: string): Promise<void> {
-    const results = await Promise.allSettled([
-      this.cacheService.del(VENDOR_STORE(storeSlug)),
-      this.cacheService.del(VENDOR_STORE_PRODUCTS(storeSlug)),
-      this.cacheService.delByPattern(PUBLIC_VENDOR_LIST_PATTERN),
-      this.cacheService.delByPattern(PUBLIC_PRODUCT_LIST_PATTERN),
-    ]);
-
-    for (const result of results) {
-      if (result.status === 'rejected') {
-        this.logger.warn(
-          `Vendor cache invalidation failed for "${storeSlug}"`,
-          result.reason,
-        );
-      }
+  /** The fact for a moderation change, in the transaction that made it. */
+  private async publishTransition(
+    ctx: TransactionContext,
+    adminId: string,
+    action: string,
+    vendor: Prisma.VendorGetPayload<{ select: typeof statusSelect }>,
+  ): Promise<void> {
+    const aggregate = { type: 'vendor', id: vendor.id };
+    const actor = { type: 'admin' as const, id: adminId };
+    switch (action) {
+      case 'APPROVE_VENDOR':
+        await ctx.publish({
+          type: DomainEvents.VENDOR_APPROVED,
+          aggregate,
+          actor,
+          payload: {
+            vendorId: vendor.id,
+            email: vendor.email,
+            storeName: vendor.storeName,
+            firstName: vendor.firstName || null,
+            adminId,
+            storeSlug: vendor.storeSlug,
+          },
+        });
+        return;
+      case 'VERIFY_VENDOR':
+        await ctx.publish({
+          type: DomainEvents.VENDOR_VERIFIED,
+          aggregate,
+          actor,
+          payload: {
+            vendorId: vendor.id,
+            adminId,
+            storeSlug: vendor.storeSlug,
+          },
+        });
+        return;
+      case 'DEACTIVATE_VENDOR':
+        await ctx.publish({
+          type: DomainEvents.VENDOR_DEACTIVATED,
+          aggregate,
+          actor,
+          payload: {
+            vendorId: vendor.id,
+            by: 'ADMIN',
+            adminId,
+            storeSlug: vendor.storeSlug,
+          },
+        });
+        return;
+      case 'REACTIVATE_VENDOR':
+        await ctx.publish({
+          type: DomainEvents.VENDOR_REACTIVATED,
+          aggregate,
+          actor,
+          payload: {
+            vendorId: vendor.id,
+            by: 'ADMIN',
+            adminId,
+            storeSlug: vendor.storeSlug,
+          },
+        });
+        return;
     }
   }
 

@@ -4,7 +4,6 @@ import {
   Injectable,
   Logger,
   NotFoundException,
-  Optional,
 } from '@nestjs/common';
 import {
   AnnouncementAudience,
@@ -13,11 +12,11 @@ import {
   Prisma,
   ROLE,
 } from '@prisma/client';
-import { AuditLogService } from '@api/modules/audit/services/audit-log.service';
 import { PrismaService } from '@api/infrastructure/database/prisma.service';
-import { NotificationsService } from '@api/modules/notifications/services/notifications.service';
-import { WorkflowClientService } from '@api/infrastructure/workflows/workflow-client.service';
-import { TASK_QUEUES } from '@api/infrastructure/workflows/workflow.config';
+import { TransactionRunnerService } from '@api/infrastructure/database/transaction-runner.service';
+import type { TransactionContext } from '@api/infrastructure/database/transaction-runner.service';
+import { DomainEvents } from '@api/infrastructure/messaging/events/domain-events.constants';
+import type { EventActor } from '@api/infrastructure/messaging/events/event-envelope.types';
 import {
   CreateAdminAnnouncementDto,
   QueryAdminAnnouncementsDto,
@@ -25,33 +24,15 @@ import {
   UpdateAdminAnnouncementDto,
   type CampaignAnnouncementAudience,
 } from '../dto/admin-announcement.dto';
+import { summarizeError } from '@api/infrastructure/messaging/events/ops-event.util';
+import { PUBLISHING_LEASE_MS } from '../constants/announcement-delivery.constants';
+import {
+  audienceProblem,
+  destinationProblem,
+} from '../utils/announcement-validation.util';
 import { auditDetails } from '@api/modules/audit/utils/audit-details.util';
 
-const DELIVERY_BATCH_SIZE = 200;
-const ANNOUNCEMENT_DESTINATIONS: Record<
-  AnnouncementAudience,
-  ReadonlySet<string>
-> = {
-  [AnnouncementAudience.CUSTOMERS]: new Set([
-    '/',
-    '/product',
-    '/search',
-    '/cart',
-    '/order',
-    '/account/following',
-  ]),
-  [AnnouncementAudience.VENDORS]: new Set([
-    '/vendor/product',
-    '/vendor/order',
-    '/vendor/analytic',
-    '/vendor/discount',
-    '/vendor/setting',
-    '/vendor/notifications',
-    '/vendor/wallet',
-  ]),
-  // Retained only so existing campaigns remain readable in the audit history.
-  [AnnouncementAudience.ADMINISTRATORS]: new Set(),
-};
+type Trigger = 'manual' | 'scheduled' | 'recovery';
 
 @Injectable()
 export class AdminAnnouncementsService {
@@ -59,9 +40,7 @@ export class AdminAnnouncementsService {
 
   constructor(
     private readonly prisma: PrismaService,
-    private readonly notifications: NotificationsService,
-    private readonly auditLog: AuditLogService,
-    @Optional() private readonly temporal?: WorkflowClientService,
+    private readonly transactions: TransactionRunnerService,
   ) {}
 
   async list(query: QueryAdminAnnouncementsDto) {
@@ -139,16 +118,32 @@ export class AdminAnnouncementsService {
     const link = dto.link?.trim() || null;
     this.assertDestination(dto.audience, link);
 
-    const announcement = await this.prisma.announcement.create({
-      data: {
-        title: dto.title.trim(),
-        message: dto.message.trim(),
-        audience: dto.audience,
-        priority: dto.priority ?? NotificationPriority.MEDIUM,
-        link,
-        createdByAdminId: adminId,
+    const announcement = await this.transactions.run(
+      async (ctx) => {
+        const created = await ctx.tx.announcement.create({
+          data: {
+            title: dto.title.trim(),
+            message: dto.message.trim(),
+            audience: dto.audience,
+            priority: dto.priority ?? NotificationPriority.MEDIUM,
+            link,
+            createdByAdminId: adminId,
+          },
+        });
+        await ctx.publish({
+          type: DomainEvents.ANNOUNCEMENT_DRAFTED,
+          aggregate: { type: 'announcement', id: created.id },
+          actor: this.actor(adminId),
+          payload: {
+            announcementId: created.id,
+            audience: created.audience,
+            adminId,
+          },
+        });
+        return created;
       },
-    });
+      { name: 'announcement.create', preset: 'short' },
+    );
 
     auditDetails({
       entityId: announcement.id,
@@ -160,7 +155,11 @@ export class AdminAnnouncementsService {
     return announcement;
   }
 
-  async updateDraft(id: string, dto: UpdateAdminAnnouncementDto) {
+  async updateDraft(
+    id: string,
+    dto: UpdateAdminAnnouncementDto,
+    adminId?: string,
+  ) {
     const current = await this.getAnnouncementOrThrow(id);
     this.assertEditable(current.status);
     const audience = dto.audience ?? current.audience;
@@ -169,30 +168,46 @@ export class AdminAnnouncementsService {
     this.assertCampaignAudience(audience);
     this.assertDestination(audience, link);
 
-    const updated = await this.prisma.announcement.updateMany({
-      where: {
-        id,
-        status: {
-          in: [AnnouncementStatus.DRAFT, AnnouncementStatus.SCHEDULED],
-        },
+    const saved = await this.transactions.run(
+      async (ctx) => {
+        const updated = await ctx.tx.announcement.updateMany({
+          where: {
+            id,
+            status: {
+              in: [AnnouncementStatus.DRAFT, AnnouncementStatus.SCHEDULED],
+            },
+          },
+          data: {
+            status: AnnouncementStatus.DRAFT,
+            scheduledAt: null,
+            lastError: null,
+            ...(dto.title !== undefined && { title: dto.title.trim() }),
+            ...(dto.message !== undefined && { message: dto.message.trim() }),
+            ...(dto.audience !== undefined && { audience: dto.audience }),
+            ...(dto.priority !== undefined && { priority: dto.priority }),
+            ...(dto.link !== undefined && { link: dto.link?.trim() || null }),
+          },
+        });
+        if (updated.count === 0) {
+          throw new ConflictException(
+            'The announcement changed before it could be updated',
+          );
+        }
+        const row = await this.getAnnouncementOrThrow(id, ctx.tx);
+        await ctx.publish({
+          type: DomainEvents.ANNOUNCEMENT_UPDATED,
+          aggregate: { type: 'announcement', id },
+          actor: this.actor(adminId),
+          payload: {
+            announcementId: id,
+            audience: row.audience,
+            ...(adminId && { adminId }),
+          },
+        });
+        return row;
       },
-      data: {
-        status: AnnouncementStatus.DRAFT,
-        scheduledAt: null,
-        lastError: null,
-        ...(dto.title !== undefined && { title: dto.title.trim() }),
-        ...(dto.message !== undefined && { message: dto.message.trim() }),
-        ...(dto.audience !== undefined && { audience: dto.audience }),
-        ...(dto.priority !== undefined && { priority: dto.priority }),
-        ...(dto.link !== undefined && { link: dto.link?.trim() || null }),
-      },
-    });
-    if (updated.count === 0) {
-      throw new ConflictException(
-        'The announcement changed before it could be updated',
-      );
-    }
-    const saved = await this.getAnnouncementOrThrow(id);
+      { name: 'announcement.update', preset: 'short' },
+    );
 
     auditDetails({
       entityId: saved.id,
@@ -204,7 +219,11 @@ export class AdminAnnouncementsService {
     return saved;
   }
 
-  async schedule(id: string, dto: ScheduleAdminAnnouncementDto) {
+  async schedule(
+    id: string,
+    dto: ScheduleAdminAnnouncementDto,
+    adminId?: string,
+  ) {
     const scheduledAt = new Date(dto.scheduledAt);
     if (!Number.isFinite(scheduledAt.getTime()) || scheduledAt <= new Date()) {
       throw new BadRequestException(
@@ -216,55 +235,74 @@ export class AdminAnnouncementsService {
     this.assertEditable(current.status);
     this.assertCampaignAudience(current.audience);
     this.assertDestination(current.audience, current.link);
+    const isReschedule = current.status === AnnouncementStatus.SCHEDULED;
 
-    const scheduled = await this.prisma.announcement.updateMany({
-      where: {
-        id,
-        status: {
-          in: [AnnouncementStatus.DRAFT, AnnouncementStatus.SCHEDULED],
-        },
+    const saved = await this.transactions.run(
+      async (ctx) => {
+        const scheduled = await ctx.tx.announcement.updateMany({
+          where: {
+            id,
+            status: {
+              in: [AnnouncementStatus.DRAFT, AnnouncementStatus.SCHEDULED],
+            },
+          },
+          data: {
+            status: AnnouncementStatus.SCHEDULED,
+            scheduledAt,
+            processingAt: null,
+            lastError: null,
+          },
+        });
+        if (scheduled.count === 0) {
+          throw new ConflictException(
+            'The announcement changed before it could be scheduled',
+          );
+        }
+        const row = await this.getAnnouncementOrThrow(id, ctx.tx);
+        const payload = {
+          announcementId: id,
+          audience: row.audience,
+          scheduledAt: scheduledAt.toISOString(),
+          ...(adminId && { adminId }),
+        };
+        if (isReschedule) {
+          await ctx.publish({
+            type: DomainEvents.ANNOUNCEMENT_RESCHEDULED,
+            aggregate: { type: 'announcement', id },
+            actor: this.actor(adminId),
+            payload: {
+              ...payload,
+              ...(current.scheduledAt && {
+                previousScheduledAt: current.scheduledAt.toISOString(),
+              }),
+            },
+          });
+        } else {
+          await ctx.publish({
+            type: DomainEvents.ANNOUNCEMENT_SCHEDULED,
+            aggregate: { type: 'announcement', id },
+            actor: this.actor(adminId),
+            payload,
+          });
+        }
+        // The durable Temporal timer is set (or replaced) by the announcement-publish trigger consumer
+        // from announcement.scheduled / announcement.rescheduled.
+        return row;
       },
-      data: {
-        status: AnnouncementStatus.SCHEDULED,
-        scheduledAt,
-        processingAt: null,
-        lastError: null,
-      },
-    });
-    if (scheduled.count === 0) {
-      throw new ConflictException(
-        'The announcement changed before it could be scheduled',
-      );
-    }
-    const saved = await this.getAnnouncementOrThrow(id);
+      { name: 'announcement.schedule', preset: 'short' },
+    );
 
     auditDetails({
       entityId: id,
       payload: { scheduledAt: scheduledAt.toISOString() },
     });
-
-    // W6: replace the per-minute cron poll with a durable Temporal timer.
-    void this.temporal
-      ?.startWorkflow({
-        workflowType: 'announcementPublishWorkflow',
-        workflowId: `announcement:${id}`,
-        taskQueue: TASK_QUEUES.comms,
-        args: [{ announcementId: id, scheduledAtMs: scheduledAt.getTime() }],
-      })
-      .catch((err: unknown) => {
-        this.logger.error(
-          `Failed to start announcement workflow for ${id}: ${err instanceof Error ? err.message : String(err)}`,
-        );
-      });
-
     return saved;
   }
 
-  async publishNow(id: string) {
+  async publishNow(id: string, adminId?: string) {
     const current = await this.getAnnouncementOrThrow(id);
     this.assertCampaignAudience(current.audience);
     this.assertDestination(current.audience, current.link);
-    if (current.status === AnnouncementStatus.PUBLISHING) return current;
     if (
       current.status === AnnouncementStatus.PUBLISHED ||
       current.status === AnnouncementStatus.ARCHIVED
@@ -274,43 +312,59 @@ export class AdminAnnouncementsService {
       );
     }
 
-    const claimed = await this.prisma.announcement.updateMany({
-      where: {
-        id,
-        status: {
-          in: [
-            AnnouncementStatus.DRAFT,
-            AnnouncementStatus.SCHEDULED,
-            AnnouncementStatus.FAILED,
-          ],
-        },
-      },
-      data: {
-        status: AnnouncementStatus.PUBLISHING,
-        scheduledAt: null,
-        processingAt: new Date(),
-        lastError: null,
-      },
-    });
+    const saved = await this.transactions.run(
+      async (ctx) => {
+        const now = new Date();
+        const claimed = await ctx.tx.announcement.updateMany({
+          where: {
+            id,
+            status: {
+              in: [
+                AnnouncementStatus.DRAFT,
+                AnnouncementStatus.SCHEDULED,
+                AnnouncementStatus.FAILED,
+              ],
+            },
+          },
+          data: {
+            status: AnnouncementStatus.PUBLISHING,
+            scheduledAt: null,
+            processingAt: now,
+            lastError: null,
+          },
+        });
 
-    if (claimed.count === 0) {
-      const latest = await this.getAnnouncementOrThrow(id);
-      if (latest.status === AnnouncementStatus.PUBLISHING) return latest;
-      throw new ConflictException(
-        'The announcement status changed before it could be published',
-      );
-    }
+        if (claimed.count === 1) {
+          await this.publishClaimed(
+            ctx,
+            current.audience,
+            id,
+            'manual',
+            adminId,
+          );
+        } else {
+          const latest = await this.getAnnouncementOrThrow(id, ctx.tx);
+          if (latest.status !== AnnouncementStatus.PUBLISHING) {
+            throw new ConflictException(
+              'The announcement status changed before it could be published',
+            );
+          }
+          // Already being delivered: take it over only when that delivery stalled.
+          await this.reclaimStale(ctx, latest, now, adminId);
+        }
+        return this.getAnnouncementOrThrow(id, ctx.tx);
+      },
+      { name: 'announcement.publish-now', preset: 'short' },
+    );
 
     auditDetails({
       entityId: id,
       payload: { audience: current.audience },
     });
-
-    this.startDelivery(id);
-    return this.getAnnouncementOrThrow(id);
+    return saved;
   }
 
-  async archive(id: string) {
+  async archive(id: string, adminId?: string) {
     const current = await this.getAnnouncementOrThrow(id);
     if (
       current.status === AnnouncementStatus.PUBLISHING ||
@@ -321,29 +375,46 @@ export class AdminAnnouncementsService {
       );
     }
 
-    const archived = await this.prisma.announcement.updateMany({
-      where: {
-        id,
-        status: {
-          in: [
-            AnnouncementStatus.DRAFT,
-            AnnouncementStatus.SCHEDULED,
-            AnnouncementStatus.PUBLISHED,
-            AnnouncementStatus.FAILED,
-          ],
-        },
+    const saved = await this.transactions.run(
+      async (ctx) => {
+        const archived = await ctx.tx.announcement.updateMany({
+          where: {
+            id,
+            status: {
+              in: [
+                AnnouncementStatus.DRAFT,
+                AnnouncementStatus.SCHEDULED,
+                AnnouncementStatus.PUBLISHED,
+                AnnouncementStatus.FAILED,
+              ],
+            },
+          },
+          data: {
+            status: AnnouncementStatus.ARCHIVED,
+            scheduledAt: null,
+          },
+        });
+        if (archived.count === 0) {
+          throw new ConflictException(
+            'The announcement changed before it could be archived',
+          );
+        }
+        await ctx.publish({
+          type: DomainEvents.ANNOUNCEMENT_ARCHIVED,
+          aggregate: { type: 'announcement', id },
+          actor: this.actor(adminId),
+          payload: {
+            announcementId: id,
+            audience: current.audience,
+            previousStatus: current.status,
+            ...(adminId && { adminId }),
+          },
+        });
+        return this.getAnnouncementOrThrow(id, ctx.tx);
       },
-      data: {
-        status: AnnouncementStatus.ARCHIVED,
-        scheduledAt: null,
-      },
-    });
-    if (archived.count === 0) {
-      throw new ConflictException(
-        'The announcement changed before it could be archived',
-      );
-    }
-    const saved = await this.getAnnouncementOrThrow(id);
+      { name: 'announcement.archive', preset: 'short' },
+    );
+
     auditDetails({
       entityId: id,
       payload: { previousStatus: current.status },
@@ -351,131 +422,174 @@ export class AdminAnnouncementsService {
     return saved;
   }
 
-  /** Public entry point used by the W6 Temporal activity. */
-  async deliverScheduled(id: string): Promise<void> {
-    await this.deliver(id);
-  }
-
-  private startDelivery(id: string): void {
-    void this.deliver(id);
-  }
-
-  private async deliver(id: string): Promise<void> {
-    try {
-      const announcement = await this.getAnnouncementOrThrow(id);
-      if (announcement.status !== AnnouncementStatus.PUBLISHING) return;
-
-      this.assertCampaignAudience(announcement.audience);
-      this.assertDestination(announcement.audience, announcement.link);
-      const role: Extract<ROLE, 'USER' | 'VENDOR'> =
-        announcement.audience === AnnouncementAudience.CUSTOMERS
-          ? ROLE.USER
-          : ROLE.VENDOR;
-      let lastId: string | undefined;
-
-      while (true) {
-        const recipients =
-          role === ROLE.USER
-            ? await this.prisma.user.findMany({
-                where: {
-                  isActive: true,
-                  role: ROLE.USER,
-                  ...(lastId ? { id: { gt: lastId } } : {}),
-                },
-                select: { id: true },
-                orderBy: { id: 'asc' },
-                take: DELIVERY_BATCH_SIZE,
-              })
-            : await this.prisma.vendor.findMany({
-                where: {
-                  isActive: true,
-                  isApproved: true,
-                  ...(lastId ? { id: { gt: lastId } } : {}),
-                },
-                select: { id: true },
-                orderBy: { id: 'asc' },
-                take: DELIVERY_BATCH_SIZE,
-              });
-
-        if (recipients.length === 0) break;
-
-        await this.notifications.createAnnouncementBatch({
-          announcementId: announcement.id,
-          recipients: recipients.map(({ id: recipientId }) => recipientId),
-          role,
-          title: announcement.title,
-          message: announcement.message,
-          priority: announcement.priority,
-          link: announcement.link,
+  /**
+   * Called by the announcement workflow when publishing gave up after its retries. Moves a row that
+   * is still SCHEDULED or PUBLISHING to FAILED, records a short sanitized reason and publishes
+   * `announcement.failed`, all in one transaction. A row in any other state (already published,
+   * archived, rescheduled, or already failed) is left alone, so a repeat is a no-op.
+   */
+  async markDeliveryFailed(id: string, reason: string): Promise<boolean> {
+    const summary = summarizeError(reason);
+    return this.transactions.run(
+      async (ctx) => {
+        const row = await ctx.tx.announcement.findUnique({
+          where: { id },
+          select: { audience: true },
         });
-
-        lastId = recipients[recipients.length - 1].id;
-        await this.prisma.announcement.updateMany({
-          where: { id, status: AnnouncementStatus.PUBLISHING },
-          data: { processingAt: new Date() },
-        });
-        if (recipients.length < DELIVERY_BATCH_SIZE) break;
-      }
-
-      const recipientCount = await this.prisma.notification.count({
-        where: {
-          dedupeKey: {
-            startsWith: `announcement:${announcement.id}:${role}:`,
+        if (!row) return false;
+        const failed = await ctx.tx.announcement.updateMany({
+          where: {
+            id,
+            status: {
+              in: [AnnouncementStatus.SCHEDULED, AnnouncementStatus.PUBLISHING],
+            },
           },
-        },
-      });
-      const publishedAt = new Date();
-      const completed = await this.prisma.announcement.updateMany({
-        where: { id, status: AnnouncementStatus.PUBLISHING },
-        data: {
-          status: AnnouncementStatus.PUBLISHED,
-          publishedAt,
-          processingAt: null,
-          recipientCount,
-          lastError: null,
-        },
-      });
-
-      if (completed.count > 0) {
-        await this.auditLog.log({
-          action: 'ANNOUNCEMENT_PUBLISHED',
-          entity: 'Announcement',
-          entityId: id,
-          adminId: announcement.createdByAdminId ?? undefined,
-          payload: {
-            audience: announcement.audience,
-            recipientCount,
-          },
-        });
-      }
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      this.logger.error(`Announcement ${id} delivery failed: ${message}`);
-      try {
-        await this.prisma.announcement.updateMany({
-          where: { id, status: AnnouncementStatus.PUBLISHING },
           data: {
             status: AnnouncementStatus.FAILED,
             processingAt: null,
-            lastError: message.slice(0, 1000),
+            lastError: summary,
           },
         });
-      } catch (persistenceError) {
-        this.logger.error(
-          `Could not mark announcement ${id} as failed: ${persistenceError instanceof Error ? persistenceError.message : String(persistenceError)}`,
+        if (failed.count === 0) return false;
+        await ctx.publish({
+          type: DomainEvents.ANNOUNCEMENT_FAILED,
+          aggregate: { type: 'announcement', id },
+          actor: { type: 'system' },
+          payload: {
+            announcementId: id,
+            audience: row.audience,
+            reason: summary,
+          },
+        });
+        await ctx.audit({
+          action: 'ANNOUNCEMENT_DELIVERY_FAILED',
+          entity: 'Announcement',
+          entityId: id,
+          payload: { error: summary },
+        });
+        return true;
+      },
+      { name: 'announcement.workflow-fail', preset: 'short' },
+    );
+  }
+
+  /**
+   * Entry point of the Temporal activity when a scheduled announcement's timer fires. It only
+   * claims the row (SCHEDULED and due -> PUBLISHING) and publishes `announcement.published` in
+   * the same transaction; the announcement-fanout consumer notifies the audience. Safe to call
+   * again: a row that is already PUBLISHING, PUBLISHED, ARCHIVED, drafted again or not due is a
+   * no-op, and a PUBLISHING row whose lease expired (a stalled delivery) is published again so a
+   * retry recovers it. Errors are not swallowed, so Temporal retries.
+   */
+  async deliverScheduled(id: string): Promise<void> {
+    await this.transactions.run(
+      async (ctx) => {
+        const now = new Date();
+        const claimed = await ctx.tx.announcement.updateMany({
+          where: {
+            id,
+            status: AnnouncementStatus.SCHEDULED,
+            scheduledAt: { lte: now },
+          },
+          data: {
+            status: AnnouncementStatus.PUBLISHING,
+            processingAt: now,
+            lastError: null,
+          },
+        });
+        const row = await ctx.tx.announcement.findUnique({ where: { id } });
+        if (!row) {
+          this.logger.warn(
+            `Announcement ${id} no longer exists; nothing to deliver.`,
+          );
+          return;
+        }
+        if (claimed.count === 1) {
+          await this.publishClaimed(
+            ctx,
+            row.audience,
+            id,
+            'scheduled',
+            row.createdByAdminId ?? undefined,
+          );
+          return;
+        }
+        if (row.status === AnnouncementStatus.PUBLISHING) {
+          await this.reclaimStale(
+            ctx,
+            row,
+            now,
+            row.createdByAdminId ?? undefined,
+          );
+          return;
+        }
+        this.logger.log(
+          `Announcement ${id} is ${row.status}${row.scheduledAt ? ` (scheduled ${row.scheduledAt.toISOString()})` : ''}; scheduled delivery skipped.`,
         );
-      }
-      await this.auditLog.log({
-        action: 'ANNOUNCEMENT_DELIVERY_FAILED',
-        entity: 'Announcement',
-        entityId: id,
-        payload: { error: message.slice(0, 500) },
-      });
+      },
+      { name: 'announcement.deliver-scheduled', preset: 'short' },
+    );
+  }
+
+  /** Publishes `announcement.published` for a row this transaction just claimed. */
+  private async publishClaimed(
+    ctx: TransactionContext,
+    audience: AnnouncementAudience,
+    id: string,
+    trigger: Trigger,
+    adminId?: string,
+  ): Promise<void> {
+    await ctx.publish({
+      type: DomainEvents.ANNOUNCEMENT_PUBLISHED,
+      aggregate: { type: 'announcement', id },
+      actor: this.actor(adminId),
+      payload: {
+        announcementId: id,
+        audience,
+        trigger,
+        ...(adminId && { adminId }),
+      },
+    });
+  }
+
+  /**
+   * A PUBLISHING row whose lease ran out (its fan-out stalled or was lost) is claimed again by
+   * moving the lease forward with a conditional update, then published again. The fan-out resumes
+   * where it stopped and never duplicates a notification. A live lease is left alone.
+   */
+  private async reclaimStale(
+    ctx: TransactionContext,
+    row: { id: string; audience: AnnouncementAudience },
+    now: Date,
+    adminId?: string,
+  ): Promise<void> {
+    const reclaimed = await ctx.tx.announcement.updateMany({
+      where: {
+        id: row.id,
+        status: AnnouncementStatus.PUBLISHING,
+        OR: [
+          { processingAt: null },
+          {
+            processingAt: { lt: new Date(now.getTime() - PUBLISHING_LEASE_MS) },
+          },
+        ],
+      },
+      data: { processingAt: now },
+    });
+    if (reclaimed.count === 1) {
+      await this.publishClaimed(ctx, row.audience, row.id, 'recovery', adminId);
     }
   }
 
-  private async getAnnouncementOrThrow(id: string) {
-    const announcement = await this.prisma.announcement.findUnique({
+  private actor(adminId?: string): EventActor {
+    return adminId ? { type: 'admin', id: adminId } : { type: 'system' };
+  }
+
+  private async getAnnouncementOrThrow(
+    id: string,
+    client: Prisma.TransactionClient | PrismaService = this.prisma,
+  ) {
+    const announcement = await client.announcement.findUnique({
       where: { id },
     });
     if (!announcement) throw new NotFoundException('Announcement not found');
@@ -496,25 +610,15 @@ export class AdminAnnouncementsService {
   private assertCampaignAudience(
     audience: AnnouncementAudience,
   ): asserts audience is CampaignAnnouncementAudience {
-    if (
-      audience !== AnnouncementAudience.CUSTOMERS &&
-      audience !== AnnouncementAudience.VENDORS
-    ) {
-      throw new BadRequestException(
-        'Administrator campaign audiences are retired. Choose customers or vendors before scheduling or publishing.',
-      );
-    }
+    const problem = audienceProblem(audience);
+    if (problem) throw new BadRequestException(problem);
   }
 
   private assertDestination(
     audience: AnnouncementAudience,
     link: string | null | undefined,
   ): void {
-    if (!link) return;
-    if (!ANNOUNCEMENT_DESTINATIONS[audience].has(link)) {
-      throw new BadRequestException(
-        'Choose an in-app destination available to the selected audience.',
-      );
-    }
+    const problem = destinationProblem(audience, link);
+    if (problem) throw new BadRequestException(problem);
   }
 }

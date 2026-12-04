@@ -1,4 +1,4 @@
-import { fakeCronRedis } from '@api/infrastructure/cache/cron-lock-harness-spec';
+import { fakeCronRedis } from '@api/infrastructure/cache/tests/cron-lock-harness-spec';
 import {
   ActivityRetentionJob,
   RETENTION_BATCH_SIZE,

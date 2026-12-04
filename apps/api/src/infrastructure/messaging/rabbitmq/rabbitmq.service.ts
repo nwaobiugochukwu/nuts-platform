@@ -13,7 +13,6 @@ import {
 import { ConfigService } from '@nestjs/config';
 import * as amqp from 'amqplib';
 import {
-  OBSOLETE_BINDINGS,
   QUEUE_BINDINGS,
   RABBITMQ_EXCHANGES,
   RABBITMQ_QUEUES,
@@ -33,11 +32,32 @@ import {
   retryQueueName,
 } from './consumer-retry.util';
 import { recordConsumerOutcome } from './consumer-outcome.util';
+import { summarizeError } from '../events/ops-event.util';
 
+/**
+ * `signal` is aborted when the handler runs past its time limit. A handler that can stop early
+ * (a loop over many rows, a call that accepts a signal) should check it or pass it on; the one
+ * that ignores it is still failed and retried, but keeps running until it finishes by itself.
+ */
 type ConsumerHandler<T = unknown> = (
   payload: T,
   originalMessage: amqp.ConsumeMessage,
+  signal: AbortSignal,
 ) => Promise<void>;
+
+/** What is known about a message at the moment it is dead-lettered. No body, no personal data. */
+export interface DeadLetterReport {
+  queue: string;
+  routingKey: string;
+  eventType?: string;
+  messageId?: string;
+  attempts: number;
+  reason: 'permanent' | 'retries-exhausted';
+  errorName: string;
+  errorSummary: string;
+}
+
+export type DeadLetterListener = (report: DeadLetterReport) => Promise<void>;
 
 @Injectable()
 export class RabbitMQService implements OnModuleInit, OnModuleDestroy {
@@ -49,6 +69,9 @@ export class RabbitMQService implements OnModuleInit, OnModuleDestroy {
   private isDestroyed = false;
   private reconnectTimer: NodeJS.Timeout | null = null;
   private initPromise: Promise<void> | null = null;
+
+  /** Told about every dead-lettered message (the outbox module turns it into an ops event). */
+  private deadLetterListener: DeadLetterListener | null = null;
 
   private hasLoggedInitialWarning = false;
   private currentBackoffMs = 15000;
@@ -185,6 +208,28 @@ export class RabbitMQService implements OnModuleInit, OnModuleDestroy {
         }
       });
 
+      // A channel error (a rejected declaration, an ack on an unknown tag) closes only the
+      // channel and is emitted as an 'error' event; with no listener Node throws it as an
+      // uncaught exception and the whole process dies. Log it, then drop the connection so the
+      // normal reconnect path rebuilds the channel, its topology and its consumers.
+      const channel = this.channel;
+      channel.on('error', (err: Error) => {
+        this.logger.error(
+          { err: err.message },
+          'RabbitMQ channel error; reconnecting',
+        );
+      });
+      channel.on('close', () => {
+        if (this.isDestroyed || this.channel !== channel) return;
+        this.logger.warn('RabbitMQ channel closed; reconnecting');
+        this.isConnected = false;
+        this.channel = null;
+        const stale = this.connection;
+        this.connection = null;
+        stale?.close().catch(() => undefined);
+        this.scheduleReconnect();
+      });
+
       // Assert Exchange Topologies
       await this.channel.assertExchange(RABBITMQ_EXCHANGES.DLX, 'direct', {
         durable: true,
@@ -216,9 +261,6 @@ export class RabbitMQService implements OnModuleInit, OnModuleDestroy {
         for (const key of keys) {
           await this.channel.bindQueue(queue, RABBITMQ_EXCHANGES.TOPIC, key);
         }
-      }
-      for (const { queue, key } of OBSOLETE_BINDINGS) {
-        await this.channel.unbindQueue(queue, RABBITMQ_EXCHANGES.TOPIC, key);
       }
 
       // Retry queues: a failed message waits in one (no consumer, expires after its delay) and
@@ -447,12 +489,16 @@ export class RabbitMQService implements OnModuleInit, OnModuleDestroy {
     handler: (
       payload: T,
       originalMessage: amqp.ConsumeMessage,
+      signal: AbortSignal,
     ) => Promise<void>,
   ): Promise<void> {
     // Add to registered list
     const existing = this.registeredConsumers.get(queue) || [];
-    const registeredHandler: ConsumerHandler<unknown> = (payload, message) =>
-      handler(payload as T, message);
+    const registeredHandler: ConsumerHandler<unknown> = (
+      payload,
+      message,
+      signal,
+    ) => handler(payload as T, message, signal);
     existing.push(registeredHandler);
     this.registeredConsumers.set(queue, existing);
 
@@ -479,6 +525,7 @@ export class RabbitMQService implements OnModuleInit, OnModuleDestroy {
     handler: (
       payload: T,
       originalMessage: amqp.ConsumeMessage,
+      signal: AbortSignal,
     ) => Promise<void>,
   ): Promise<boolean> {
     const bound = this.bindChain.then(() =>
@@ -493,6 +540,7 @@ export class RabbitMQService implements OnModuleInit, OnModuleDestroy {
     handler: (
       payload: T,
       originalMessage: amqp.ConsumeMessage,
+      signal: AbortSignal,
     ) => Promise<void>,
   ): Promise<boolean> {
     const channel = this.channel;
@@ -540,13 +588,23 @@ export class RabbitMQService implements OnModuleInit, OnModuleDestroy {
       const requestId = sanitizeRequestId(
         msg.properties.headers?.[REQUEST_ID_HEADER],
       );
-      const run = () => handler(content, msg);
+      const abort = new AbortController();
+      const run = () => handler(content, msg, abort.signal);
       await this.withTimeout(
         requestId ? runWithRequestId(requestId, run) : run(),
         queue,
+        abort,
       );
       channel?.ack(msg);
-      recordConsumerOutcome(queue, 'ok', (Date.now() - startedAt) / 1000);
+      const publishedAt = Number(msg.properties.timestamp);
+      recordConsumerOutcome(
+        queue,
+        'ok',
+        (Date.now() - startedAt) / 1000,
+        Number.isFinite(publishedAt) && publishedAt > 0
+          ? Math.max(0, (startedAt - publishedAt) / 1000)
+          : undefined,
+      );
     } catch (err: unknown) {
       await this.settleFailure(queue, msg, err, channel);
     } finally {
@@ -554,18 +612,21 @@ export class RabbitMQService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
-  private withTimeout<T>(work: Promise<T>, queue: string): Promise<T> {
+  private withTimeout<T>(
+    work: Promise<T>,
+    queue: string,
+    abort: AbortController,
+  ): Promise<T> {
     let timer: NodeJS.Timeout | undefined;
     const timeout = new Promise<never>((_, reject) => {
-      timer = setTimeout(
-        () =>
-          reject(
-            new Error(
-              `Handler for ${queue} did not finish within ${HANDLER_TIMEOUT_MS} ms`,
-            ),
-          ),
-        HANDLER_TIMEOUT_MS,
-      );
+      timer = setTimeout(() => {
+        const error = new Error(
+          `Handler for ${queue} did not finish within ${HANDLER_TIMEOUT_MS} ms`,
+        );
+        // Tell the handler to stop, then fail the delivery so it is retried.
+        abort.abort(error);
+        reject(error);
+      }, HANDLER_TIMEOUT_MS);
     });
     return Promise.race([work, timeout]).finally(() => clearTimeout(timer));
   }
@@ -594,6 +655,7 @@ export class RabbitMQService implements OnModuleInit, OnModuleDestroy {
       // Routes to the dead-letter queue through the work queue's DLX arguments.
       channel?.nack(msg, false, false);
       recordConsumerOutcome(queue, 'dead-lettered');
+      this.reportDeadLetter(queue, msg, err, attempt, decision.reason);
       return;
     }
 
@@ -621,6 +683,59 @@ export class RabbitMQService implements OnModuleInit, OnModuleDestroy {
         'Error processing RabbitMQ message and could not schedule a retry; requeueing it',
       );
       channel?.nack(msg, false, true);
+    }
+  }
+
+  /** Registers the one listener told about dead-lettered messages. */
+  setDeadLetterListener(listener: DeadLetterListener | null): void {
+    this.deadLetterListener = listener;
+  }
+
+  /**
+   * Tells the listener a message was dead-lettered. Runs after the nack and never throws or waits:
+   * the broker or the app may be degraded exactly when messages die, and reporting must not affect
+   * dead-lettering.
+   */
+  private reportDeadLetter(
+    queue: string,
+    msg: amqp.ConsumeMessage,
+    err: unknown,
+    attempts: number,
+    reason: DeadLetterReport['reason'],
+  ): void {
+    const listener = this.deadLetterListener;
+    if (!listener) return;
+    try {
+      let eventType: string | undefined;
+      try {
+        const body = JSON.parse(msg.content.toString()) as { type?: unknown };
+        if (typeof body?.type === 'string') eventType = body.type;
+      } catch {
+        // Not JSON: that is why it died. The type stays unknown.
+      }
+      const messageId = msg.properties.messageId as string | undefined;
+      void Promise.resolve(
+        listener({
+          queue,
+          routingKey: msg.fields?.routingKey ?? queue,
+          ...(eventType ? { eventType } : {}),
+          ...(messageId ? { messageId } : {}),
+          attempts,
+          reason,
+          errorName: err instanceof Error ? err.name : 'UnknownError',
+          errorSummary: summarizeError(err),
+        }),
+      ).catch((error: unknown) => {
+        this.logger.warn(
+          { queue, error: getErrorMessage(error) },
+          'Could not report a dead-lettered message',
+        );
+      });
+    } catch (error: unknown) {
+      this.logger.warn(
+        { queue, error: getErrorMessage(error) },
+        'Could not report a dead-lettered message',
+      );
     }
   }
 

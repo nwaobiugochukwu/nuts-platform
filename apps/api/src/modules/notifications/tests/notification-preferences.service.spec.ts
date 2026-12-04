@@ -1,8 +1,10 @@
+import { FakeTransactionRunner } from '@api/infrastructure/database/tests/fake-transaction-runner-spec';
 import { ROLE } from '@prisma/client';
 import { NotificationPreferencesService } from '../services/notification-preferences.service';
 
 describe('NotificationPreferencesService', () => {
   let service: NotificationPreferencesService;
+  let runner: FakeTransactionRunner;
   let prisma: {
     notificationPreference: {
       findUnique: jest.Mock;
@@ -19,7 +21,50 @@ describe('NotificationPreferencesService', () => {
         upsert: jest.fn(),
       },
     };
-    service = new NotificationPreferencesService(prisma as never);
+    runner = new FakeTransactionRunner(prisma);
+    service = new NotificationPreferencesService(
+      prisma as never,
+      runner as never,
+    );
+  });
+
+  describe('updatePreferences', () => {
+    it('saves and announces which preferences changed, in one transaction', async () => {
+      prisma.notificationPreference.upsert.mockResolvedValue({ id: 'p-1' });
+
+      await service.updatePreferences('user-1', ROLE.USER, {
+        pushEnabled: false,
+        marketingPromos: true,
+      });
+
+      expect(runner.runs).toEqual(['notification-preferences.update']);
+      expect(runner.published).toEqual([
+        {
+          type: 'notification.preferences_changed',
+          aggregate: { type: 'notification', id: 'user-1:USER' },
+          actor: { type: 'user', id: 'user-1' },
+          payload: {
+            userId: 'user-1',
+            role: 'USER',
+            changed: ['pushEnabled', 'marketingPromos'],
+          },
+        },
+      ]);
+    });
+
+    it('announces nothing when the save fails', async () => {
+      runner.discardOnRollback = true;
+      prisma.notificationPreference.upsert.mockRejectedValue(
+        new Error('db down'),
+      );
+
+      await expect(
+        service.updatePreferences('user-1', ROLE.VENDOR, {
+          emailEnabled: false,
+        }),
+      ).rejects.toThrow('db down');
+      expect(runner.published).toEqual([]);
+    });
   });
 
   it('always allows securityAlerts regardless of preferences', async () => {

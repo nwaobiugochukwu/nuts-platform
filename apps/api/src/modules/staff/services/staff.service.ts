@@ -7,6 +7,7 @@ import {
 import { Prisma, ROLE } from '@prisma/client';
 import * as bcrypt from 'bcrypt';
 import { PrismaService } from '@api/infrastructure/database/prisma.service';
+import { TransactionRunnerService } from '@api/infrastructure/database/transaction-runner.service';
 import { BCRYPT_COST_FACTOR } from '@api/common/constants/bcrypt.constants';
 import {
   CreateAdminStaffDto,
@@ -44,7 +45,10 @@ export const ADMIN_STAFF_SELECT = {
 
 @Injectable()
 export class StaffService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly transactions: TransactionRunnerService,
+  ) {}
 
   // ---------------------------------------------------------------------------
   // STAFF GOVERNANCE
@@ -88,7 +92,10 @@ export class StaffService {
     return { items, total, page, limit };
   }
 
-  async createStaff(dto: CreateAdminStaffDto): Promise<AdminStaffResponseDto> {
+  async createStaff(
+    dto: CreateAdminStaffDto,
+    createdBy?: string,
+  ): Promise<AdminStaffResponseDto> {
     const normalizedEmail = dto.email.trim().toLowerCase();
 
     const existing = await this.prisma.admin.findUnique({
@@ -102,17 +109,35 @@ export class StaffService {
 
     const hashedPassword = await bcrypt.hash(dto.password, BCRYPT_COST_FACTOR);
 
-    const staff = await this.prisma.admin.create({
-      data: {
-        email: normalizedEmail,
-        password: hashedPassword,
-        role: ROLE.ADMIN,
-        firstName: dto.firstName?.trim() ?? null,
-        lastName: dto.lastName?.trim() ?? null,
-        isActive: true,
+    const staff = await this.transactions.run(
+      async (ctx) => {
+        const created = await ctx.tx.admin.create({
+          data: {
+            email: normalizedEmail,
+            password: hashedPassword,
+            role: ROLE.ADMIN,
+            firstName: dto.firstName?.trim() ?? null,
+            lastName: dto.lastName?.trim() ?? null,
+            isActive: true,
+          },
+          select: ADMIN_STAFF_SELECT,
+        });
+        await ctx.publish({
+          type: 'staff.created',
+          aggregate: { type: 'staff', id: created.id },
+          actor: createdBy
+            ? { type: 'admin', id: createdBy }
+            : { type: 'system' },
+          payload: {
+            staffId: created.id,
+            role: created.role,
+            ...(createdBy ? { createdBy } : {}),
+          },
+        });
+        return created;
       },
-      select: ADMIN_STAFF_SELECT,
-    });
+      { name: 'staff.create' },
+    );
 
     auditDetails({
       entityId: staff.id,
@@ -142,21 +167,39 @@ export class StaffService {
       throw new NotFoundException('Admin staff not found');
     }
 
-    const updated = await this.prisma.admin.update({
-      where: { id: targetAdminId },
-      data: {
-        isActive: dto.isActive,
-        // Invalidate all existing tokens if deactivating
-        ...(!dto.isActive
-          ? {
-              refreshToken: null,
-              refreshTokenId: null,
-              tokenVersion: { increment: 1 },
-            }
-          : {}),
+    const updated = await this.transactions.run(
+      async (ctx) => {
+        const row = await ctx.tx.admin.update({
+          where: { id: targetAdminId },
+          data: {
+            isActive: dto.isActive,
+            // Invalidate all existing tokens if deactivating
+            ...(!dto.isActive
+              ? {
+                  refreshToken: null,
+                  refreshTokenId: null,
+                  tokenVersion: { increment: 1 },
+                }
+              : {}),
+          },
+          select: ADMIN_STAFF_SELECT,
+        });
+        if (admin.isActive !== dto.isActive) {
+          await ctx.publish({
+            type: 'staff.status_changed',
+            aggregate: { type: 'staff', id: targetAdminId },
+            actor: { type: 'admin', id: performingAdminId },
+            payload: {
+              staffId: targetAdminId,
+              active: dto.isActive,
+              changedBy: performingAdminId,
+            },
+          });
+        }
+        return row;
       },
-      select: ADMIN_STAFF_SELECT,
-    });
+      { name: 'staff.status' },
+    );
 
     auditDetails({
       action: dto.isActive

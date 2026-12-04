@@ -1,3 +1,4 @@
+import { FakeTransactionRunner } from '@api/infrastructure/database/tests/fake-transaction-runner-spec';
 import { DiscountCodeScope, DiscountCodeType, Prisma } from '@prisma/client';
 
 import { DiscountCodeService } from '../services/discount-code.service';
@@ -65,7 +66,10 @@ function makeService(
     discountCodeUserUsage: { findUnique: jest.fn().mockResolvedValue(null) },
     order: { count: jest.fn().mockResolvedValue(priorOrders) },
   };
-  return new DiscountCodeService(prisma as never);
+  return new DiscountCodeService(
+    prisma as never,
+    new FakeTransactionRunner() as never,
+  );
 }
 
 const resolve = (

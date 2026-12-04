@@ -1,4 +1,4 @@
-import { fakeRetentionRedis } from '@api/infrastructure/cache/retention-lock-harness-spec';
+import { fakeRetentionRedis } from '@api/infrastructure/cache/tests/retention-lock-harness-spec';
 import { NotificationRetentionJob } from '../jobs/notification-retention.job';
 
 const DAY = 24 * 60 * 60 * 1000;

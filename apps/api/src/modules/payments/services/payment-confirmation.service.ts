@@ -1,15 +1,6 @@
-import { Injectable, Logger, Optional } from '@nestjs/common';
-import {
-  NotificationPriority,
-  NotificationType,
-  OrderStatus,
-  PaymentStatus,
-  Prisma,
-  ROLE,
-} from '@prisma/client';
-import { VENDOR_COMMISSION_RATE } from '@api/common/constants/commission.constants';
+import { Injectable, Logger } from '@nestjs/common';
+import { OrderStatus, PaymentStatus, Prisma } from '@prisma/client';
 import { PAYSTACK_SUCCESS_STATUS } from '@api/common/constants/payment.constants';
-import { CacheService } from '@api/infrastructure/cache/cache.service';
 import { PrismaService } from '@api/infrastructure/database/prisma.service';
 import {
   TransactionRunnerService,
@@ -17,19 +8,15 @@ import {
 } from '@api/infrastructure/database/transaction-runner.service';
 import { DomainEvents } from '@api/infrastructure/messaging/events/domain-events.constants';
 import type {
-  OrderProcessingPayload,
   PaymentConfirmedPayload,
   PaymentFailedPayload,
+  PaymentReconciliationNeededPayload,
 } from '@api/infrastructure/messaging/events/event-payloads.types';
-import { RABBITMQ_ROUTING_KEYS } from '@api/infrastructure/messaging/rabbitmq/rabbitmq.constants';
-import { CART_CACHE_PREFIX } from '@api/modules/cart/services/cart.service';
-import { WorkflowClientService } from '@api/infrastructure/workflows/workflow-client.service';
-import {
-  computeVendorEarnings,
-  loadVendorFundedDiscounts,
-} from '@api/modules/discounts/utils/discount-funding.util';
 import { generateStatusNote } from '@api/modules/orders/constants/order-status.constants';
-import { WalletService } from '@api/modules/wallets/services/wallet.service';
+import {
+  buildOrderProcessingPayload,
+  loadOrderForEvent,
+} from '@api/modules/orders/utils/order-event-payload.util';
 import type { PaymentResponseDto } from '../dto/payment-response.dto';
 import type { PaystackWebhookEvent } from '../types/paystack.types';
 import { toPaystackAmount } from '../utils/payment-money.util';
@@ -39,7 +26,8 @@ import { PaystackClientService } from './paystack-client.service';
 /**
  * Turns a provider's "the customer paid" into the local facts, exactly once: the payment becomes
  * SUCCESS, the order starts processing, the vendors' earnings are credited as pending, and the
- * events and notices that follow are written in the same transaction. The payment's
+ * events that follow are written in the same transaction; the emails and notices are sent by the
+ * consumers that react to those events. The payment's
  * PENDING to SUCCESS change is the concurrency gate: of two deliveries of the same charge only one
  * wins it and the other changes nothing.
  */
@@ -51,9 +39,6 @@ export class PaymentConfirmationService {
     private readonly prisma: PrismaService,
     private readonly transactions: TransactionRunnerService,
     private readonly paystack: PaystackClientService,
-    private readonly walletService: WalletService,
-    @Optional() private readonly cacheService?: CacheService,
-    @Optional() private readonly temporal?: WorkflowClientService,
   ) {}
 
   /**
@@ -65,6 +50,7 @@ export class PaymentConfirmationService {
     webhookData?: PaystackWebhookEvent['data'],
     orderIdFallback?: string,
     zeroTotal = false,
+    options?: { throwOnProviderError?: boolean },
   ): Promise<PaymentResponseDto | null> {
     /**
      * transactionReference is @unique in Prisma.
@@ -105,6 +91,7 @@ export class PaymentConfirmationService {
       reference,
       webhookData,
       zeroTotal,
+      options,
     );
     if (!charge) return null;
 
@@ -134,6 +121,7 @@ export class PaymentConfirmationService {
     reference: string,
     webhookData: PaystackWebhookEvent['data'] | undefined,
     zeroTotal: boolean,
+    options?: { throwOnProviderError?: boolean },
   ): Promise<{ chargeId: string } | null> {
     // A zero-total order has no provider transaction to verify. This branch
     // is gated on the stored amount being zero, never on caller input alone.
@@ -150,7 +138,9 @@ export class PaymentConfirmationService {
               paid_at: new Date().toISOString(),
             },
           } as Awaited<ReturnType<PaystackClientService['verifyTransaction']>>)
-        : await this.paystack.verifyTransaction(reference);
+        : await this.paystack.verifyTransaction(reference, {
+            throwOnError: options?.throwOnProviderError,
+          });
 
     if (
       (!verified?.status ||
@@ -183,15 +173,10 @@ export class PaymentConfirmationService {
       verified.data.status !== PAYSTACK_SUCCESS_STATUS
     ) {
       if (verified?.data?.status === 'failed') {
-        await this.prisma.payment.updateMany({
-          where: {
-            id: payment.id,
-            status: PaymentStatus.PENDING,
-          },
-          data: {
-            status: PaymentStatus.FAILED,
-          },
-        });
+        await this.failPending(
+          payment.id,
+          'The payment provider reported the charge as failed.',
+        );
       }
 
       return null;
@@ -211,15 +196,7 @@ export class PaymentConfirmationService {
         `Paystack verification mismatch for ${reference}. Expected ${expectedAmount} ${expectedCurrency}; received ${verified.data.amount} ${receivedCurrency}`,
       );
 
-      await this.prisma.payment.updateMany({
-        where: {
-          id: payment.id,
-          status: PaymentStatus.PENDING,
-        },
-        data: {
-          status: PaymentStatus.FAILED,
-        },
-      });
+      await this.failPending(payment.id, 'The payment could not be verified.');
 
       return null;
     }
@@ -337,9 +314,9 @@ export class PaymentConfirmationService {
         }
 
         /**
-         * Vendor earnings are credited exactly once because only the
-         * transaction that successfully changed payment PENDING -> SUCCESS
-         * reaches this point.
+         * Only the transaction that successfully changed payment PENDING -> SUCCESS reaches this
+         * point, so the order.paid event below (which the wallet-ledger consumer credits vendor
+         * earnings from) is published exactly once.
          */
         const order = await tx.order.findUnique({
           where: {
@@ -396,41 +373,16 @@ export class PaymentConfirmationService {
             });
           }
 
-          const earnings = this.calculateVendorEarnings(
-            order.orderItems,
-            await loadVendorFundedDiscounts(tx, payment.orderId),
-          );
-
-          for (const [vendorId, earning] of earnings) {
-            // A vendor-funded discount can reduce earnings to zero.
-            if (earning.lessThanOrEqualTo(0)) continue;
-            await this.walletService.creditVendorPending(
-              vendorId,
-              earning,
-              payment.orderId,
-              tx,
-            );
-          }
+          // Vendor earnings are credited to pending by the wallet-ledger consumer, which reacts to
+          // the order.paid event published below in this transaction.
         }
 
         if (orderMovedToProcessing) {
           // Facts for the notification and email consumers, committed or rolled back with this change.
-          await this.publishOrderProcessingEvent(ctx, payment.orderId);
+          await this.publishOrderPaidEvent(ctx, payment);
           await this.publishPaymentConfirmedEvent(ctx, payment.id);
 
-          await this.queueNotifications(ctx, payment, order);
-          ctx.afterCommit(() =>
-            payment.userId
-              ? this.invalidateCartCache(payment.userId)
-              : undefined,
-          );
-          // W1: tell the order-payment-expiry workflow the order is paid so it
-          // exits without cancelling the order.
-          ctx.afterCommit(() => {
-            void this.temporal
-              ?.signal(`order-payment:${payment.orderId}`, 'orderPaid')
-              .catch(() => undefined);
-          });
+          // The expiry timer is told by the order-payment-expiry trigger consumer from order.paid.
         }
 
         await ctx.audit({
@@ -461,98 +413,92 @@ export class PaymentConfirmationService {
     return { updated, orderMovedToProcessing };
   }
 
-  /** The customer's, the vendors' and the admins' "payment received / new order" notices. */
-  private async queueNotifications(
-    ctx: TransactionContext,
-    payment: Prisma.PaymentGetPayload<object>,
-    order: {
-      orderNumber: string;
-      orderItems: Array<{ vendorId: string }>;
-    } | null,
-  ): Promise<void> {
-    const amount = Number(payment.amount);
-    const orderNumber = order?.orderNumber ?? payment.orderId;
-    const customerNotification = {
-      userId: payment.userId,
-      role: ROLE.USER,
-      type: NotificationType.PAYMENT_RECEIVED,
-      title: 'Payment Successful',
-      message: `Payment of ${payment.currency.toUpperCase()} ${amount} confirmed for order #${orderNumber}.`,
-      priority: NotificationPriority.HIGH,
-      link: `/order/${payment.orderId}`,
-      metadata: { paymentId: payment.id, orderId: payment.orderId },
-      dedupeKey: `PAYMENT_RECEIVED:${payment.id}:USER:${payment.userId}`,
-    };
-    await ctx.emit(
-      'payment',
-      payment.id,
-      RABBITMQ_ROUTING_KEYS.NOTIFICATION_DISPATCH,
-      customerNotification,
-    );
-    await ctx.emit(
-      'order',
-      payment.orderId,
-      RABBITMQ_ROUTING_KEYS.NOTIFICATION_DISPATCH,
-      {
-        userId: payment.userId,
-        role: ROLE.USER,
-        type: NotificationType.ORDER_CONFIRMED,
-        title: 'Order Confirmed',
-        message: `Your order #${orderNumber} is now processing.`,
-        priority: NotificationPriority.HIGH,
-        link: `/order/${payment.orderId}`,
-        metadata: { orderId: payment.orderId },
-        dedupeKey: `ORDER_CONFIRMED:${payment.orderId}:USER:${payment.userId}`,
-      },
-    );
+  /**
+   * One verification round for the payment-verification workflow.
+   *
+   * - `settled`: the payment is no longer PENDING (before or because of this call: the shared settle
+   *   path publishes `payment.confirmed` / `payment.failed` in its own transaction).
+   * - `pending`: the provider does not say it is paid or failed yet.
+   * - `needs_review`: the money arrived for an order that is no longer PENDING (cancelled or expired).
+   *   Nothing is settled automatically; the caller flags it for a person.
+   *
+   * A provider error is thrown (not swallowed), so Temporal retries the activity.
+   */
+  async verifyPendingForWorkflow(
+    paymentId: string,
+  ): Promise<'settled' | 'pending' | 'needs_review'> {
+    const payment = await this.prisma.payment.findUnique({
+      where: { id: paymentId },
+      include: { order: { select: { status: true } } },
+    });
+    if (!payment || payment.status !== PaymentStatus.PENDING) return 'settled';
+    const reference = payment.transactionReference;
+    if (!reference) return 'pending';
 
-    for (const vendorId of new Set(
-      order?.orderItems.map((item) => item.vendorId) ?? [],
-    )) {
-      await ctx.emit(
-        'order',
-        payment.orderId,
-        RABBITMQ_ROUTING_KEYS.NOTIFICATION_DISPATCH,
-        {
-          userId: vendorId,
-          role: ROLE.VENDOR,
-          type: NotificationType.ORDER_CONFIRMED,
-          title: 'New Order Received',
-          message: `You have received a new sale for order #${orderNumber}.`,
-          priority: NotificationPriority.HIGH,
-          link: `/vendor/order/${payment.orderId}`,
-          metadata: { orderId: payment.orderId, orderNumber },
-          dedupeKey: `ORDER_CONFIRMED:${payment.orderId}:VENDOR:${vendorId}`,
-        },
-      );
+    if (payment.order.status !== OrderStatus.PENDING) {
+      // The order is dead: confirming would take the money without an order to fulfil.
+      const verified = await this.paystack.verifyTransaction(reference, {
+        throwOnError: true,
+      });
+      return verified?.status &&
+        verified.data?.status === PAYSTACK_SUCCESS_STATUS
+        ? 'needs_review'
+        : 'settled';
     }
 
-    const admins = await ctx.tx.admin.findMany({
-      where: { isActive: true },
-      select: { id: true },
+    await this.confirm(reference, undefined, undefined, false, {
+      throwOnProviderError: true,
     });
-    for (const admin of admins) {
-      await ctx.emit(
-        'payment',
-        payment.id,
-        RABBITMQ_ROUTING_KEYS.NOTIFICATION_DISPATCH,
-        {
-          userId: admin.id,
-          role: ROLE.ADMIN,
-          type: NotificationType.PAYMENT_RECEIVED,
-          title: 'Payment Confirmed',
-          message: `Payment of ${payment.currency.toUpperCase()} ${amount} confirmed for order #${orderNumber}.`,
-          priority: NotificationPriority.MEDIUM,
-          link: `/admin/order/${payment.orderId}`,
-          metadata: {
+    const after = await this.prisma.payment.findUnique({
+      where: { id: paymentId },
+      select: { status: true },
+    });
+    return !after || after.status !== PaymentStatus.PENDING
+      ? 'settled'
+      : 'pending';
+  }
+
+  /**
+   * Flags a charge for a person: publishes `payment.reconciliation_needed` (kind `charge`) in a
+   * transaction. Does nothing when the payment is gone or already resolved. The payment status is
+   * left as it is. Returns true when the event was published.
+   */
+  async flagChargeForReview(
+    paymentId: string,
+    reason: string,
+    attempts: number,
+  ): Promise<boolean> {
+    return this.transactions.run(
+      async (ctx) => {
+        const payment = await ctx.tx.payment.findUnique({
+          where: { id: paymentId },
+          select: { id: true, orderId: true, status: true, userId: true },
+        });
+        if (!payment) return false;
+        if (payment.status !== PaymentStatus.PENDING) return false;
+        await ctx.audit({
+          action: 'PAYMENT_NEEDS_REVIEW',
+          entity: 'PAYMENT',
+          entityId: payment.id,
+          userId: payment.userId ?? undefined,
+          payload: { orderId: payment.orderId, attempts, reason },
+        });
+        await ctx.publish({
+          type: DomainEvents.PAYMENT_RECONCILIATION_NEEDED,
+          aggregate: { type: 'payment', id: payment.id },
+          actor: { type: 'system' },
+          payload: {
+            kind: 'charge',
             paymentId: payment.id,
             orderId: payment.orderId,
-            orderNumber,
-          },
-          dedupeKey: `PAYMENT_RECEIVED:${payment.id}:ADMIN:${admin.id}`,
-        },
-      );
-    }
+            attempts,
+            reason,
+          } satisfies PaymentReconciliationNeededPayload,
+        });
+        return true;
+      },
+      { name: 'payment.flag-charge-for-review' },
+    );
   }
 
   async markFailed(reference: string, reason?: string): Promise<void> {
@@ -561,29 +507,41 @@ export class PaymentConfirmationService {
         transactionReference: reference,
         status: PaymentStatus.PENDING,
       },
-      include: {
-        user: { select: { id: true, email: true, firstName: true } },
-        order: { select: { orderNumber: true } },
-      },
+      select: { id: true },
     });
 
     if (!payment) return;
 
-    // The status change and the payment.failed event commit together: only the delivery that
-    // actually moved the payment from PENDING to FAILED publishes the event.
+    await this.failPending(payment.id, reason);
+  }
+
+  /**
+   * PENDING to FAILED and the `payment.failed` event commit together: only the call that actually
+   * moved the payment publishes, so a redelivery or a second path cannot announce it twice.
+   */
+  private async failPending(paymentId: string, reason?: string): Promise<void> {
     await this.transactions.run(
       async (ctx) => {
         const tx = ctx.tx;
         const moved = await tx.payment.updateMany({
           where: {
-            id: payment.id,
+            id: paymentId,
             status: PaymentStatus.PENDING,
           },
           data: {
             status: PaymentStatus.FAILED,
           },
         });
-        if (moved.count !== 1 || !payment.user || !payment.order) return;
+        if (moved.count !== 1) return;
+
+        const payment = await tx.payment.findUnique({
+          where: { id: paymentId },
+          include: {
+            user: { select: { id: true, email: true, firstName: true } },
+            order: { select: { orderNumber: true } },
+          },
+        });
+        if (!payment?.user || !payment.order) return;
 
         const payload: PaymentFailedPayload = {
           paymentId: payment.id,
@@ -604,122 +562,24 @@ export class PaymentConfirmationService {
     );
   }
 
-  private async invalidateCartCache(userId: string): Promise<void> {
-    if (this.cacheService) {
-      try {
-        await this.cacheService.del(`${CART_CACHE_PREFIX}${userId}`);
-      } catch (error) {
-        this.logger.warn(
-          `Failed to invalidate cart cache for user ${userId}: ${(error as Error).message}`,
-        );
-      }
-    }
-  }
-
-  private calculateVendorEarnings(
-    items: Array<{
-      vendorId: string;
-      quantity: number;
-      unitPrice: Prisma.Decimal;
-    }>,
-    vendorFundedDiscounts: Map<string, Prisma.Decimal> = new Map(),
-  ): Map<string, Prisma.Decimal> {
-    return computeVendorEarnings(
-      items,
-      VENDOR_COMMISSION_RATE,
-      vendorFundedDiscounts,
-    );
-  }
-
-  private async publishOrderProcessingEvent(
+  /**
+   * `order.paid` is the settlement fact: the payment became SUCCESS and the order moved from
+   * PENDING to PROCESSING in this transaction. (`order.processing` means a later, explicit move.)
+   */
+  private async publishOrderPaidEvent(
     ctx: TransactionContext,
-    orderId: string,
+    payment: Prisma.PaymentGetPayload<object>,
   ): Promise<void> {
-    const order = await ctx.tx.order.findUnique({
-      where: {
-        id: orderId,
-      },
-
-      include: {
-        user: {
-          select: {
-            id: true,
-            email: true,
-            firstName: true,
-          },
-        },
-
-        payment: {
-          select: {
-            currency: true,
-          },
-        },
-
-        orderItems: {
-          include: {
-            product: {
-              select: {
-                name: true,
-              },
-            },
-
-            variant: {
-              select: {
-                options: true,
-              },
-            },
-          },
-        },
-      },
-    });
-
-    if (!order || !order.user || !order.payment) {
-      return;
-    }
-
-    const payload: OrderProcessingPayload = {
-      orderId: order.id,
-
-      orderNumber: order.orderNumber,
-
-      userId: order.user.id,
-
-      userEmail: order.user.email,
-
-      userFirstName: order.user.firstName,
-
-      totalAmount: Number(order.totalAmount),
-
-      finalAmount: Number(order.finalAmount),
-
-      currency: order.payment.currency,
-
-      vendorIds: [...new Set(order.orderItems.map((item) => item.vendorId))],
-
-      items: order.orderItems.map((item) => ({
-        productName: item.product.name,
-
-        quantity: item.quantity,
-
-        unitPrice: Number(item.unitPrice),
-
-        totalPrice: Number(item.totalPrice),
-
-        variantOptions: item.variant
-          ? (item.variant.options as {
-              name: string;
-              value: string;
-            }[])
-          : undefined,
-      })),
-
-      shippingAddress: order.shippingAddress ?? '',
-    };
+    const order = await loadOrderForEvent(ctx.tx, payment.orderId);
+    if (!order) return;
 
     await ctx.publish({
-      type: DomainEvents.ORDER_PROCESSING,
-      aggregate: { type: 'order', id: orderId },
-      payload,
+      type: DomainEvents.ORDER_PAID,
+      aggregate: { type: 'order', id: order.id },
+      payload: {
+        ...buildOrderProcessingPayload(order, payment.currency),
+        paymentId: payment.id,
+      },
     });
   }
 

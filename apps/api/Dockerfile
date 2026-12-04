@@ -1,6 +1,6 @@
 # ==============================================================================
 # Multi-stage Dockerfile — NestJS API (Monorepo)
-# Stages: builder → dev | runner (prod, Alpine) ; dev-workflow (Temporal worker, dev, Debian) ; builder-glibc → runner-workflow (Temporal worker, Debian)
+# Stages: builder → dev | runner (prod, Alpine) ; dev-workflow (`workflows` program, dev, Debian) ; builder-glibc → runner-workflow (`workflows` program, Debian)
 # ==============================================================================
 
 # ─── Stage 1: Builder ─────────────────────────────────────────────────────────
@@ -18,11 +18,11 @@ COPY tsconfig.base.json tsconfig.node.json ./
 COPY scripts/postinstall.js ./scripts/postinstall.js
 
 # 2. Install workspace dependencies
-RUN npm ci
+RUN --mount=type=cache,target=/root/.npm npm ci --fetch-retries=5 --fetch-retry-mintimeout=20000 --fetch-retry-maxtimeout=120000 --fetch-timeout=300000
 
 # 3. Copy Prisma schema & generate typed Prisma client
 COPY packages/database ./packages/database
-RUN npm run db:generate --workspace=@nuts/database
+RUN --mount=type=cache,target=/root/.cache/prisma for attempt in 1 2 3 4 5; do NODE_OPTIONS="--network-family-autoselection-attempt-timeout=5000" npm run db:generate --workspace=@nuts/database && exit 0; echo "prisma generate failed (attempt $attempt of 5), retrying in 15s"; sleep 15; done; exit 1
 
 # 4. Copy shared packages and API source code
 COPY packages ./packages
@@ -44,10 +44,10 @@ COPY packages/database/package.json ./packages/database/
 COPY tsconfig.base.json tsconfig.node.json ./
 COPY scripts/postinstall.js ./scripts/postinstall.js
 
-RUN npm ci
+RUN --mount=type=cache,target=/root/.npm npm ci --fetch-retries=5 --fetch-retry-mintimeout=20000 --fetch-retry-maxtimeout=120000 --fetch-timeout=300000
 
 COPY packages/database ./packages/database
-RUN npm run db:generate --workspace=@nuts/database
+RUN --mount=type=cache,target=/root/.cache/prisma for attempt in 1 2 3 4 5; do NODE_OPTIONS="--network-family-autoselection-attempt-timeout=5000" npm run db:generate --workspace=@nuts/database && exit 0; echo "prisma generate failed (attempt $attempt of 5), retrying in 15s"; sleep 15; done; exit 1
 
 COPY packages ./packages
 COPY apps/api ./apps/api
@@ -59,9 +59,9 @@ EXPOSE 3001
 
 CMD ["npm", "run", "dev"]
 
-# ─── Stage 2a: Dev (glibc) for the Temporal worker ────────────────────────────
+# ─── Stage 2a: Dev (glibc) for the workflows program ────────────────────────────
 # Same as `dev` but on Debian: the Temporal native core has no musl build, so the
-# workflow-worker cannot run on the Alpine `dev` image.
+# `workflows` cannot run on the Alpine `dev` image.
 FROM node:22-bookworm-slim AS dev-workflow
 
 WORKDIR /app
@@ -76,10 +76,10 @@ COPY packages/database/package.json ./packages/database/
 COPY tsconfig.base.json tsconfig.node.json ./
 COPY scripts/postinstall.js ./scripts/postinstall.js
 
-RUN npm ci
+RUN --mount=type=cache,target=/root/.npm npm ci --fetch-retries=5 --fetch-retry-mintimeout=20000 --fetch-retry-maxtimeout=120000 --fetch-timeout=300000
 
 COPY packages/database ./packages/database
-RUN npm run db:generate --workspace=@nuts/database
+RUN --mount=type=cache,target=/root/.cache/prisma for attempt in 1 2 3 4 5; do NODE_OPTIONS="--network-family-autoselection-attempt-timeout=5000" npm run db:generate --workspace=@nuts/database && exit 0; echo "prisma generate failed (attempt $attempt of 5), retrying in 15s"; sleep 15; done; exit 1
 
 COPY packages ./packages
 COPY apps/api ./apps/api
@@ -90,9 +90,9 @@ EXPOSE 3005
 
 CMD ["npm", "run", "dev"]
 
-# ─── Stage 2b: glibc builder + runtime for the Temporal worker ────────────────
+# ─── Stage 2b: glibc builder + runtime for the workflows program ────────────────
 # The Temporal native core ships glibc builds only (no musl), so the
-# workflow-worker role cannot run on the Alpine image. These two stages mirror
+# `workflows` role cannot run on the Alpine image. These two stages mirror
 # builder and runner on Debian. They are defined BEFORE `runner` on purpose:
 # a build without --target must keep producing the Alpine `runner` image.
 FROM node:22-bookworm-slim AS builder-glibc
@@ -108,9 +108,9 @@ COPY apps/api/package.json ./apps/api/
 COPY packages/database/package.json ./packages/database/
 COPY tsconfig.base.json tsconfig.node.json ./
 COPY scripts/postinstall.js ./scripts/postinstall.js
-RUN npm ci
+RUN --mount=type=cache,target=/root/.npm npm ci --fetch-retries=5 --fetch-retry-mintimeout=20000 --fetch-retry-maxtimeout=120000 --fetch-timeout=300000
 COPY packages/database ./packages/database
-RUN npm run db:generate --workspace=@nuts/database
+RUN --mount=type=cache,target=/root/.cache/prisma for attempt in 1 2 3 4 5; do NODE_OPTIONS="--network-family-autoselection-attempt-timeout=5000" npm run db:generate --workspace=@nuts/database && exit 0; echo "prisma generate failed (attempt $attempt of 5), retrying in 15s"; sleep 15; done; exit 1
 COPY packages ./packages
 COPY apps/api ./apps/api
 RUN npm run build:api
@@ -134,7 +134,7 @@ COPY --from=builder-glibc --chown=node:node /app/apps/api/tsconfig.runtime.json 
 COPY --from=builder-glibc --chown=node:node /app/apps/api/dist ./apps/api/dist
 COPY --from=builder-glibc --chown=node:node /app/apps/api/package.json ./apps/api/package.json
 COPY --chown=node:node apps/api/ecosystem.config.cjs ./apps/api/ecosystem.config.cjs
-RUN test -s /app/apps/api/dist/bootstrap/workflow-worker.js \
+RUN test -s /app/apps/api/dist/bootstrap/workflows.js \
   && test -s /app/apps/api/ecosystem.config.cjs
 
 USER node
@@ -145,7 +145,7 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=40s --retries=3 \
   CMD curl -fsS "http://localhost:${HEALTH_PORT}/health" || exit 1
 STOPSIGNAL SIGTERM
 
-ENTRYPOINT ["dumb-init", "/app/node_modules/.bin/pm2-runtime", "ecosystem.config.cjs", "--only", "workflow-worker"]
+ENTRYPOINT ["dumb-init", "/app/node_modules/.bin/pm2-runtime", "ecosystem.config.cjs", "--only", "workflows"]
 
 # ─── Stage 3: Production Runtime ──────────────────────────────────────────────
 FROM node:22-alpine AS runner
@@ -175,7 +175,7 @@ COPY --from=builder --chown=node:node /app/apps/api/package.json ./apps/api/pack
 COPY --chown=node:node apps/api/ecosystem.config.cjs ./apps/api/ecosystem.config.cjs
 # Fail the image build if the entrypoint or an API runtime dependency is missing.
 RUN test -s /app/apps/api/dist/main.js \
-  && test -s /app/apps/api/dist/bootstrap/worker.js \
+  && test -s /app/apps/api/dist/bootstrap/events.js \
   && test -s /app/apps/api/dist/app.module.js \
   && test -s /app/apps/api/ecosystem.config.cjs \
   && cd /app/apps/api \
@@ -193,7 +193,7 @@ USER node
 WORKDIR /app/apps/api
 EXPOSE 3001
 
-# Role-aware: the api role answers on its HTTP port; worker and jobs answer on
+# Role-aware: the api role answers on its HTTP port; events and workflows answer on
 # HEALTH_PORT. Compose overrides this per service.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
   CMD curl -fsS "http://localhost:${HEALTH_PORT:-3001}${HEALTH_PATH:-/api/v1/health}" || exit 1

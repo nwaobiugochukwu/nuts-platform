@@ -1,4 +1,9 @@
 import { proxyActivities, sleep } from '@temporalio/workflow';
+import {
+  REFUND_MAX_POLLS,
+  REFUND_POLL_INTERVAL_MS,
+} from './refund-reconcile.constants';
+import { reportFailureAndRethrow } from './workflow-failure.util';
 
 /** The activities this workflow calls; implemented in modules/payments/activities. */
 export interface RefundReconcileActivityContract {
@@ -20,9 +25,6 @@ const { checkAndSettleRefund, isRefundTerminal } =
     },
   });
 
-const MAX_ATTEMPTS = 25;
-const POLL_INTERVAL_MS = 5 * 60 * 1000; // 5 minutes
-
 /**
  * W2 — Refund reconcile.
  *
@@ -37,13 +39,17 @@ const POLL_INTERVAL_MS = 5 * 60 * 1000; // 5 minutes
 export async function refundReconcileWorkflow(
   input: RefundReconcileInput,
 ): Promise<void> {
-  for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
-    const terminal = await checkAndSettleRefund(input.refundId);
-    if (terminal) return;
-    if (attempt < MAX_ATTEMPTS - 1) {
-      await sleep(POLL_INTERVAL_MS);
+  try {
+    for (let attempt = 0; attempt < REFUND_MAX_POLLS; attempt++) {
+      const terminal = await checkAndSettleRefund(input.refundId);
+      if (terminal) return;
+      if (attempt < REFUND_MAX_POLLS - 1) {
+        await sleep(REFUND_POLL_INTERVAL_MS);
+      }
     }
+    // Reached the poll limit: the activity moves the refund to NEEDS_ATTENTION so an operator is told.
+    await isRefundTerminal(input.refundId);
+  } catch (error) {
+    await reportFailureAndRethrow(error);
   }
-  // Reached the attempt limit — activity logs the stall for operator review.
-  await isRefundTerminal(input.refundId);
 }

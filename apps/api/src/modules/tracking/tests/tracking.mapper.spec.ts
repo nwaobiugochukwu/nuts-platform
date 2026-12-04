@@ -1,4 +1,5 @@
 import { DomainEvents } from '@api/infrastructure/messaging/events/domain-events.constants';
+import { EVENT_CATALOG } from '@api/infrastructure/messaging/events/event-catalog.constants';
 import { SHOPPER_ACTIONS, type ShopperActivity } from '../types/tracking.types';
 import {
   SHOPPER_ACTIVITY_EVENTS,
@@ -36,12 +37,14 @@ describe('the shopper actions and their events', () => {
     expect(SHOPPER_ACTIVITY_EVENTS).toHaveLength(SHOPPER_ACTIONS.length);
   });
 
-  it('every shopper.* event in the catalog is an action', () => {
-    const shopperEvents = Object.values(DomainEvents).filter((name) =>
-      name.startsWith('shopper.'),
+  it('every live shopper.* event in the catalog is an action, and every action is a live event', () => {
+    // Planned shopper events (for example shopper.history_claimed) have no action until built.
+    const liveShopperEvents = Object.values(DomainEvents).filter(
+      (name) =>
+        name.startsWith('shopper.') && EVENT_CATALOG[name].status === 'live',
     );
 
-    expect([...shopperEvents].sort()).toEqual(
+    expect([...liveShopperEvents].sort()).toEqual(
       [...SHOPPER_ACTIVITY_EVENTS].sort(),
     );
   });

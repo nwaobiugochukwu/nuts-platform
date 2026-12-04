@@ -1,7 +1,22 @@
 import { recordCacheLookup } from '@api/common/request-context/request-context.util';
-import { Inject, Injectable, Logger } from '@nestjs/common';
+import {
+  Inject,
+  Injectable,
+  Logger,
+  OnModuleDestroy,
+  OnModuleInit,
+} from '@nestjs/common';
+import { randomUUID } from 'node:crypto';
 
 import Redis from 'ioredis';
+import {
+  CACHE_INVALIDATION_CHANNEL,
+  type CacheInvalidation,
+  MAX_KEYS_PER_INVALIDATION,
+  encodeInvalidation,
+  globToRegExp,
+  parseInvalidation,
+} from './cache-invalidation.util';
 import { isCacheKey } from './cache-key.util';
 import { REDIS_CLIENT } from './redis.module';
 import { RedlockService } from './redlock.service';
@@ -49,8 +64,11 @@ export interface CacheOptions {
 }
 
 @Injectable()
-export class CacheService {
+export class CacheService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(CacheService.name);
+  /** Names this process in invalidation messages, so it ignores its own. */
+  private readonly instanceId = randomUUID();
+  private subClient: Redis | null = null;
 
   private readonly DEFAULT_TTL = 3600;
   // Redis is the shared source of truth. A short process-local L1 cache keeps
@@ -172,6 +190,85 @@ export class CacheService {
     private readonly redis: Redis,
     private readonly redlock: RedlockService,
   ) {}
+
+  /** Listens for other processes clearing entries, so this process's local copies do not outlive them. */
+  async onModuleInit(): Promise<void> {
+    try {
+      const sub = this.redis.duplicate();
+      this.subClient = sub;
+      // ioredis resubscribes by itself after a reconnect. A broken subscriber only costs the
+      // backstop timer (a few seconds of staleness), so it is never allowed to throw.
+      sub.on('error', () => undefined);
+      sub.on('message', (channel: string, raw: string) => {
+        if (channel !== CACHE_INVALIDATION_CHANNEL) return;
+        const message = parseInvalidation(raw);
+        if (message && message.from !== this.instanceId) {
+          this.applyRemoteInvalidation(message);
+        }
+      });
+      await sub.subscribe(CACHE_INVALIDATION_CHANNEL);
+    } catch (error) {
+      this.logger.warn(
+        `Cache invalidation subscriber unavailable (${
+          error instanceof Error ? error.message : String(error)
+        }); local copies expire on their own timer.`,
+      );
+    }
+  }
+
+  async onModuleDestroy(): Promise<void> {
+    const sub = this.subClient;
+    this.subClient = null;
+    if (!sub) return;
+    try {
+      await sub.unsubscribe(CACHE_INVALIDATION_CHANNEL);
+      await sub.quit();
+    } catch {
+      // Ignore during shutdown
+    }
+  }
+
+  private applyRemoteInvalidation(message: CacheInvalidation): void {
+    if (message.all) {
+      for (const key of this.inFlight.keys()) this.invalidateInFlight(key);
+      this.localCache.clear();
+      this.localCacheBytes = 0;
+      return;
+    }
+    const matches = message.pattern
+      ? (
+          (re) => (key: string) =>
+            re.test(key)
+        )(globToRegExp(message.pattern))
+      : (key: string) => message.keys?.includes(key) ?? false;
+    const known = new Set([...this.localCache.keys(), ...this.inFlight.keys()]);
+    for (const key of known) {
+      if (matches(key)) {
+        this.invalidateInFlight(key);
+        this.forgetLocally(key);
+      }
+    }
+  }
+
+  /** Tells the other processes to drop their local copies. Best effort: never throws. */
+  private async announce(
+    change: Omit<CacheInvalidation, 'from'>,
+  ): Promise<void> {
+    try {
+      const tooMany =
+        change.keys !== undefined &&
+        change.keys.length > MAX_KEYS_PER_INVALIDATION;
+      const message: CacheInvalidation = tooMany
+        ? { from: this.instanceId, all: true }
+        : { ...change, from: this.instanceId };
+      await this.redis.publish(
+        CACHE_INVALIDATION_CHANNEL,
+        encodeInvalidation(message),
+      );
+    } catch {
+      // The local timer is the backstop.
+    }
+  }
 
   /**
    * Reads a short-lived local copy first, then falls through to Redis.
@@ -314,6 +411,7 @@ export class CacheService {
         }`,
       );
     }
+    await this.announce({ keys: [key] });
   }
 
   /**
@@ -358,6 +456,7 @@ export class CacheService {
         }`,
       );
     }
+    await this.announce({ keys });
   }
 
   /**
@@ -367,12 +466,7 @@ export class CacheService {
    * while scanning a large production dataset.
    */
   async delByPattern(pattern: string): Promise<void> {
-    const patternRegex = new RegExp(
-      `^${pattern
-        .split('*')
-        .map((segment) => segment.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
-        .join('.*')}$`,
-    );
+    const patternRegex = globToRegExp(pattern);
     const knownKeys = new Set([
       ...this.localCache.keys(),
       ...this.inFlight.keys(),
@@ -409,6 +503,7 @@ export class CacheService {
         }`,
       );
     }
+    await this.announce({ pattern });
   }
 
   /**
@@ -444,6 +539,7 @@ export class CacheService {
         }`,
       );
     }
+    await this.announce({ all: true });
     return removed;
   }
 

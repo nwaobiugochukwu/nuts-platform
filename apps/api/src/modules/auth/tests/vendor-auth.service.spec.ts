@@ -5,7 +5,7 @@ import {
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import * as bcrypt from 'bcrypt';
-import { FakeTransactionRunner } from '@api/infrastructure/database/fake-transaction-runner-spec';
+import { FakeTransactionRunner } from '@api/infrastructure/database/tests/fake-transaction-runner-spec';
 import { VendorAuthService } from '../services/vendor-auth.service';
 import { captureAudit } from '@api/modules/audit/audit-testing-spec';
 
@@ -92,7 +92,6 @@ describe('VendorAuthService', () => {
     service = new VendorAuthService(
       mockPrisma,
       mockOtp,
-      mockEmail,
       mockAccountLock,
       mockRefreshSession,
       transactions as never,
@@ -135,6 +134,39 @@ describe('VendorAuthService', () => {
       );
       expect(result.profile.email).toBe('shop@nuts.dev');
       expect(result.tokens).toBeNull(); // Pending approval vendors don't receive tokens
+    });
+
+    it('publishes vendor.registered in the creating transaction and sends no email itself', async () => {
+      mockPrisma.vendor.findFirst.mockResolvedValue(null);
+      mockPrisma.vendor.create.mockResolvedValue(baseVendorRecord);
+
+      await service.register(dto);
+
+      expect(transactions.published).toEqual([
+        expect.objectContaining({
+          type: 'vendor.registered',
+          aggregate: { type: 'vendor', id: 'vendor-1' },
+          payload: {
+            vendorId: 'vendor-1',
+            email: 'shop@nuts.dev',
+            storeName: 'Nuts Store',
+            firstName: 'Ada',
+            authProvider: 'LOCAL',
+          },
+        }),
+      ]);
+      expect(
+        mockEmail.sendVendorApplicationReceivedEmail,
+      ).not.toHaveBeenCalled();
+    });
+
+    it('publishes nothing when the vendor row cannot be created', async () => {
+      transactions.discardOnRollback = true;
+      mockPrisma.vendor.findFirst.mockResolvedValue(null);
+      mockPrisma.vendor.create.mockRejectedValue(new Error('db down'));
+
+      await expect(service.register(dto)).rejects.toThrow('db down');
+      expect(transactions.published).toEqual([]);
     });
 
     it('throws ConflictException when email or store slug already exists (pre-check)', async () => {
@@ -328,6 +360,15 @@ describe('VendorAuthService', () => {
       );
       expect(res.tokens).toBeNull();
       expect(res.profile.storeName).toBe('Google Tech Shop');
+      expect(transactions.published).toEqual([
+        expect.objectContaining({
+          type: 'vendor.registered',
+          payload: expect.objectContaining({
+            vendorId: 'new-v-1',
+            authProvider: 'GOOGLE',
+          }),
+        }),
+      ]);
     });
 
     it('throws BadRequestException if new vendor does not provide storeName', async () => {

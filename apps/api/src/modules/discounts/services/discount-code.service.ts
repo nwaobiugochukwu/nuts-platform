@@ -17,6 +17,7 @@ import {
 
 import { PrismaService } from '@api/infrastructure/database/prisma.service';
 import { CacheService } from '@api/infrastructure/cache/cache.service';
+import { TransactionRunnerService } from '@api/infrastructure/database/transaction-runner.service';
 import {
   type DiscountEvaluation,
   type DiscountLineItem,
@@ -52,6 +53,7 @@ export type DiscountDb = Prisma.TransactionClient;
 export class DiscountCodeService {
   constructor(
     private readonly prisma: PrismaService,
+    private readonly transactions: TransactionRunnerService,
     @Optional() private readonly cacheService?: CacheService,
   ) {}
 
@@ -810,6 +812,22 @@ export class DiscountCodeService {
         },
       });
     }
+
+    // The fact joins the checkout transaction (`parent`), so it exists if and only if the redemption does.
+    await this.transactions.run(
+      (ctx) =>
+        ctx.publish({
+          type: 'discount.used',
+          aggregate: { type: 'discount', id: discountCodeId },
+          payload: {
+            discountId: discountCodeId,
+            userId,
+            orderId,
+            discountAmount: discountAmount.toDecimalPlaces(2).toFixed(2),
+          },
+        }),
+      { name: 'discount.record-usage', parent: tx },
+    );
   }
 
   // ============================================================

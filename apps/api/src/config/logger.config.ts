@@ -4,7 +4,7 @@ import { Params } from 'nestjs-pino';
 import { currentRequestId } from '@api/common/request-context/request-context.util';
 
 /**
- * Which program wrote a log line (api, queue-worker, scheduler, all, workflow-worker). Added
+ * Which program wrote a log line (api, events, workflows, all). Added
  * to every line so interleaved output, and logs shipped from several services,
  * can be told apart.
  */
@@ -29,7 +29,7 @@ export const pinoLoggerConfig = (): Params => {
               options: {
                 singleLine: true,
                 colorize: true,
-                // Show which program wrote the line, e.g. "[queue-worker] ...", since the
+                // Show which program wrote the line, e.g. "[events] ...", since the
                 // programs share one terminal in `npm run dev`.
                 messageFormat: '[{program}] {msg}',
                 ignore: 'hostname,program',
@@ -70,6 +70,13 @@ export const pinoLoggerConfig = (): Params => {
           'req.body.newPassword',
           'req.body.refreshToken',
           'req.body.accessToken',
+          'req.body.otp',
+          'req.body.code',
+          'req.body.token',
+          'req.body.idToken',
+          'req.body.credential',
+          'req.body.cardNumber',
+          'req.body.cvv',
         ],
         remove: true,
       },

@@ -1,6 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '@api/infrastructure/database/prisma.service';
+import { TransactionRunnerService } from '@api/infrastructure/database/transaction-runner.service';
 import { CacheService } from '@api/infrastructure/cache/cache.service';
 import { PlatformConfigProvider } from '@api/common/providers/platform-config.provider';
 import {
@@ -83,6 +84,7 @@ export class PlatformService implements PlatformConfigProvider {
   constructor(
     private readonly prisma: PrismaService,
     private readonly cache: CacheService,
+    private readonly transactions: TransactionRunnerService,
   ) {}
 
   async getPlatformConfig(): Promise<PlatformConfigResponseDto> {
@@ -134,18 +136,38 @@ export class PlatformService implements PlatformConfigProvider {
     };
 
     // The database first: if this fails the switch did not change, and the admin is told.
-    const row = await this.prisma.platformConfig.upsert({
-      where: { key: PLATFORM_CONFIG_ROW_KEY },
-      create: {
-        key: PLATFORM_CONFIG_ROW_KEY,
-        value: switches,
-        updatedByAdminId: adminId ?? null,
+    // The saved switches and `platform.config_changed` (names of what changed, never values) commit together.
+    const changed = (
+      Object.keys(switches) as Array<keyof ConfigSwitches>
+    ).filter((key) => switches[key] !== current[key]);
+    const row = await this.transactions.run(
+      async (ctx) => {
+        const saved = await ctx.tx.platformConfig.upsert({
+          where: { key: PLATFORM_CONFIG_ROW_KEY },
+          create: {
+            key: PLATFORM_CONFIG_ROW_KEY,
+            value: switches,
+            updatedByAdminId: adminId ?? null,
+          },
+          update: {
+            value: switches,
+            updatedByAdminId: adminId ?? null,
+          },
+        });
+        await ctx.publish({
+          type: 'platform.config_changed',
+          aggregate: { type: 'platform', id: PLATFORM_CONFIG_ROW_KEY },
+          actor: adminId ? { type: 'admin', id: adminId } : { type: 'system' },
+          payload: {
+            key: PLATFORM_CONFIG_ROW_KEY,
+            ...(adminId ? { updatedBy: adminId } : {}),
+            changed,
+          },
+        });
+        return saved;
       },
-      update: {
-        value: switches,
-        updatedByAdminId: adminId ?? null,
-      },
-    });
+      { name: 'platform.update-config' },
+    );
 
     const updated = toConfig(switches, row.updatedAt);
     await this.writeCache(updated);

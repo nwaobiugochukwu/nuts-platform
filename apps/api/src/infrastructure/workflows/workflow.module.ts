@@ -1,10 +1,10 @@
 import { Global, Module } from '@nestjs/common';
 import { WorkflowClientService } from './workflow-client.service';
-import { WorkflowStartConsumer } from './workflow-start.consumer';
 
+/** The Temporal client every program uses to start workflows. The queue consumer lives in WorkflowStartModule. */
 @Global()
 @Module({
-  providers: [WorkflowClientService, WorkflowStartConsumer],
+  providers: [WorkflowClientService],
   exports: [WorkflowClientService],
 })
 export class WorkflowModule {}

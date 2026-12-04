@@ -14,7 +14,11 @@ import type { StringValue } from 'ms';
 import type Redis from 'ioredis';
 
 import { PrismaService } from '@api/infrastructure/database/prisma.service';
-import { TransactionRunnerService } from '@api/infrastructure/database/transaction-runner.service';
+import {
+  TransactionContext,
+  TransactionRunnerService,
+} from '@api/infrastructure/database/transaction-runner.service';
+import type { Prisma } from '@prisma/client';
 import { REDIS_CLIENT } from '@api/infrastructure/cache/redis.constants';
 import { AuthSessionService } from './auth-session.service';
 import { DeviceTrackingService } from './device-tracking.service';
@@ -242,12 +246,49 @@ export class RefreshSessionService {
   }
 
   /** Signs ONE device out: only this session is revoked, other devices stay signed in. */
-  async revokeAccountSession(sessionId: string): Promise<void> {
-    await this.prisma.accountAuthSession.updateMany({
-      where: { id: sessionId, revokedAt: null },
-      data: { revokedAt: new Date() },
-    });
+  async revokeAccountSession(
+    sessionId: string,
+    onRevoked?: (ctx: TransactionContext) => Promise<void>,
+  ): Promise<void> {
+    if (onRevoked) {
+      await this.transactions.run(
+        async (ctx) => {
+          await ctx.tx.accountAuthSession.updateMany({
+            where: { id: sessionId, revokedAt: null },
+            data: { revokedAt: new Date() },
+          });
+          await onRevoked(ctx);
+        },
+        { name: 'session.revoke-account' },
+      );
+    } else {
+      await this.prisma.accountAuthSession.updateMany({
+        where: { id: sessionId, revokedAt: null },
+        data: { revokedAt: new Date() },
+      });
+    }
     await this.authSessionService?.invalidateSession(sessionId);
+  }
+
+  /** `security.token_reuse_detected`, appended in the transaction that revokes what the reused token opened. */
+  private reuseDetected(
+    userId: string,
+    role: ROLE,
+    scope: 'SESSION' | 'ALL_SESSIONS',
+    sessionId?: string,
+  ): (ctx: TransactionContext) => Promise<void> {
+    return (ctx) =>
+      ctx.publish({
+        type: 'security.token_reuse_detected',
+        aggregate: { type: 'security', id: userId },
+        actor: { type: 'system' },
+        payload: {
+          userId,
+          role,
+          scope,
+          ...(sessionId ? { sessionId } : {}),
+        },
+      });
   }
 
   async refresh(payload: RefreshJwtPayload): Promise<AuthSession> {
@@ -279,6 +320,30 @@ export class RefreshSessionService {
     userId: string,
     role: ROLE,
     activeOnly = false,
+    onRevoked?: (ctx: TransactionContext) => Promise<void>,
+  ): Promise<void> {
+    if (onRevoked) {
+      await this.transactions.run(
+        async (ctx) => {
+          await this.revokeSessionRows(ctx.tx, userId, role, activeOnly);
+          await onRevoked(ctx);
+        },
+        { name: 'session.revoke-all' },
+      );
+    } else {
+      await this.revokeSessionRows(this.prisma, userId, role, activeOnly);
+    }
+    await this.authSessionService?.invalidateAccountStamp(userId, role);
+  }
+
+  private async revokeSessionRows(
+    db: Pick<
+      Prisma.TransactionClient,
+      'admin' | 'vendor' | 'user' | 'accountAuthSession'
+    >,
+    userId: string,
+    role: ROLE,
+    activeOnly: boolean,
   ): Promise<void> {
     const data = {
       refreshToken: null,
@@ -287,46 +352,51 @@ export class RefreshSessionService {
     };
 
     if (role === ROLE.ADMIN) {
-      await this.prisma.admin.updateMany({
+      await db.admin.updateMany({
         where: activeOnly ? { id: userId, isActive: true } : { id: userId },
         data,
       });
-      await this.revokeAllAccountSessions(role, userId);
-      await this.authSessionService?.invalidateAccountStamp(userId, role);
+      await this.revokeAllAccountSessions(db, role, userId);
       return;
     }
 
     if (role === ROLE.VENDOR) {
-      await this.prisma.vendor.updateMany({
+      await db.vendor.updateMany({
         where: activeOnly ? { id: userId, isActive: true } : { id: userId },
         data,
       });
-      await this.revokeAllAccountSessions(role, userId);
-      await this.authSessionService?.invalidateAccountStamp(userId, role);
+      await this.revokeAllAccountSessions(db, role, userId);
       return;
     }
 
-    await this.prisma.user.updateMany({
+    await db.user.updateMany({
       where: activeOnly ? { id: userId, isActive: true } : { id: userId },
       data,
     });
-    await this.authSessionService?.invalidateAccountStamp(userId, role);
   }
 
   /** Every device of an ADMIN/VENDOR account (password change, deactivation, lock). */
   private async revokeAllAccountSessions(
+    db: Pick<Prisma.TransactionClient, 'accountAuthSession'>,
     role: ROLE,
     subjectId: string,
   ): Promise<void> {
-    await this.prisma.accountAuthSession.updateMany({
+    await db.accountAuthSession.updateMany({
       where: { role, subjectId, revokedAt: null },
       data: { revokedAt: new Date() },
     });
   }
 
-  async revokeUserSession(userId: string, sessionId: string): Promise<void> {
+  async revokeUserSession(
+    userId: string,
+    sessionId: string,
+    onRevoked?: (ctx: TransactionContext) => Promise<void>,
+  ): Promise<void> {
     await this.transactions.run(
-      async ({ tx }) => {
+      async (ctx) => {
+        const { tx } = ctx;
+        // The reuse fact is written even when the session row was already gone: the reuse happened.
+        if (onRevoked) await onRevoked(ctx);
         const session = await tx.userAuthSession.findFirst({
           where: {
             id: sessionId,
@@ -580,7 +650,11 @@ export class RefreshSessionService {
       this.logger.warn(
         `Token reuse detected for user ${payload.sub} on session ${session.id}. Revoking session.`,
       );
-      await this.revokeUserSession(user.id, session.id);
+      await this.revokeUserSession(
+        user.id,
+        session.id,
+        this.reuseDetected(user.id, ROLE.USER, 'SESSION', session.id),
+      );
       throw new UnauthorizedException(
         'Security violation: refresh token reuse detected',
       );
@@ -722,7 +796,10 @@ export class RefreshSessionService {
       this.logger.warn(
         `Token reuse detected for ${payload.role} ${payload.sub} on session ${session.id}. Revoking that session only.`,
       );
-      await this.revokeAccountSession(session.id);
+      await this.revokeAccountSession(
+        session.id,
+        this.reuseDetected(account.id, payload.role, 'SESSION', session.id),
+      );
       throw new UnauthorizedException(
         'Security violation: refresh token reuse detected',
       );
@@ -822,7 +899,12 @@ export class RefreshSessionService {
       this.logger.warn(
         `Token reuse detected for ${payload.role} ${payload.sub}. Revoking all sessions.`,
       );
-      await this.revokeSession(payload.sub, payload.role, true);
+      await this.revokeSession(
+        payload.sub,
+        payload.role,
+        true,
+        this.reuseDetected(payload.sub, payload.role, 'ALL_SESSIONS'),
+      );
       throw new UnauthorizedException(
         'Security violation: refresh token reuse detected',
       );

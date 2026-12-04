@@ -259,16 +259,27 @@ export class AuthService {
 
         if (suspension.isExpired) {
           // Automatic unsuspend because the suspension duration has elapsed
-          await this.prisma.user.update({
-            where: { id: user.id },
-            data: {
-              isActive: true,
-              deactivatedAt: null,
-              deactivatedBy: null,
-              deactivationReason: null,
-              tokenVersion: { increment: 1 },
+          await this.transactions.run(
+            async (ctx) => {
+              await ctx.tx.user.update({
+                where: { id: user.id },
+                data: {
+                  isActive: true,
+                  deactivatedAt: null,
+                  deactivatedBy: null,
+                  deactivationReason: null,
+                  tokenVersion: { increment: 1 },
+                },
+              });
+              await ctx.publish({
+                type: DomainEvents.USER_REACTIVATED,
+                aggregate: { type: 'user', id: user.id },
+                actor: { type: 'system' },
+                payload: { userId: user.id, via: 'SUSPENSION_EXPIRED' },
+              });
             },
-          });
+            { name: 'user.suspension-expired', preset: 'short' },
+          );
 
           auditAlso({
             action: 'USER_AUTO_UNSUSPEND_EXPIRED',

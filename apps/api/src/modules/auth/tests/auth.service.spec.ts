@@ -206,6 +206,42 @@ describe('AuthService', () => {
       expect(mockRefreshSessionService.issueUserSession).toHaveBeenCalled();
     });
 
+    it('lifts an expired suspension at login and publishes user.reactivated in the same transaction', async () => {
+      const hashedPassword = await bcrypt.hash('StrongPassword123!', 10);
+      mockPrisma.user.findUnique.mockResolvedValue({
+        id: 'u-1',
+        email: 'test@example.com',
+        password: hashedPassword,
+        isActive: false,
+        deactivatedBy: 'admin-1',
+        deactivationReason:
+          '[SUSPENSION|until:2020-01-01T00:00:00.000Z] Spamming',
+        role: 'USER',
+      });
+
+      await service.login({
+        email: 'test@example.com',
+        password: 'StrongPassword123!',
+      });
+
+      expect(mockPrisma.user.update).toHaveBeenCalledWith({
+        where: { id: 'u-1' },
+        data: expect.objectContaining({
+          isActive: true,
+          deactivatedBy: null,
+        }),
+      });
+      expect(mockOutbox.appendEnvelope).toHaveBeenCalledWith(
+        mockPrisma,
+        expect.objectContaining({
+          type: 'user.reactivated',
+          aggregate: { type: 'user', id: 'u-1' },
+          payload: { userId: 'u-1', via: 'SUSPENSION_EXPIRED' },
+        }),
+        { wakeRelay: false },
+      );
+    });
+
     it('performs timing-safe hash comparison and records failed attempt on invalid password', async () => {
       const hashedPassword = await bcrypt.hash('DifferentPassword', 10);
       mockPrisma.user.findUnique.mockResolvedValue({

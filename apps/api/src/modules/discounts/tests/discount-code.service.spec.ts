@@ -1,3 +1,4 @@
+import { FakeTransactionRunner } from '@api/infrastructure/database/tests/fake-transaction-runner-spec';
 import {
   BadRequestException,
   ConflictException,
@@ -10,6 +11,7 @@ import { DiscountCodeService } from '../services/discount-code.service';
 describe('DiscountCodeService', () => {
   let service: DiscountCodeService;
   let mockPrisma: any;
+  let runner: FakeTransactionRunner;
 
   beforeEach(() => {
     mockPrisma = {
@@ -36,7 +38,8 @@ describe('DiscountCodeService', () => {
       $queryRaw: jest.fn(),
     };
 
-    service = new DiscountCodeService(mockPrisma);
+    runner = new FakeTransactionRunner();
+    service = new DiscountCodeService(mockPrisma, runner as never);
   });
 
   describe('Validation & Calculation rules', () => {
@@ -231,6 +234,20 @@ describe('DiscountCodeService', () => {
         where: { id: 'dc-1' },
         data: { usageCount: { increment: 1 } },
       });
+      // The fact joins the caller's transaction (`parent`), so it commits with the redemption.
+      expect(runner.runs).toEqual(['discount.record-usage']);
+      expect(runner.published).toEqual([
+        {
+          type: 'discount.used',
+          aggregate: { type: 'discount', id: 'dc-1' },
+          payload: {
+            discountId: 'dc-1',
+            userId: 'user-1',
+            orderId: 'order-1',
+            discountAmount: '200.00',
+          },
+        },
+      ]);
     });
 
     it('returns early if idempotency check finds discount already recorded for this order', async () => {
@@ -266,6 +283,35 @@ describe('DiscountCodeService', () => {
 
       expect(txMock.discountCodeUsage.create).not.toHaveBeenCalled();
       expect(txMock.discountCode.update).not.toHaveBeenCalled();
+      expect(runner.published).toEqual([]);
+    });
+
+    it('publishes nothing when the redemption is refused', async () => {
+      const txMock: any = {
+        $queryRaw: jest.fn().mockResolvedValue([
+          {
+            id: 'dc-1',
+            usageLimit: 10,
+            usageCount: 2,
+            perUserUsageLimit: 2,
+            isActive: false,
+            deletedAt: null,
+            startsAt: null,
+            expiresAt: null,
+          },
+        ]),
+      };
+
+      await expect(
+        service.recordUsage(
+          'dc-1',
+          'order-1',
+          'user-1',
+          new Prisma.Decimal(200),
+          txMock,
+        ),
+      ).rejects.toBeInstanceOf(BadRequestException);
+      expect(runner.published).toEqual([]);
     });
   });
 });

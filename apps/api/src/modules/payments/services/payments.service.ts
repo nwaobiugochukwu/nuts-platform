@@ -26,14 +26,13 @@ import { PaymentRefundsService } from './payment-refunds.service';
 import { WebhookInboxService } from './webhook-inbox.service';
 import { toPaystackAmount } from '../utils/payment-money.util';
 import { toPaymentResponse } from '../utils/payment-response.util';
-import { OutboxService } from '@api/infrastructure/messaging/outbox/outbox.service';
+import { TransactionRunnerService } from '@api/infrastructure/database/transaction-runner.service';
 import { UsersService } from '@api/modules/users/services/users.service';
-import { WalletService } from '@api/modules/wallets/services/wallet.service';
 import {} from '@api/infrastructure/messaging/rabbitmq/rabbitmq.constants';
 
 import {} from '@api/modules/orders/constants/order-status.constants';
 
-import {} from '@api/infrastructure/messaging/events/domain-events.constants';
+import { DomainEvents } from '@api/infrastructure/messaging/events/domain-events.constants';
 
 import type {} from '@api/infrastructure/messaging/events/event-payloads.types';
 
@@ -66,9 +65,8 @@ export class PaymentsService {
     private readonly usersService: UsersService,
     private readonly config: ConfigService,
     private readonly emailService: EmailService,
-    private readonly walletService: WalletService,
     private readonly paystack: PaystackClientService,
-    private readonly outbox: OutboxService,
+    private readonly transactions: TransactionRunnerService,
     private readonly webhookInbox: WebhookInboxService,
     private readonly refunds: PaymentRefundsService,
     private readonly confirmation: PaymentConfirmationService,
@@ -284,20 +282,44 @@ export class PaymentsService {
      * This protects the payment from an old concurrent request overwriting
      * the reference/link produced by another request.
      */
-    await this.prisma.payment.updateMany({
-      where: {
-        id: payment.id,
-        status: PaymentStatus.PENDING,
-        transactionReference: reference,
-      },
-      data: {
-        transactionReference: result.data.reference,
+    const storedReference = result.data.reference;
+    const storedLink = result.data.authorization_url;
+    await this.transactions.run(
+      async (ctx) => {
+        const stored = await ctx.tx.payment.updateMany({
+          where: {
+            id: payment.id,
+            status: PaymentStatus.PENDING,
+            transactionReference: reference,
+          },
+          data: {
+            transactionReference: storedReference,
 
-        paymentLink: result.data.authorization_url,
+            paymentLink: storedLink,
 
-        paymentMethod: 'paystack',
+            paymentMethod: 'paystack',
+          },
+        });
+        if (stored.count !== 1) return;
+
+        // The checkout session exists only if the row was stored: publish the fact with it.
+        await ctx.publish({
+          type: DomainEvents.PAYMENT_INITIATED,
+          aggregate: { type: 'payment', id: payment.id },
+          actor: { type: 'user', id: userId },
+          payload: {
+            paymentId: payment.id,
+            orderId: payment.order.id,
+            orderNumber: payment.order.orderNumber,
+            userId,
+            amount: payment.amount.toString(),
+            currency: payment.currency,
+            reference: storedReference,
+          },
+        });
       },
-    });
+      { name: 'payment.initiate' },
+    );
 
     return {
       authorizationUrl: result.data.authorization_url,

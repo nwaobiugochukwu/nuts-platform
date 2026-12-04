@@ -6,6 +6,7 @@ import { AuditLogService } from '@api/modules/audit/services/audit-log.service';
 import { CategoriesService } from '../../categories/services/categories.service';
 import { ProductCategoryResolverService } from '../services/product-category-resolver.service';
 import { ProductsService } from '../services/products.service';
+import { FakeTransactionRunner } from '@api/infrastructure/database/tests/fake-transaction-runner-spec';
 import { TransactionRunnerService } from '@api/infrastructure/database/transaction-runner.service';
 
 const mockCacheService = {
@@ -61,10 +62,7 @@ describe('ProductsService â€“ Products CRUD', () => {
         { provide: PrismaService, useValue: mockPrisma },
         {
           provide: TransactionRunnerService,
-          useValue: new TransactionRunnerService(
-            mockPrisma as never,
-            {} as never,
-          ),
+          useValue: new FakeTransactionRunner(mockPrisma),
         },
         { provide: CacheService, useValue: mockCacheService },
         { provide: AuditLogService, useValue: mockAuditLogService },

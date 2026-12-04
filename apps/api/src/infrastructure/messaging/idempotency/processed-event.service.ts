@@ -3,7 +3,6 @@ import { REDIS_CLIENT } from '@api/infrastructure/cache/redis.constants';
 import { runWithCronLock } from '@api/infrastructure/cache/cron-lock.util';
 import { recordConsumerOutcome } from '../rabbitmq/consumer-outcome.util';
 import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
-import { Cron } from '@nestjs/schedule';
 import type Redis from 'ioredis';
 
 const PROCESSING = 'PROCESSING';
@@ -58,7 +57,12 @@ export class ProcessedEventService {
     } catch (error) {
       await this.prisma.processedEvent
         .deleteMany({ where: { consumer, messageId, status: PROCESSING } })
-        .catch(() => undefined);
+        .catch((cleanupError: unknown) =>
+          // The row stays PROCESSING and blocks a redelivery until it goes stale.
+          this.logger.warn(
+            `Could not release the processing claim for ${consumer}/${messageId}: ${cleanupError instanceof Error ? cleanupError.message : String(cleanupError)}`,
+          ),
+        );
       throw error;
     }
     await this.prisma.processedEvent
@@ -95,10 +99,7 @@ export class ProcessedEventService {
   }
 
   /** Forgets records older than the retention window; a message is never redelivered that late. */
-  @Cron('0 50 3 * * *', {
-    name: 'processed-events-retention',
-    timeZone: 'Africa/Lagos',
-  })
+  // Run by the `processed-event-cleanup` Temporal Schedule (scheduled-jobs.constants.ts).
   async pruneOldRecords(): Promise<void> {
     const run = async () => {
       const cutoff = new Date(Date.now() - RETENTION_DAYS * 24 * 60 * 60_000);

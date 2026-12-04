@@ -7,12 +7,16 @@ import {
 import Redis from 'ioredis';
 import { createHash } from 'node:crypto';
 import { SECURITY } from '@api/common/constants';
+import { OutboxService } from '@api/infrastructure/messaging/outbox/outbox.service';
 
 @Injectable()
 export class AccountLockService {
   private readonly logger = new Logger(AccountLockService.name);
 
-  constructor(@Inject('REDIS_CLIENT') private readonly redis: Redis) {}
+  constructor(
+    @Inject('REDIS_CLIENT') private readonly redis: Redis,
+    private readonly outbox: OutboxService,
+  ) {}
 
   /**
    * Record a failed login attempt for the given identifier.
@@ -114,6 +118,39 @@ export class AccountLockService {
     } catch (err) {
       this.logger.warn(
         `Failed to lock account in Redis: ${err instanceof Error ? err.message : String(err)}`,
+      );
+      return;
+    }
+    await this.announceLock(identifier);
+  }
+
+  /**
+   * The lock lives in Redis, so there is no database change to commit the fact with: it is one outbox
+   * row, written atomically. A failure here must never let the sign-in attempt fail, so it is logged.
+   * The identifier is `email:<address>` (shopper or admin) or `vendor:<address>`.
+   */
+  private async announceLock(identifier: string): Promise<void> {
+    const separator = identifier.indexOf(':');
+    const prefix = separator > 0 ? identifier.slice(0, separator) : '';
+    const email = separator > 0 ? identifier.slice(separator + 1) : identifier;
+    if (!email.includes('@')) return;
+    const until = new Date(
+      Date.now() + SECURITY.LOCKOUT_DURATION_MINUTES * 60_000,
+    );
+    try {
+      await this.outbox.publishStandalone({
+        type: 'security.account_locked',
+        aggregate: { type: 'security', id: this.hashIdentifier(identifier) },
+        actor: { type: 'system' },
+        payload: {
+          email,
+          ...(prefix === 'vendor' ? { role: 'VENDOR' as const } : {}),
+          until: until.toISOString(),
+        },
+      });
+    } catch (err) {
+      this.logger.warn(
+        `Failed to publish security.account_locked: ${err instanceof Error ? err.message : String(err)}`,
       );
     }
   }

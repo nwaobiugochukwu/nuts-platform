@@ -4,35 +4,23 @@ import {
   Injectable,
   Logger,
   NotFoundException,
-  Optional,
   ServiceUnavailableException,
 } from '@nestjs/common';
 import {
-  NotificationPriority,
-  NotificationType,
   OrderStatus,
   PaymentRefundStatus,
   PaymentStatus,
   Prisma,
-  ROLE,
 } from '@prisma/client';
 import { randomUUID } from 'crypto';
 import { PrismaService } from '@api/infrastructure/database/prisma.service';
 import { TransactionRunnerService } from '@api/infrastructure/database/transaction-runner.service';
-import { RABBITMQ_ROUTING_KEYS } from '@api/infrastructure/messaging/rabbitmq/rabbitmq.constants';
-import { WorkflowClientService } from '@api/infrastructure/workflows/workflow-client.service';
-import { TASK_QUEUES } from '@api/infrastructure/workflows/workflow.config';
+import { DomainEvents } from '@api/infrastructure/messaging/events/domain-events.constants';
 import { generateStatusNote } from '@api/modules/orders/constants/order-status.constants';
-import {
-  loadCreditedVendorEarnings,
-  releaseDiscountUsage,
-} from '@api/modules/discounts/utils/discount-funding.util';
-import { WalletService } from '@api/modules/wallets/services/wallet.service';
 import { PaymentResponseDto } from '../dto/payment-response.dto';
 import type { PaystackWebhookEvent } from '../types/paystack.types';
 import { toPaystackAmount, moneyEquals } from '../utils/payment-money.util';
 import { toPaymentResponse } from '../utils/payment-response.util';
-import { restoreOrderStock } from '@api/common/utils/restore-order-stock.util';
 import { PaystackClientService } from './paystack-client.service';
 
 interface PaystackRefundRecord {
@@ -58,7 +46,9 @@ interface PaystackRefundResponse {
  * Refunds: an admin asks for one, it is submitted to Paystack under a reference saved first (so a
  * timeout-safe retry reuses it), and a `refund.*` webhook or the reconcile job settles it. Settling
  * puts the order, the payment, the stock, the vendor wallet and the discount usage back in one
- * transaction, with the audit entry and the customer's notice written in it.
+ * transaction, with the audit entry and the domain events (`payment.refund_requested`,
+ * `payment.refunded`, ...) written in it. Notices to the customer and the admins are not sent
+ * here: the refund-events consumer reacts to those events.
  */
 @Injectable()
 export class PaymentRefundsService {
@@ -66,9 +56,7 @@ export class PaymentRefundsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly transactions: TransactionRunnerService,
-    private readonly walletService: WalletService,
     private readonly paystack: PaystackClientService,
-    @Optional() private readonly temporal?: WorkflowClientService,
   ) {}
 
   /** Applies a `refund.*` webhook from Paystack to the local refund attempt it is about. */
@@ -284,26 +272,41 @@ export class PaymentRefundsService {
             amount: Number(payment.amount),
           },
         });
+        await ctx.publish({
+          type: DomainEvents.PAYMENT_REFUND_REQUESTED,
+          aggregate: { type: 'payment', id: paymentId },
+          actor: { type: 'admin', id: adminId },
+          payload: {
+            refundId: refund.id,
+            paymentId,
+            orderId: payment.orderId,
+            orderNumber: payment.order.orderNumber,
+            userId: payment.userId,
+            amount: payment.amount.toString(),
+            currency: payment.currency,
+            providerReference: refund.providerReference,
+            requestedByAdminId: adminId,
+          },
+        });
+        await ctx.publish({
+          type: DomainEvents.ORDER_REFUND_PENDING,
+          aggregate: { type: 'order', id: payment.orderId },
+          actor: { type: 'admin', id: adminId },
+          payload: {
+            orderId: payment.orderId,
+            orderNumber: payment.order.orderNumber,
+            paymentId,
+            refundId: refund.id,
+            previousStatus: payment.order.status,
+          },
+        });
 
         return { refund, shouldSubmit: true };
       },
       { name: 'payment.refund.request' },
     );
 
-    if (claim.shouldSubmit) {
-      void this.temporal
-        ?.startWorkflow({
-          workflowType: 'refundReconcileWorkflow',
-          workflowId: `refund:${claim.refund.id}`,
-          taskQueue: TASK_QUEUES.payments,
-          args: [{ refundId: claim.refund.id }],
-        })
-        .catch((err: unknown) => {
-          this.logger.error(
-            `Failed to start refund workflow for ${claim.refund.id}: ${err instanceof Error ? err.message : String(err)}`,
-          );
-        });
-    }
+    // The reconcile workflow is started by the refund-reconcile trigger consumer from payment.refund_requested.
 
     const [updated, latestRefund] = await Promise.all([
       this.prisma.payment.findUniqueOrThrow({ where: { id: paymentId } }),
@@ -334,6 +337,65 @@ export class PaymentRefundsService {
       select: { status: true },
     });
     return !updated || !this.isRefundActive(updated.status);
+  }
+
+  /**
+   * Called when automatic reconciliation gives up (the poll limit): the refund moves to
+   * NEEDS_ATTENTION with the reason recorded, and `payment.reconciliation_needed` is published in
+   * the same transaction so the admins are told and nothing is silently dropped. A refund that
+   * already settled or failed is left alone. Safe to call twice.
+   */
+  async markNeedsAttention(
+    refundId: string,
+    reason = 'Automatic reconciliation reached its attempt limit; the refund needs review.',
+  ): Promise<boolean> {
+    return this.transactions.run(
+      async (ctx) => {
+        const refund = await ctx.tx.paymentRefund.findUnique({
+          where: { id: refundId },
+          include: { payment: { select: { orderId: true } } },
+        });
+        if (!refund || !this.isRefundActive(refund.status)) return false;
+
+        await ctx.tx.paymentRefund.update({
+          where: { id: refund.id },
+          data: {
+            status: PaymentRefundStatus.NEEDS_ATTENTION,
+            lastError: reason.slice(0, 1000),
+          },
+        });
+        if (refund.status !== PaymentRefundStatus.NEEDS_ATTENTION) {
+          await ctx.audit({
+            action: 'PAYMENT_REFUND_STATUS_CHANGED',
+            entity: 'PAYMENT_REFUND',
+            entityId: refund.id,
+            adminId: refund.requestedByAdminId,
+            payload: {
+              paymentId: refund.paymentId,
+              providerReference: refund.providerReference,
+              fromStatus: refund.status,
+              toStatus: PaymentRefundStatus.NEEDS_ATTENTION,
+              reason,
+            },
+          });
+        }
+        await ctx.publish({
+          type: DomainEvents.PAYMENT_RECONCILIATION_NEEDED,
+          aggregate: { type: 'payment', id: refund.paymentId },
+          actor: { type: 'system' },
+          payload: {
+            kind: 'refund',
+            paymentId: refund.paymentId,
+            orderId: refund.payment.orderId,
+            refundId: refund.id,
+            attempts: refund.attempts,
+            reason,
+          },
+        });
+        return true;
+      },
+      { name: 'payment.refund.needs-attention' },
+    );
   }
 
   /**
@@ -571,6 +633,22 @@ export class PaymentRefundsService {
               amount: Number(refund.amount),
             },
           });
+          await ctx.publish({
+            type: DomainEvents.PAYMENT_REFUND_FAILED,
+            aggregate: { type: 'payment', id: refund.paymentId },
+            actor: { type: 'system' },
+            payload: {
+              refundId: refund.id,
+              paymentId: refund.paymentId,
+              orderId: refund.payment.orderId,
+              orderNumber: refund.payment.order.orderNumber,
+              amount: refund.amount.toString(),
+              currency: refund.payment.currency,
+              providerReference: refund.providerReference,
+              providerStatus,
+              requestedByAdminId: refund.requestedByAdminId,
+            },
+          });
           return;
         }
 
@@ -612,37 +690,12 @@ export class PaymentRefundsService {
             );
           }
 
+          // Stock and the discount usage go back in the stock-release and voucher-release
+          // consumers, which react to the order.refunded event published below.
           const currentOrder = refund.payment.order;
-          if (!currentOrder.stockRestored) {
-            await restoreOrderStock(
-              tx,
-              currentOrder.orderItems,
-              'Stock restored after Paystack refund processed',
-            );
-            await tx.order.update({
-              where: { id: currentOrder.id },
-              data: { stockRestored: true },
-            });
-          }
 
-          // Reverse exactly what was credited (ledger amounts), not a
-          // recomputation, so the vendor wallet nets to zero on refund.
-          const creditedEarnings = await loadCreditedVendorEarnings(
-            tx,
-            currentOrder.id,
-          );
-          for (const [vendorId, earning] of creditedEarnings) {
-            if (earning.lessThanOrEqualTo(0)) continue;
-            await this.walletService.debitVendorPending(
-              vendorId,
-              earning,
-              currentOrder.id,
-              tx,
-            );
-          }
-
-          // The refunded order will not redeem its discount.
-          await releaseDiscountUsage(tx, currentOrder.id);
+          // The vendor earnings are reversed by the wallet-ledger consumer, which reacts to the
+          // payment.refunded event published below in this transaction.
 
           await tx.orderStatusHistory.create({
             data: {
@@ -672,26 +725,35 @@ export class PaymentRefundsService {
               amount: Number(refund.amount),
             },
           });
-          await ctx.emit(
-            'payment_refund',
-            refund.id,
-            RABBITMQ_ROUTING_KEYS.NOTIFICATION_DISPATCH,
-            {
+          await ctx.publish({
+            type: DomainEvents.PAYMENT_REFUNDED,
+            aggregate: { type: 'payment', id: refund.paymentId },
+            actor: { type: 'system' },
+            payload: {
+              refundId: refund.id,
+              paymentId: refund.paymentId,
+              orderId: currentOrder.id,
+              orderNumber: currentOrder.orderNumber,
               userId: refund.payment.userId,
-              role: ROLE.USER,
-              type: NotificationType.PAYMENT_REFUNDED,
-              title: 'Refund processed',
-              message: `Your refund of ${refund.payment.currency.toUpperCase()} ${Number(refund.amount).toFixed(2)} has been processed for order #${currentOrder.orderNumber}.`,
-              priority: NotificationPriority.HIGH,
-              link: `/order/${currentOrder.id}`,
-              metadata: {
-                orderId: currentOrder.id,
-                refundId: refund.id,
-                providerReference: refund.providerReference,
-              },
-              dedupeKey: `PAYMENT_REFUNDED:${refund.id}:USER:${refund.payment.userId}`,
+              amount: refund.amount.toString(),
+              currency: refund.payment.currency,
+              providerReference: refund.providerReference,
+              providerRefundId: providerRefundId
+                ? String(providerRefundId)
+                : null,
             },
-          );
+          });
+          await ctx.publish({
+            type: DomainEvents.ORDER_REFUNDED,
+            aggregate: { type: 'order', id: currentOrder.id },
+            actor: { type: 'system' },
+            payload: {
+              orderId: currentOrder.id,
+              orderNumber: currentOrder.orderNumber,
+              paymentId: refund.paymentId,
+              refundId: refund.id,
+            },
+          });
           return;
         }
 
@@ -721,6 +783,37 @@ export class PaymentRefundsService {
               providerStatus,
             },
           });
+          if (
+            status === PaymentRefundStatus.PENDING ||
+            status === PaymentRefundStatus.PROCESSING
+          ) {
+            await ctx.publish({
+              type: DomainEvents.PAYMENT_REFUND_PROCESSING,
+              aggregate: { type: 'payment', id: refund.paymentId },
+              actor: { type: 'system' },
+              payload: {
+                refundId: refund.id,
+                paymentId: refund.paymentId,
+                orderId: refund.payment.orderId,
+                providerReference: refund.providerReference,
+                status,
+              },
+            });
+          } else if (status === PaymentRefundStatus.NEEDS_ATTENTION) {
+            await ctx.publish({
+              type: DomainEvents.PAYMENT_RECONCILIATION_NEEDED,
+              aggregate: { type: 'payment', id: refund.paymentId },
+              actor: { type: 'system' },
+              payload: {
+                kind: 'refund',
+                paymentId: refund.paymentId,
+                orderId: refund.payment.orderId,
+                refundId: refund.id,
+                attempts: refund.attempts,
+                reason: `Paystack flagged refund ${refund.providerReference} as needs-attention (${providerStatus}).`,
+              },
+            });
+          }
         }
       },
       { name: 'payment.refund.apply-status' },

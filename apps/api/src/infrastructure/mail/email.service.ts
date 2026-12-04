@@ -3,8 +3,10 @@
   Injectable,
   Logger,
   OnModuleInit,
+  Optional,
   ServiceUnavailableException,
 } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { randomUUID } from 'crypto';
 import { promises as fs } from 'fs';
 import * as os from 'os';
@@ -20,8 +22,13 @@ import {
   PdfInvoiceData,
 } from '@api/common/utils/pdf-generator.util';
 
-/** RFC 2606 reserved top-level domains: nothing there can receive mail (seed data uses @seed.nuts.test). */
-const RESERVED_TEST_DOMAIN = /\.(test|invalid|localhost)$/i;
+/**
+ * Domains RFC 2606 reserves for documentation and testing: the top-level domains .test, .example,
+ * .invalid and .localhost, and example.com, example.net and example.org. No mailbox can exist at any
+ * of them, so the development data uses them and nothing is ever sent.
+ */
+const RESERVED_TEST_DOMAIN =
+  /(\.(test|example|invalid|localhost)|(^|\.)example\.(com|net|org))$/i;
 
 /** The recipients that can actually receive mail; reserved test domains are dropped. */
 export function deliverableRecipients(to: string | string[]): string[] {
@@ -39,7 +46,18 @@ export class EmailService implements OnModuleInit {
     @Inject('EMAIL_PROVIDER')
     private readonly emailProvider: EmailProvider,
     private readonly circuitBreaker: CircuitBreakerService,
+    @Optional() private readonly config?: ConfigService,
   ) {}
+
+  /** The storefront address links in emails point at: the first allowed origin, or '' when unset. */
+  private frontendBase(): string {
+    const origins =
+      this.config?.get<string>('ALLOWED_ORIGINS') ||
+      process.env.ALLOWED_ORIGINS ||
+      '';
+    const primary = origins.split(',')[0]?.trim();
+    return primary ? primary.replace(/\/+$/, '') : '';
+  }
 
   /**
    * Verify provider credentials after Nest initializes the provider.
@@ -125,7 +143,7 @@ export class EmailService implements OnModuleInit {
       html: this.buildVendorApplicationReceivedHtml(storeName, merchantName),
     });
 
-    this.logger.log(`Vendor application received email sent to ${to}`);
+    this.logger.log(`Vendor application received email sent`);
   }
 
   /**
@@ -142,7 +160,7 @@ export class EmailService implements OnModuleInit {
       html: this.buildVendorApprovedHtml(storeName, merchantName),
     });
 
-    this.logger.log(`Vendor approval email sent to ${to}`);
+    this.logger.log(`Vendor approval email sent`);
   }
 
   /**
@@ -546,6 +564,8 @@ export class EmailService implements OnModuleInit {
   ): string {
     const safeStore = this.escapeHtml(storeName || 'Merchant Store');
     const safeName = this.escapeHtml(merchantName || 'Merchant Partner');
+    const base = this.frontendBase();
+    const portalUrl = base ? `${base}/auth/vendor/login` : '';
 
     return this.wrapHtml(`
       <div class="email-header">
@@ -567,9 +587,13 @@ export class EmailService implements OnModuleInit {
           </p>
         </div>
 
-        <p style="text-align:center;margin:30px 0;">
-          <a href="https://nuts-platform.onrender.com/auth/vendor/login" style="display:inline-block;background:#7c3aed;color:#ffffff;padding:14px 28px;border-radius:8px;font-weight:600;text-decoration:none;">Go to Vendor Portal</a>
-        </p>
+        ${
+          portalUrl
+            ? `<p style="text-align:center;margin:30px 0;">
+          <a href="${this.escapeHtml(portalUrl)}" style="display:inline-block;background:#7c3aed;color:#ffffff;padding:14px 28px;border-radius:8px;font-weight:600;text-decoration:none;">Go to Vendor Portal</a>
+        </p>`
+            : ''
+        }
 
         <p>
           Welcome to the NUTS merchant community! Let's build something great together.

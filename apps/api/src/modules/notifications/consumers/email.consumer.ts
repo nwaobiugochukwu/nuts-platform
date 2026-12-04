@@ -1,5 +1,4 @@
-﻿import { roleCan } from '@api/config/process-role.config';
-import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
+﻿import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import { EmailService } from '../../../infrastructure/mail/email.service';
 import { RABBITMQ_QUEUES } from '../../../infrastructure/messaging/rabbitmq/rabbitmq.constants';
 import { PermanentConsumerError } from '../../../infrastructure/messaging/rabbitmq/consumer-retry.util';
@@ -30,11 +29,9 @@ export class EmailConsumer implements OnModuleInit {
   ) {}
 
   async onModuleInit() {
-    // Queue consumers run only in the worker role (or when one process runs everything).
-    if (!roleCan('consumers')) return;
     await this.rabbitmq.consume<EmailQueuePayload>(
       RABBITMQ_QUEUES.EMAILS,
-      async (payload, message) => {
+      async (payload, message, signal) => {
         if (!payload || !payload.to || !payload.subject) {
           // Can never succeed: dead-letter it for inspection instead of dropping it silently.
           throw new PermanentConsumerError(
@@ -45,13 +42,16 @@ export class EmailConsumer implements OnModuleInit {
         await this.processed.runOnce(
           'email',
           message?.properties?.messageId as string | undefined,
-          () => this.send(payload),
+          () => this.send(payload, signal),
         );
       },
     );
   }
 
-  private async send(payload: EmailQueuePayload): Promise<void> {
+  private async send(
+    payload: EmailQueuePayload,
+    signal?: AbortSignal,
+  ): Promise<void> {
     try {
       this.logger.log(
         `Consuming email dispatch to: ${payload.to} [${payload.subject}]`,
@@ -63,6 +63,7 @@ export class EmailConsumer implements OnModuleInit {
         subject: payload.subject,
         html: payload.html,
         text: payload.text,
+        signal,
       });
     } catch (err: unknown) {
       this.logger.error(

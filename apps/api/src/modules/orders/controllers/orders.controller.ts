@@ -31,6 +31,7 @@ import { OrdersService } from '../services/orders.service';
 import { CheckoutResponseDto } from '../dto/checkout-response.dto';
 import { CheckoutDto } from '../dto/checkout.dto';
 import { OrderResponseDto } from '../dto/order-response.dto';
+import { UpdateShippingAddressDto } from '../dto/update-shipping-address.dto';
 
 import { PaginationQueryDto } from '@api/common/dto/pagination-query.dto';
 
@@ -143,13 +144,12 @@ export class OrdersController {
       }),
     )
     orderId: string,
-    @Body('shippingAddress')
-    shippingAddress: string,
+    @Body() dto: UpdateShippingAddressDto,
   ): Promise<OrderResponseDto> {
     return this.ordersService.updateShippingMine(
       req.user.id,
       orderId,
-      shippingAddress,
+      dto.shippingAddress,
     );
   }
 

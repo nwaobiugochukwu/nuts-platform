@@ -1,20 +1,17 @@
-import {
-  Inject,
-  Injectable,
-  Logger,
-  OnApplicationBootstrap,
-  OnModuleDestroy,
-  Optional,
-} from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import type Redis from 'ioredis';
 import { REDIS_CLIENT } from '../../cache/redis.constants';
-import { roleCan } from '../../../config/process-role.config';
 import { RabbitMQService } from '../../messaging/rabbitmq/rabbitmq.service';
 import { RABBITMQ_QUEUES } from '../../messaging/rabbitmq/rabbitmq.constants';
-import { readWorkflowConfig } from '../../workflows/workflow.config';
 
 /** The background programs whose absence would otherwise go unnoticed. */
-export type BackgroundTarget = 'queue-worker' | 'scheduler';
+export type BackgroundTarget = 'events' | 'workflows';
+
+/** Every target, in the order the health response and the metric list them. */
+export const BACKGROUND_TARGETS: readonly BackgroundTarget[] = [
+  'events',
+  'workflows',
+];
 
 export const HEARTBEAT_INTERVAL_MS = 30_000;
 export const HEARTBEAT_TTL_SECONDS = 120;
@@ -23,17 +20,9 @@ export const HEARTBEAT_STALE_SECONDS = 90;
 /** How long the API waits after start before complaining about missing programs. */
 export const STARTUP_GRACE_MS = 90_000;
 
-const key = (target: BackgroundTarget) => `nuts:heartbeat:${target}`;
-
-/** Which heartbeats this process is responsible for (an `all` process sends both). */
-export function heartbeatTargets(
-  env: NodeJS.ProcessEnv = process.env,
-): BackgroundTarget[] {
-  const targets: BackgroundTarget[] = [];
-  if (roleCan('consumers', env)) targets.push('queue-worker');
-  if (roleCan('crons', env)) targets.push('scheduler');
-  return targets;
-}
+export const heartbeatKey = (target: BackgroundTarget) =>
+  `nuts:heartbeat:${target}`;
+const key = heartbeatKey;
 
 export type TargetState = 'up' | 'stale' | 'missing';
 
@@ -61,17 +50,17 @@ export function stateFromAge(
 export function evaluateBackground(input: {
   ages: Record<BackgroundTarget, number | null>;
   queueStats: Array<{ queue: string; consumers: number }> | null;
-  /** Queues whose consumer is switched off on purpose (for example workflows while Temporal is disabled). */
+  /** Queues whose consumer is switched off on purpose. */
   ignoreQueues?: readonly string[];
 }): BackgroundStatus {
   const heartbeats = {
-    'queue-worker': {
-      state: stateFromAge(input.ages['queue-worker']),
-      ageSeconds: input.ages['queue-worker'],
+    events: {
+      state: stateFromAge(input.ages.events),
+      ageSeconds: input.ages.events,
     },
-    scheduler: {
-      state: stateFromAge(input.ages.scheduler),
-      ageSeconds: input.ages.scheduler,
+    workflows: {
+      state: stateFromAge(input.ages.workflows),
+      ageSeconds: input.ages.workflows,
     },
   };
   const queuesWithoutConsumers = (input.queueStats ?? [])
@@ -84,14 +73,14 @@ export function evaluateBackground(input: {
     .map((stat) => stat.queue);
 
   const problems: string[] = [];
-  if (heartbeats['queue-worker'].state !== 'up') {
+  if (heartbeats.events.state !== 'up') {
     problems.push(
-      `queue-worker is ${heartbeats['queue-worker'].state}: emails, notifications and other queued work are not being processed`,
+      `events is ${heartbeats.events.state}: emails, notifications and other queued work are not being processed`,
     );
   }
-  if (heartbeats.scheduler.state !== 'up') {
+  if (heartbeats.workflows.state !== 'up') {
     problems.push(
-      `scheduler is ${heartbeats.scheduler.state}: scheduled jobs (unpaid-order cancellation, reminders, cleanups) are not running`,
+      `workflows is ${heartbeats.workflows.state}: Temporal workflows and scheduled jobs (order expiry, refund reconciliation, announcement publishing, cart recovery, account deletion, cleanups, retention, reports) are not running`,
     );
   }
   if (queuesWithoutConsumers.length > 0) {
@@ -106,61 +95,16 @@ export function evaluateBackground(input: {
 }
 
 /**
- * Makes the queue-worker and scheduler programs observable. Each sends a heartbeat to
- * Redis every 30 s; any process can read them. This turns "nothing shows an
- * error" into a visible failure (health endpoint, metric, alert, startup log).
+ * Reads the heartbeats of the events and workflows programs. Each of them sends its own (see
+ * HeartbeatBeaconService); any process can read them. This turns "nothing shows an error" into a
+ * visible failure (health endpoint, metric, alert, startup log).
  */
 @Injectable()
-export class HeartbeatService
-  implements OnApplicationBootstrap, OnModuleDestroy
-{
-  private readonly logger = new Logger(HeartbeatService.name);
-  private timer: NodeJS.Timeout | null = null;
-  private graceTimer: NodeJS.Timeout | null = null;
-
+export class HeartbeatService {
   constructor(
     @Optional() @Inject(REDIS_CLIENT) private readonly redis?: Redis,
     @Optional() private readonly rabbitmq?: RabbitMQService,
   ) {}
-
-  onApplicationBootstrap(): void {
-    if (!this.redis) return;
-    const targets = heartbeatTargets();
-    if (targets.length > 0) {
-      void this.beat(targets);
-      this.timer = setInterval(
-        () => void this.beat(targets),
-        HEARTBEAT_INTERVAL_MS,
-      );
-      this.timer.unref();
-    }
-    // The API warns loudly if, after a grace period, the programs it relies
-    // on are not running (for example a server that only started the api).
-    if (roleCan('http') && !roleCan('consumers')) {
-      this.graceTimer = setTimeout(
-        () => void this.warnIfMissing(),
-        STARTUP_GRACE_MS,
-      );
-      this.graceTimer.unref();
-    }
-  }
-
-  private async beat(targets: BackgroundTarget[]): Promise<void> {
-    const redis = this.redis;
-    if (!redis) return;
-    try {
-      const now = String(Date.now());
-      await Promise.all(
-        targets.map((target) =>
-          redis.set(key(target), now, 'EX', HEARTBEAT_TTL_SECONDS),
-        ),
-      );
-    } catch (error) {
-      this.logger.warn(
-        `Heartbeat write failed: ${error instanceof Error ? error.message : String(error)}`,
-      );
-    }
-  }
 
   async age(target: BackgroundTarget): Promise<number | null> {
     if (!this.redis) return null;
@@ -177,32 +121,14 @@ export class HeartbeatService
   }
 
   async status(): Promise<BackgroundStatus> {
-    const [queueWorker, scheduler, queueStats] = await Promise.all([
-      this.age('queue-worker'),
-      this.age('scheduler'),
+    const [events, workflows, queueStats] = await Promise.all([
+      this.age('events'),
+      this.age('workflows'),
       this.rabbitmq ? this.rabbitmq.getQueueStats() : Promise.resolve([]),
     ]);
     return evaluateBackground({
-      ages: { 'queue-worker': queueWorker, scheduler },
+      ages: { events, workflows },
       queueStats: this.rabbitmq?.isAvailable() ? queueStats : null,
-      // The workflow-start consumer only runs when Temporal is enabled.
-      ignoreQueues: readWorkflowConfig().enabled
-        ? []
-        : [RABBITMQ_QUEUES.WORKFLOWS],
     });
-  }
-
-  private async warnIfMissing(): Promise<void> {
-    const status = await this.status();
-    if (status.ok) return;
-    this.logger.error(
-      `Background programs are not running: ${status.problems.join('; ')}. ` +
-        'Start queue-worker and scheduler (docker compose --profile <env> up -d), or set PROCESS_ROLE=all on the api.',
-    );
-  }
-
-  onModuleDestroy(): void {
-    if (this.timer) clearInterval(this.timer);
-    if (this.graceTimer) clearTimeout(this.graceTimer);
   }
 }

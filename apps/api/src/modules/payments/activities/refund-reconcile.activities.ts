@@ -17,13 +17,17 @@ export class RefundReconcileActivities implements RefundReconcileActivityContrac
   }
 
   /**
-   * Called when the attempt limit is reached: logs a stall alert for operator review.
+   * Called when the attempt limit is reached: the refund moves to NEEDS_ATTENTION and
+   * `payment.reconciliation_needed` is published in one transaction, so the admins are told.
    * Returns true so the workflow exits.
    */
-  isRefundTerminal(refundId: string): Promise<boolean> {
-    this.logger.error(
-      `Refund ${refundId} reached the automatic reconciliation limit (25 attempts) and needs operator review.`,
-    );
-    return Promise.resolve(true);
+  async isRefundTerminal(refundId: string): Promise<boolean> {
+    const marked = await this.refunds.markNeedsAttention(refundId);
+    if (marked) {
+      this.logger.error(
+        `Refund ${refundId} reached the automatic reconciliation limit and was marked as needing attention.`,
+      );
+    }
+    return true;
   }
 }

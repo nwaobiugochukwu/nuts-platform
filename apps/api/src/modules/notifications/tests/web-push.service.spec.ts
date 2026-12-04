@@ -1,3 +1,4 @@
+import { FakeTransactionRunner } from '@api/infrastructure/database/tests/fake-transaction-runner-spec';
 import { ConfigService } from '@nestjs/config';
 import { ROLE } from '@prisma/client';
 import webpush from 'web-push';
@@ -7,6 +8,11 @@ import {
   UnsafePushEndpointError,
   assertSafePushEndpoint,
 } from '../utils/push-endpoint.util';
+
+// web-push is mocked below, so real keys come from the real module.
+const vapid = jest
+  .requireActual<typeof import('web-push')>('web-push')
+  .generateVAPIDKeys();
 
 jest.mock('web-push', () => ({
   __esModule: true,
@@ -32,8 +38,11 @@ describe('WebPushService', () => {
   let config: {
     get: jest.Mock;
   };
+  let runner: FakeTransactionRunner;
 
   const subscription = (endpoint: string) => ({
+    id: `sub-${endpoint.split('/').pop()}`,
+    userId: 'user-1',
     endpoint,
     p256dh: 'p256dh-key',
     auth: 'auth-secret',
@@ -51,14 +60,16 @@ describe('WebPushService', () => {
     };
     config = {
       get: jest.fn((key: string) => {
-        if (key === 'VAPID_PUBLIC_KEY') return 'public-key';
-        if (key === 'VAPID_PRIVATE_KEY') return 'private-key';
+        if (key === 'VAPID_PUBLIC_KEY') return vapid.publicKey;
+        if (key === 'VAPID_PRIVATE_KEY') return vapid.privateKey;
         return 'mailto:ops@example.com';
       }),
     };
+    runner = new FakeTransactionRunner(prisma);
     service = new WebPushService(
       prisma as never,
       config as unknown as ConfigService,
+      runner as never,
     );
     jest
       .spyOn((service as any).logger, 'warn')
@@ -168,6 +179,68 @@ describe('WebPushService', () => {
       expect(prisma.pushSubscription.deleteMany).toHaveBeenCalledWith({
         where: { endpoint: { in: ['https://push.example.com/gone'] } },
       });
+    });
+
+    it('announces push.delivery_failed for each pruned subscription, in the pruning transaction', async () => {
+      prisma.pushSubscription.findMany.mockResolvedValue([
+        subscription('https://push.example.com/gone'),
+      ]);
+      sendNotification.mockRejectedValue(
+        Object.assign(new Error('gone'), { statusCode: 410 }),
+      );
+
+      await service.sendToUser('user-1', ROLE.USER, payload);
+
+      expect(runner.runs).toEqual(['web-push.prune']);
+      expect(runner.published).toEqual([
+        {
+          type: 'push.delivery_failed',
+          aggregate: { type: 'push_subscription', id: 'sub-gone' },
+          actor: { type: 'system' },
+          payload: {
+            userId: 'user-1',
+            subscriptionId: 'sub-gone',
+            statusCode: 410,
+            reason: 'GONE',
+          },
+        },
+      ]);
+    });
+
+    it('says UNSAFE_ENDPOINT, with no status code, for an endpoint that failed the safety check', async () => {
+      prisma.pushSubscription.findMany.mockResolvedValue([
+        subscription('http://169.254.169.254/latest'),
+      ]);
+      assertSafe.mockRejectedValue(new UnsafePushEndpointError('blocked'));
+
+      await service.sendToUser('user-1', ROLE.USER, payload);
+
+      expect(runner.published[0].payload).toEqual({
+        userId: 'user-1',
+        subscriptionId: 'sub-latest',
+        reason: 'UNSAFE_ENDPOINT',
+      });
+    });
+
+    it('announces nothing when the delete removed nothing, and a failed prune never fails the send', async () => {
+      prisma.pushSubscription.findMany.mockResolvedValue([
+        subscription('https://push.example.com/gone'),
+      ]);
+      sendNotification.mockRejectedValue(
+        Object.assign(new Error('gone'), { statusCode: 404 }),
+      );
+      prisma.pushSubscription.deleteMany.mockResolvedValue({ count: 0 });
+      await service.sendToUser('user-1', ROLE.USER, payload);
+      expect(runner.published).toEqual([]);
+
+      runner.discardOnRollback = true;
+      prisma.pushSubscription.deleteMany.mockRejectedValue(
+        new Error('db down'),
+      );
+      await expect(
+        service.sendToUser('user-1', ROLE.USER, payload),
+      ).resolves.toBe(0);
+      expect(runner.published).toEqual([]);
     });
 
     it('keeps the subscription on a timeout or other delivery failure', async () => {

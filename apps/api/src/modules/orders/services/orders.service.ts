@@ -16,17 +16,17 @@ import { QueryOrderDto } from '../dto/query-order.dto';
 import { VendorOrderResponseDto } from '../dto/vendor-order-response.dto';
 
 import { PaginationQueryDto } from '@api/common/dto/pagination-query.dto';
-import { createPaginationMeta } from '@api/common/utils/pagination-meta.util';
+import { buildPaginationMeta } from '@api/common/utils/pagination-meta.util';
 import { getPagination } from '@api/common/utils/pagination.util';
 
 import {
   MULTI_VENDOR_STATUS_MESSAGE,
+  SHIPPING_ADDRESS_EDITABLE_STATUSES,
   vendorMayChangeOrderStatus,
 } from '../constants/order-status.constants';
 
-import {} from '@api/modules/discounts/utils/discount-funding.util';
-
-import type {} from '@api/infrastructure/messaging/events/event-payloads.types';
+import { TransactionRunnerService } from '@api/infrastructure/database/transaction-runner.service';
+import { DomainEvents } from '@api/infrastructure/messaging/events/domain-events.constants';
 import { OrderStatusService } from './order-status.service';
 import { auditDetails } from '@api/modules/audit/utils/audit-details.util';
 import {
@@ -50,6 +50,7 @@ export class OrdersService {
     private readonly prisma: PrismaService,
     private readonly usersService: UsersService,
     private readonly orderStatus: OrderStatusService,
+    private readonly transactions: TransactionRunnerService,
   ) {}
 
   // ---------------------------------------------------------------------------
@@ -102,9 +103,14 @@ export class OrdersService {
   }
 
   /**
-   * System-automated cancellation for unpaid orders exceeding the checkout TTL.
-   * Atomically transitions PENDING -> CANCELLED, releases reserved stock, updates
-   * payment to FAILED, records audit history, and emits domain events.
+   * System expiry of an unpaid order whose payment window ran out. In one transaction it moves
+   * PENDING to CANCELLED, fails the pending payment, records the history and publishes
+   * `order.expired` (not `order.cancelled`); stock and discount hand-back and the customer's notice
+   * are consumers of that event.
+   *
+   * Returns false only when there is nothing to expire because the order is no longer pending
+   * (it was paid, or cancelled some other way). Every other failure is thrown, so the Temporal
+   * activity fails and is retried instead of leaving a stale order that holds its stock.
    */
   async cancelExpiredPendingOrder(
     orderId: string,
@@ -115,18 +121,32 @@ export class OrdersService {
         orderId,
         nextStatus: OrderStatus.CANCELLED,
         note: reason,
+        expiry: { reason },
       });
-      this.logger.log(
-        `Successfully auto-cancelled expired order ${orderId} and restored reserved stock`,
-      );
+      this.logger.log(`Auto-cancelled expired order ${orderId}`);
       return true;
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      this.logger.warn(
-        `Failed to auto-cancel expired order ${orderId}: ${message}`,
-      );
-      return false;
+      if (await this.isNoLongerPending(orderId)) {
+        this.logger.debug(
+          `Order ${orderId} is no longer pending, so it was not expired: ${error instanceof Error ? error.message : String(error)}`,
+        );
+        return false;
+      }
+      throw error;
     }
+  }
+
+  /** True when the order exists and is settled: not PENDING any more, or already paid. */
+  private async isNoLongerPending(orderId: string): Promise<boolean> {
+    const order = await this.prisma.order.findUnique({
+      where: { id: orderId },
+      select: { status: true, payment: { select: { status: true } } },
+    });
+    if (!order) return false;
+    return (
+      order.status !== OrderStatus.PENDING ||
+      order.payment?.status === PaymentStatus.SUCCESS
+    );
   }
 
   async findMine(userId: string, query: PaginationQueryDto) {
@@ -167,7 +187,7 @@ export class OrdersService {
 
     return {
       data: orders.map((order) => toResponse(order)),
-      meta: createPaginationMeta(total, page, limit),
+      meta: buildPaginationMeta(total, page, limit),
     };
   }
 
@@ -325,7 +345,7 @@ export class OrdersService {
 
     return {
       data: orders.map((order) => toAdminResponse(order)),
-      meta: createPaginationMeta(total, page, limit),
+      meta: buildPaginationMeta(total, page, limit),
     };
   }
 
@@ -360,7 +380,7 @@ export class OrdersService {
     },
   ): Promise<{
     data: VendorOrderResponseDto[];
-    meta: ReturnType<typeof createPaginationMeta>;
+    meta: ReturnType<typeof buildPaginationMeta>;
   }> {
     const page = Math.max(1, Number(params.page ?? 1) || 1);
     const limit = Math.min(100, Math.max(1, Number(params.limit ?? 10) || 10));
@@ -489,7 +509,7 @@ export class OrdersService {
 
     return {
       data: orders.map((order) => toVendorResponse(order)),
-      meta: createPaginationMeta(total, page, limit),
+      meta: buildPaginationMeta(total, page, limit),
     };
   }
 
@@ -639,40 +659,45 @@ export class OrdersService {
     }
 
     /**
-     * Conditional UPDATE avoids:
-     *
-     * 1. SELECT
-     * 2. application decision
-     * 3. UPDATE
-     *
-     * The database performs the authorization/state check atomically.
+     * The conditional UPDATE lets the database do the ownership and status check atomically (no
+     * read, decide, write gap), and the event is committed with the change.
      */
-    const updated = await this.prisma.order.updateMany({
-      where: {
-        id: orderId,
-        userId,
-        status: {
-          notIn: [
-            OrderStatus.CANCELLED,
-            OrderStatus.DELIVERED,
-            OrderStatus.REFUNDED,
-          ],
-        },
-      },
-      data: {
-        shippingAddress: normalizedAddress,
-      },
-    });
+    const changed = await this.transactions.run(
+      async (ctx) => {
+        const updated = await ctx.tx.order.updateMany({
+          where: {
+            id: orderId,
+            userId,
+            status: { in: SHIPPING_ADDRESS_EDITABLE_STATUSES },
+          },
+          data: { shippingAddress: normalizedAddress },
+        });
+        if (updated.count === 0) return false;
 
-    if (updated.count === 0) {
+        const order = await ctx.tx.order.findUniqueOrThrow({
+          where: { id: orderId },
+          select: { orderNumber: true },
+        });
+        await ctx.publish({
+          type: DomainEvents.ORDER_SHIPPING_ADDRESS_CHANGED,
+          aggregate: { type: 'order', id: orderId },
+          actor: { type: 'user', id: userId },
+          payload: {
+            orderId,
+            orderNumber: order.orderNumber,
+            changedBy: userId,
+            shippingAddress: normalizedAddress,
+          },
+        });
+        return true;
+      },
+      { name: 'order.update-shipping-address' },
+    );
+
+    if (!changed) {
       const order = await this.prisma.order.findFirst({
-        where: {
-          id: orderId,
-          userId,
-        },
-        select: {
-          status: true,
-        },
+        where: { id: orderId, userId },
+        select: { status: true },
       });
 
       if (!order) {
@@ -680,7 +705,7 @@ export class OrdersService {
       }
 
       throw new BadRequestException(
-        'Shipping address cannot be changed for this order.',
+        'Shipping address cannot be changed once the order has shipped, or for a cancelled, delivered or refunded order.',
       );
     }
 

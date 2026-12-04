@@ -165,6 +165,8 @@ export class RecommendationsController {
 
   @Get('discover')
   @Public()
+  // The same for every shopper, so browsers may reuse it briefly.
+  @Header('Cache-Control', 'public, max-age=30, stale-while-revalidate=120')
   @Message('Recommended discovery products retrieved successfully')
   @ApiOperation({
     summary: 'Get recommended discovery products for the marketplace',
@@ -175,6 +177,8 @@ export class RecommendationsController {
 
   @Get(':productId/related')
   @Public()
+  // The same for every shopper, so browsers may reuse it briefly.
+  @Header('Cache-Control', 'public, max-age=30, stale-while-revalidate=120')
   @Message('Related products retrieved successfully')
   @ApiOperation({ summary: 'Get products related by purchases and category' })
   related(@Param('productId', ParseUUIDPipe) productId: string) {

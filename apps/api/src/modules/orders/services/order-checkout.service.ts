@@ -4,27 +4,24 @@ import {
   Injectable,
   Logger,
   NotFoundException,
-  Optional,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { OrderStatus, PaymentStatus, Prisma } from '@prisma/client';
 import { customAlphabet } from 'nanoid';
 import { CHECKOUT_IDEMPOTENCY_TTL_HOURS } from '@api/common/constants/checkout.constants';
-import { UNPAID_ORDER_EXPIRATION } from '@api/common/constants';
 import {
   InsufficientStockException,
   type StockShortfallItem,
 } from '@api/common/errors/insufficient-stock.exception';
-import { CacheService } from '@api/infrastructure/cache/cache.service';
 import { PrismaService } from '@api/infrastructure/database/prisma.service';
-import { TransactionRunnerService } from '@api/infrastructure/database/transaction-runner.service';
-import { CART_CACHE_PREFIX } from '@api/modules/cart/services/cart.service';
+import {
+  TransactionRunnerService,
+  type TransactionContext,
+} from '@api/infrastructure/database/transaction-runner.service';
+import { DomainEvents } from '@api/infrastructure/messaging/events/domain-events.constants';
 import { DiscountCodeService } from '@api/modules/discounts/services/discount-code.service';
-import { FirstOrderEligibilityService } from '@api/modules/discounts/services/first-order-eligibility.service';
 import { PaymentsService } from '@api/modules/payments/services/payments.service';
 import { UsersService } from '@api/modules/users/services/users.service';
-import { WorkflowClientService } from '@api/infrastructure/workflows/workflow-client.service';
-import { TASK_QUEUES } from '@api/infrastructure/workflows/workflow.config';
 import { CheckoutResponseDto } from '../dto/checkout-response.dto';
 import { CheckoutDto } from '../dto/checkout.dto';
 import {
@@ -122,11 +119,8 @@ export class OrderCheckoutService {
     private readonly transactions: TransactionRunnerService,
     private readonly usersService: UsersService,
     private readonly discountCodeService: DiscountCodeService,
-    private readonly firstOrder: FirstOrderEligibilityService,
     private readonly paymentsService: PaymentsService,
     config: ConfigService,
-    @Optional() private readonly cacheService?: CacheService,
-    @Optional() private readonly temporal?: WorkflowClientService,
   ) {
     this.revalidatePrices =
       config.getOrThrow<string>('CHECKOUT_REVALIDATE_PRICES') !== 'false';
@@ -135,18 +129,6 @@ export class OrderCheckoutService {
       .getOrThrow<string>('DEFAULT_CURRENCY')
       .trim()
       .toLowerCase();
-  }
-
-  private async invalidateCartCache(userId: string): Promise<void> {
-    if (this.cacheService) {
-      try {
-        await this.cacheService.del(`${CART_CACHE_PREFIX}${userId}`);
-      } catch (error) {
-        this.logger.warn(
-          `Failed to invalidate cart cache for user ${userId}: ${(error as Error).message}`,
-        );
-      }
-    }
   }
 
   /** Places the order for the shopper's cart, replaying the same order for a repeated idempotency key. */
@@ -300,27 +282,6 @@ export class OrderCheckoutService {
       response.paymentReference = paymentInit.reference;
     }
 
-    // W1: start the payment-expiry timer for this order. The workflow sleeps for
-    // the checkout TTL and cancels the order if payment never arrives. The
-    // signal `orderPaid` from the payment-confirmation service stops it early.
-    void this.temporal
-      ?.startWorkflow({
-        workflowType: 'orderPaymentExpiryWorkflow',
-        workflowId: `order-payment:${order.id}`,
-        taskQueue: TASK_QUEUES.payments,
-        args: [
-          {
-            orderId: order.id,
-            timeoutMs: UNPAID_ORDER_EXPIRATION.PENDING_TTL_MINUTES * 60 * 1000,
-          },
-        ],
-      })
-      .catch((err: unknown) => {
-        this.logger.error(
-          `Failed to start order-payment-expiry workflow for ${order.id}: ${err instanceof Error ? err.message : String(err)}`,
-        );
-      });
-
     return response;
   }
 
@@ -334,13 +295,6 @@ export class OrderCheckoutService {
     return this.transactions.run(
       async (ctx) => {
         const tx = ctx.tx;
-
-        // Runs after commit, also when this is a replay of an order placed earlier.
-        ctx.afterCommit(async () => {
-          await this.invalidateCartCache(userId);
-          // The user now has a prior order: first-order promos must stop showing.
-          await this.firstOrder.invalidate(userId).catch(() => undefined);
-        });
 
         const loaded = await this.loadCart(tx, userId, idempotencyKey);
         if ('existing' in loaded) return loaded.existing;
@@ -369,7 +323,7 @@ export class OrderCheckoutService {
         );
         await this.deductStock(tx, userId, cart);
 
-        return this.createOrder(tx, {
+        return this.createOrder(ctx, {
           userId,
           idempotencyKey,
           cart,
@@ -839,7 +793,7 @@ export class OrderCheckoutService {
 
   /** Writes the order, its lines, history, payment row, voucher usage and idempotency record, and consumes the cart. */
   private async createOrder(
-    tx: TransactionClient,
+    ctx: TransactionContext,
     input: CheckoutDiscounts & {
       userId: string;
       idempotencyKey: string;
@@ -859,6 +813,7 @@ export class OrderCheckoutService {
       finalAmount,
       appliedVouchers,
     } = input;
+    const tx = ctx.tx;
 
     // ---------------------------------------------------------------
     // ORDER
@@ -1029,6 +984,37 @@ export class OrderCheckoutService {
         cartId: cart.id,
       },
     });
+
+    // The fact other modules react to, committed with the order (a rolled-back checkout publishes nothing).
+    await ctx.publish({
+      type: DomainEvents.ORDER_PLACED,
+      aggregate: { type: 'order', id: order.id },
+      actor: { type: 'user', id: userId },
+      payload: {
+        orderId: order.id,
+        orderNumber,
+        userId,
+        totalAmount: Number(totalAmount),
+        finalAmount: Number(finalAmount),
+        currency: this.defaultCurrency,
+        cartId: cart.id,
+      },
+    });
+
+    // The stock deducted for this order (deductStock rolled everything back if any line was short).
+    for (const item of cart.cartItems) {
+      await ctx.publish({
+        type: DomainEvents.STOCK_RESERVED,
+        aggregate: { type: 'product', id: item.productId },
+        actor: { type: 'user', id: userId },
+        payload: {
+          productId: item.productId,
+          ...(item.variantId ? { variantId: item.variantId } : {}),
+          quantity: item.quantity,
+          orderId: order.id,
+        },
+      });
+    }
 
     /**
      * Fetch only after all writes succeed.

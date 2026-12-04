@@ -67,19 +67,13 @@ export class PublicDiscountCodesController {
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
     summary:
-      'Fetch best value applicable discount deals (single product or batch up to 100 products)',
+      'Fetch the best deal for each of up to 100 products in one request (lists and shelves). For one product with every offer on it, use the available-product-deals-and-vouchers endpoint.',
   })
   @Message('Best value product deals retrieved successfully')
   getDeals(
     @Body() dto: BatchProductDiscountsDto,
     @GetUser('id') userId?: string,
   ) {
-    if (dto.productId && (!dto.productIds || dto.productIds.length === 0)) {
-      return this.promotions.getPublicProductDeals(dto.productId, userId);
-    }
-    return this.promotions.getBatchProductDeals(
-      { productIds: dto.productIds ?? (dto.productId ? [dto.productId] : []) },
-      userId,
-    );
+    return this.promotions.getBatchProductDeals(dto, userId);
   }
 }

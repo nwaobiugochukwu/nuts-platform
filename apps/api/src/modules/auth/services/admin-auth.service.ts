@@ -133,7 +133,8 @@ export class AdminAuthService {
     let admin;
     try {
       admin = await this.transactions.run(
-        async ({ tx }) => {
+        async (ctx) => {
+          const { tx } = ctx;
           const existingAdmins = await tx.admin.count();
           if (existingAdmins > 0) {
             throw new ConflictException(
@@ -141,7 +142,7 @@ export class AdminAuthService {
             );
           }
 
-          return tx.admin.create({
+          const created = await tx.admin.create({
             data: {
               email: normalizedEmail,
               password: hashedPassword,
@@ -151,6 +152,13 @@ export class AdminAuthService {
             },
             select: ADMIN_AUTH_SELECT,
           });
+          await ctx.publish({
+            type: 'admin.setup_completed',
+            aggregate: { type: 'admin', id: created.id },
+            actor: { type: 'admin', id: created.id },
+            payload: { adminId: created.id },
+          });
+          return created;
         },
         { name: 'admin-auth.setup', isolation: 'Serializable' },
       );

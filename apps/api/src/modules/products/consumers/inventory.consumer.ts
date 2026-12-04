@@ -1,11 +1,11 @@
-﻿import { roleCan } from '@api/config/process-role.config';
-import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
+﻿import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import { PrismaService } from '../../../infrastructure/database/prisma.service';
 import { TransactionRunnerService } from '@api/infrastructure/database/transaction-runner.service';
 import { RABBITMQ_QUEUES } from '../../../infrastructure/messaging/rabbitmq/rabbitmq.constants';
 import { RabbitMQService } from '../../../infrastructure/messaging/rabbitmq/rabbitmq.service';
 import { getErrorCode } from '@api/common/utils/error-details.util';
 import { ProcessedEventService } from '../../../infrastructure/messaging/idempotency/processed-event.service';
+import { publishStockChange } from '../utils/stock-events.util';
 
 export interface InventoryQueuePayload {
   productId: string;
@@ -28,8 +28,6 @@ export class InventoryConsumer implements OnModuleInit {
   ) {}
 
   async onModuleInit() {
-    // Queue consumers run only in the worker role (or when one process runs everything).
-    if (!roleCan('consumers')) return;
     await this.rabbitmq.consume<InventoryQueuePayload>(
       RABBITMQ_QUEUES.INVENTORY,
       async (payload, message) => {
@@ -56,15 +54,18 @@ export class InventoryConsumer implements OnModuleInit {
       : new Date();
 
     const result = await this.transactions.run(
-      async ({ tx }) => {
+      async (ctx) => {
+        const tx = ctx.tx;
         let raw: number;
+        let lowStockThreshold: number | undefined;
         try {
           const updated = await tx.product.update({
             where: { id: payload.productId },
             data: { stock: { increment: payload.adjustment } },
-            select: { stock: true },
+            select: { stock: true, lowStockThreshold: true },
           });
           raw = updated.stock;
+          lowStockThreshold = updated.lowStockThreshold;
         } catch (err: unknown) {
           if (getErrorCode(err) === 'P2025') return null; // the product no longer exists
           throw err;
@@ -88,6 +89,18 @@ export class InventoryConsumer implements OnModuleInit {
             createdBy: payload.createdBy ?? 'rabbitmq-inventory-worker',
             createdAt,
           },
+        });
+        // Same transaction as the stock change: stock.adjusted plus whatever the low-stock rule says.
+        await publishStockChange(ctx, {
+          productId: payload.productId,
+          variantId: payload.variantId,
+          oldStock,
+          newStock,
+          lowStockThreshold,
+          reason: payload.reason || 'Inventory adjustment',
+          actor: payload.createdBy
+            ? { type: 'user', id: payload.createdBy }
+            : undefined,
         });
         return { oldStock, newStock };
       },

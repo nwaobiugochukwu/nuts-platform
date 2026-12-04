@@ -5,6 +5,7 @@ import { AccountLockService } from '../services/account-lock.service';
 describe('AccountLockService', () => {
   let service: AccountLockService;
   let mockRedis: jest.Mocked<Partial<Redis>>;
+  let outbox: { publishStandalone: jest.Mock };
 
   beforeEach(() => {
     mockRedis = {
@@ -16,7 +17,11 @@ describe('AccountLockService', () => {
       del: jest.fn(),
     };
 
-    service = new AccountLockService(mockRedis as unknown as Redis);
+    outbox = { publishStandalone: jest.fn().mockResolvedValue('e-1') };
+    service = new AccountLockService(
+      mockRedis as unknown as Redis,
+      outbox as never,
+    );
   });
 
   describe('recordFailedAttempt', () => {
@@ -71,6 +76,71 @@ describe('AccountLockService', () => {
       expect(mockRedis.del).toHaveBeenCalledWith(
         expect.stringContaining('login:attempts:'),
       );
+    });
+  });
+
+  describe('security.account_locked', () => {
+    const lock = async (identifier: string) => {
+      (mockRedis.incr as jest.Mock).mockResolvedValue(
+        SECURITY.MAX_LOGIN_ATTEMPTS,
+      );
+      (mockRedis.ttl as jest.Mock).mockResolvedValue(300);
+      (mockRedis.setex as jest.Mock).mockResolvedValue('OK');
+      (mockRedis.del as jest.Mock).mockResolvedValue(1);
+      await service.recordFailedAttempt(identifier);
+    };
+
+    it('is published once, when the account becomes locked, with the email and the end of the lock', async () => {
+      const before = Date.now();
+      await lock('email:ada@example.com');
+
+      expect(outbox.publishStandalone).toHaveBeenCalledTimes(1);
+      const event = outbox.publishStandalone.mock.calls[0][0];
+      expect(event.type).toBe('security.account_locked');
+      expect(event.aggregate.type).toBe('security');
+      expect(event.payload.email).toBe('ada@example.com');
+      expect(event.payload.role).toBeUndefined();
+      const until = new Date(event.payload.until).getTime();
+      expect(until).toBeGreaterThanOrEqual(
+        before + SECURITY.LOCKOUT_DURATION_MINUTES * 60_000 - 1000,
+      );
+    });
+
+    it('says VENDOR for a vendor identifier', async () => {
+      await lock('vendor:shop@example.com');
+
+      expect(outbox.publishStandalone.mock.calls[0][0].payload).toMatchObject({
+        email: 'shop@example.com',
+        role: 'VENDOR',
+      });
+    });
+
+    it('is not published for a failed attempt that does not lock', async () => {
+      (mockRedis.incr as jest.Mock).mockResolvedValue(1);
+      (mockRedis.expire as jest.Mock).mockResolvedValue(1);
+
+      await service.recordFailedAttempt('email:ada@example.com');
+
+      expect(outbox.publishStandalone).not.toHaveBeenCalled();
+    });
+
+    it('is not published when the lock could not be set', async () => {
+      (mockRedis.setex as jest.Mock).mockRejectedValue(new Error('redis down'));
+      (mockRedis.incr as jest.Mock).mockResolvedValue(
+        SECURITY.MAX_LOGIN_ATTEMPTS,
+      );
+      (mockRedis.ttl as jest.Mock).mockResolvedValue(300);
+      (mockRedis.del as jest.Mock).mockResolvedValue(1);
+
+      await service.recordFailedAttempt('email:ada@example.com');
+
+      expect(outbox.publishStandalone).not.toHaveBeenCalled();
+    });
+
+    it('a failing publish never fails the sign-in attempt', async () => {
+      outbox.publishStandalone.mockRejectedValue(new Error('outbox down'));
+
+      await expect(lock('email:ada@example.com')).resolves.toBeUndefined();
     });
   });
 

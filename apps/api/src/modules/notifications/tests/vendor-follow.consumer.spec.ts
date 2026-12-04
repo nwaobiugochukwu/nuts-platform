@@ -3,10 +3,7 @@ import {
   RABBITMQ_QUEUES,
   RABBITMQ_ROUTING_KEYS,
 } from '@api/infrastructure/messaging/rabbitmq/rabbitmq.constants';
-import {
-  fakeRabbit,
-  withRole,
-} from '@api/infrastructure/messaging/rabbitmq/consumer-harness-spec';
+import { fakeRabbit } from '@api/infrastructure/messaging/rabbitmq/tests/consumer-harness-spec';
 import { VendorFollowConsumer } from '../consumers/vendor-follow.consumer';
 
 const message = (routingKey: string) => ({ fields: { routingKey } });
@@ -81,10 +78,5 @@ describe('VendorFollowConsumer', () => {
     await expect(
       handle(event, RABBITMQ_ROUTING_KEYS.VENDOR_FOLLOWED),
     ).rejects.toThrow('db down');
-  });
-
-  it('does not consume in the jobs program', async () => {
-    await withRole('scheduler', () => consumer.onModuleInit());
-    expect(harness.consume).not.toHaveBeenCalled();
   });
 });

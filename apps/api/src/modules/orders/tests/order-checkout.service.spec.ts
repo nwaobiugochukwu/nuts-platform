@@ -5,8 +5,7 @@ import {
 } from '@nestjs/common';
 import { OrderStatus, PaymentStatus, Prisma } from '@prisma/client';
 import { InsufficientStockException } from '@api/common/errors/insufficient-stock.exception';
-import { FakeTransactionRunner } from '@api/infrastructure/database/fake-transaction-runner-spec';
-import { CART_CACHE_PREFIX } from '@api/modules/cart/services/cart.service';
+import { FakeTransactionRunner } from '@api/infrastructure/database/tests/fake-transaction-runner-spec';
 import { OrderCheckoutService } from '../services/order-checkout.service';
 
 const D = (n: number) => new Prisma.Decimal(n);
@@ -20,9 +19,7 @@ describe('OrderCheckoutService', () => {
     resolveVoucherStack: jest.Mock;
     recordUsage: jest.Mock;
   };
-  let firstOrder: { invalidate: jest.Mock };
   let payments: { initializeForOrder: jest.Mock };
-  let cache: { del: jest.Mock };
   let service: OrderCheckoutService;
   /** Stock left per inventory id; absent means none. */
   let stock: Record<string, number>;
@@ -159,7 +156,6 @@ describe('OrderCheckoutService', () => {
         .mockResolvedValue({ applied: [], totalDiscount: D(0) }),
       recordUsage: jest.fn().mockResolvedValue(undefined),
     };
-    firstOrder = { invalidate: jest.fn().mockResolvedValue(undefined) };
     payments = {
       initializeForOrder: jest.fn().mockResolvedValue({
         authorizationUrl: 'https://paystack/auth',
@@ -168,16 +164,13 @@ describe('OrderCheckoutService', () => {
         paymentId: 'pay-1',
       }),
     };
-    cache = { del: jest.fn().mockResolvedValue(undefined) };
     service = new OrderCheckoutService(
       prisma,
       runner as never,
       users as never,
       discounts as never,
-      firstOrder as never,
       payments as never,
       config() as never,
-      cache as never,
     );
     jest
       .spyOn((service as any).logger, 'warn')
@@ -289,6 +282,63 @@ describe('OrderCheckoutService', () => {
       });
     });
 
+    it('publishes order.placed in the checkout transaction, with the amounts and currency', async () => {
+      await checkout();
+
+      expect(runner.published.filter((e) => e.type === 'order.placed')).toEqual(
+        [
+          expect.objectContaining({
+            type: 'order.placed',
+            aggregate: { type: 'order', id: 'ord-1' },
+            actor: { type: 'user', id: 'u-1' },
+            payload: {
+              orderId: 'ord-1',
+              orderNumber: expect.stringMatching(/^ORD-\d{8}-[A-Z0-9]{8}$/),
+              userId: 'u-1',
+              totalAmount: 2000,
+              finalAmount: 2600,
+              currency: 'ngn',
+              // The cart checkout consumed, so the cart-recovery workflow can be closed.
+              cartId: 'cart-1',
+            },
+          }),
+        ],
+      );
+    });
+
+    it('publishes stock.reserved for every line in the same transaction', async () => {
+      await checkout();
+
+      expect(
+        runner.published.filter((e) => e.type === 'stock.reserved'),
+      ).toEqual([
+        expect.objectContaining({
+          aggregate: { type: 'product', id: 'p1' },
+          payload: { productId: 'p1', quantity: 2, orderId: 'ord-1' },
+        }),
+      ]);
+    });
+
+    it('publishes nothing when checkout rolls back', async () => {
+      runner.discardOnRollback = true;
+      tx.checkoutIdempotency.create.mockRejectedValue(new Error('boom'));
+
+      await expect(checkout()).rejects.toThrow('boom');
+      expect(runner.published).toEqual([]);
+    });
+
+    it('publishes nothing for a replayed checkout (the order was announced when it was placed)', async () => {
+      tx.checkoutIdempotency.findUnique.mockResolvedValue({
+        orderId: 'ord-100',
+        expiresAt: new Date(Date.now() + 3_600_000),
+      });
+      tx.order.findUnique.mockResolvedValue(placedOrder({ id: 'ord-100' }));
+
+      await checkout();
+
+      expect(runner.published).toEqual([]);
+    });
+
     it('takes the stock and records it, and creates an address typed in at checkout', async () => {
       await checkout();
 
@@ -342,18 +392,10 @@ describe('OrderCheckoutService', () => {
       expect(tx.order.create).not.toHaveBeenCalled();
     });
 
-    it('clears the cart cache and the first-order promo cache only after commit', async () => {
-      let whenCleared = -1;
-      cache.del.mockImplementation(() => {
-        whenCleared = tx.checkoutIdempotency.create.mock.calls.length;
-        return Promise.resolve();
-      });
-
+    it('leaves the cart and first-order caches to the cache-invalidation consumer (it reacts to order.placed)', async () => {
       await checkout();
 
-      expect(cache.del).toHaveBeenCalledWith(`${CART_CACHE_PREFIX}u-1`);
-      expect(firstOrder.invalidate).toHaveBeenCalledWith('u-1');
-      expect(whenCleared).toBe(1);
+      expect(runner.published.map((e) => e.type)).toContain('order.placed');
     });
 
     it('still gives the order when the payment link cannot be made yet', async () => {
@@ -480,10 +522,8 @@ describe('OrderCheckoutService', () => {
         runner as never,
         users as never,
         discounts as never,
-        firstOrder as never,
         payments as never,
         config('false') as never,
-        cache as never,
       );
       repriced();
 

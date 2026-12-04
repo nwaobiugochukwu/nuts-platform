@@ -358,50 +358,37 @@ describe('NotificationsService', () => {
       service.delete('notif-2', 'user-1', ROLE.USER),
     ).rejects.toThrow(NotFoundException);
   });
-});
 
-describe('NotificationsService live-notification subscriber (connection budget)', () => {
-  const original = process.env.PROCESS_ROLE;
-  afterEach(() => {
-    if (original === undefined) delete process.env.PROCESS_ROLE;
-    else process.env.PROCESS_ROLE = original;
+  describe('receiveRemote', () => {
+    const subject = () =>
+      (service as unknown as { sseSubject: { next: jest.Mock } }).sseSubject;
+
+    it('passes a notification from another node to the live streams', () => {
+      const next = jest.spyOn(subject() as never, 'next' as never);
+      const event = {
+        originInstanceId: 'another-node',
+        userId: 'user-1',
+        role: ROLE.USER,
+        notification: { id: 'n1' },
+      };
+
+      service.receiveRemote(event as never);
+
+      expect(next).toHaveBeenCalledWith(event);
+    });
+
+    it('ignores its own broadcast and an event with no user', () => {
+      const next = jest.spyOn(subject() as never, 'next' as never);
+      const own = (service as unknown as { instanceId: string }).instanceId;
+
+      service.receiveRemote({
+        originInstanceId: own,
+        userId: 'user-1',
+        notification: { id: 'n1' },
+      } as never);
+      service.receiveRemote({ notification: { id: 'n1' } } as never);
+
+      expect(next).not.toHaveBeenCalled();
+    });
   });
-
-  function build() {
-    const sub = {
-      on: jest.fn(),
-      subscribe: jest.fn().mockResolvedValue(undefined),
-      unsubscribe: jest.fn().mockResolvedValue(undefined),
-      quit: jest.fn().mockResolvedValue(undefined),
-    };
-    const redis = {
-      duplicate: jest.fn().mockReturnValue(sub),
-      publish: jest.fn(),
-    };
-    const service = new NotificationsService({} as never, redis as never);
-    return { service, redis, sub };
-  }
-
-  it.each(['api', 'all'])(
-    'opens the subscriber connection in the %s program',
-    async (role) => {
-      process.env.PROCESS_ROLE = role;
-      const { service, redis, sub } = build();
-      await service.onModuleInit();
-      expect(redis.duplicate).toHaveBeenCalledTimes(1);
-      expect(sub.subscribe).toHaveBeenCalled();
-      await service.onModuleDestroy();
-    },
-  );
-
-  it.each(['queue-worker', 'scheduler'])(
-    'does not open it in the %s program',
-    async (role) => {
-      process.env.PROCESS_ROLE = role;
-      const { service, redis } = build();
-      await service.onModuleInit();
-      expect(redis.duplicate).not.toHaveBeenCalled();
-      await expect(service.onModuleDestroy()).resolves.toBeUndefined();
-    },
-  );
 });

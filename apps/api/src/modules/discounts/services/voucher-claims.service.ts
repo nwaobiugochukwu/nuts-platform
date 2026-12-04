@@ -86,7 +86,8 @@ export class VoucherClaimsService {
     if (!code) throw new BadRequestException('A voucher code is required.');
 
     const result = await this.transactions.run(
-      async ({ tx }) => {
+      async (ctx) => {
+        const { tx } = ctx;
         // Serialise concurrent claims of the same code: the capacity check and
         // the insert below must see each other.
         const locked = await tx.$queryRaw<Array<{ id: string }>>(
@@ -181,6 +182,16 @@ export class VoucherClaimsService {
           },
         });
 
+        await ctx.publish({
+          type: 'voucher.claimed',
+          aggregate: { type: 'discount', id: discount.id },
+          payload: {
+            discountId: discount.id,
+            userId,
+            expiresAt: claim.expiresAt.toISOString(),
+          },
+        });
+
         return { discount, claim };
       },
       { name: 'voucher.claim' },
@@ -271,36 +282,90 @@ export class VoucherClaimsService {
   async release(userId: string, rawCode: string): Promise<null> {
     const code = this.normalize(rawCode);
     // Only an ACTIVE claim can be given up; a redeemed one is history.
-    await this.prisma.discountCodeClaim.updateMany({
-      where: {
-        userId,
-        status: DiscountClaimStatus.ACTIVE,
-        discountCode: { code },
+    await this.transactions.run(
+      async (ctx) => {
+        const where = {
+          userId,
+          status: DiscountClaimStatus.ACTIVE,
+          discountCode: { code },
+        };
+        const given = await ctx.tx.discountCodeClaim.findMany({
+          where,
+          select: { id: true, discountCodeId: true },
+        });
+        if (given.length === 0) return;
+        const released = await ctx.tx.discountCodeClaim.updateMany({
+          where: {
+            id: { in: given.map((claim) => claim.id) },
+            status: DiscountClaimStatus.ACTIVE,
+          },
+          data: { status: DiscountClaimStatus.RELEASED },
+        });
+        if (released.count === 0) return;
+        for (const claim of given) {
+          await ctx.publish({
+            type: 'voucher.released',
+            aggregate: { type: 'discount', id: claim.discountCodeId },
+            payload: {
+              discountId: claim.discountCodeId,
+              userId,
+              reason: 'USER',
+            },
+          });
+        }
       },
-      data: { status: DiscountClaimStatus.RELEASED },
-    });
+      { name: 'voucher.release' },
+    );
     return null;
   }
 
   /** Removes long-dead claim rows (housekeeping; correctness never depends on it). */
   async purgeStale(olderThanDays = 7, batch = 1000): Promise<number> {
     const cutoff = new Date(Date.now() - olderThanDays * 24 * 60 * 60 * 1000);
-    const rows = await this.prisma.discountCodeClaim.findMany({
-      where: {
-        OR: [
-          { expiresAt: { lt: cutoff } },
-          { status: DiscountClaimStatus.RELEASED, updatedAt: { lt: cutoff } },
-        ],
-        status: { not: DiscountClaimStatus.REDEEMED },
+    // One transaction per batch: the rows go and the `voucher.claim_expired` facts for the claims
+    // that lapsed unused (still ACTIVE past their expiry) are written together.
+    return this.transactions.run(
+      async (ctx) => {
+        const rows = await ctx.tx.discountCodeClaim.findMany({
+          where: {
+            OR: [
+              { expiresAt: { lt: cutoff } },
+              {
+                status: DiscountClaimStatus.RELEASED,
+                updatedAt: { lt: cutoff },
+              },
+            ],
+            status: { not: DiscountClaimStatus.REDEEMED },
+          },
+          select: {
+            id: true,
+            discountCodeId: true,
+            userId: true,
+            status: true,
+            expiresAt: true,
+          },
+          take: batch,
+        });
+        if (rows.length === 0) return 0;
+        const res = await ctx.tx.discountCodeClaim.deleteMany({
+          where: { id: { in: rows.map((r) => r.id) } },
+        });
+        for (const row of rows) {
+          if (row.status !== DiscountClaimStatus.ACTIVE) continue;
+          await ctx.publish({
+            type: 'voucher.claim_expired',
+            aggregate: { type: 'discount', id: row.discountCodeId },
+            payload: {
+              discountId: row.discountCodeId,
+              userId: row.userId,
+              expiresAt: row.expiresAt.toISOString(),
+            },
+          });
+        }
+        return res.count;
       },
-      select: { id: true },
-      take: batch,
-    });
-    if (rows.length === 0) return 0;
-    const res = await this.prisma.discountCodeClaim.deleteMany({
-      where: { id: { in: rows.map((r) => r.id) } },
-    });
-    return res.count;
+      { name: 'voucher.claim-purge' },
+    );
   }
 
   private toView(

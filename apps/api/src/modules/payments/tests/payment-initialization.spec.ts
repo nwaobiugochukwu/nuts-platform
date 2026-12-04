@@ -1,11 +1,13 @@
 import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { OrderStatus, PaymentStatus, Prisma } from '@prisma/client';
+import { FakeTransactionRunner } from '@api/infrastructure/database/tests/fake-transaction-runner-spec';
 import { PaymentsService } from '../services/payments.service';
 
 describe('PaymentsService.initializeForOrder', () => {
   let prisma: any;
   let paystack: { assertConfigured: jest.Mock; post: jest.Mock };
   let confirmation: { confirm: jest.Mock };
+  let runner: FakeTransactionRunner;
   let service: PaymentsService;
 
   const payment = (over: Record<string, unknown> = {}, order: object = {}) => ({
@@ -35,14 +37,14 @@ describe('PaymentsService.initializeForOrder', () => {
     };
     paystack = { assertConfigured: jest.fn(), post: jest.fn() };
     confirmation = { confirm: jest.fn().mockResolvedValue(null) };
+    runner = new FakeTransactionRunner(prisma);
     service = new PaymentsService(
       prisma,
       { assertActiveAccount: jest.fn() } as never,
       { get: jest.fn().mockReturnValue('') } as never,
       {} as never,
-      {} as never,
       paystack as never,
-      {} as never,
+      runner as never,
       {} as never,
       {} as never,
       confirmation as never,
@@ -173,5 +175,90 @@ describe('PaymentsService.initializeForOrder', () => {
       'ord-1',
       true,
     );
+  });
+
+  describe('starting the Paystack checkout', () => {
+    const started = {
+      status: true,
+      data: {
+        authorization_url: 'https://checkout.paystack.com/abc',
+        access_code: 'acc_1',
+        reference: 'REF-PAYSTACK',
+      },
+    };
+
+    it('stores the link and reference and publishes payment.initiated in the same transaction', async () => {
+      paystack.post.mockResolvedValue(started);
+
+      const result = await service.initializeForOrder('u-1', 'ord-1');
+
+      expect(result).toMatchObject({
+        authorizationUrl: 'https://checkout.paystack.com/abc',
+        reference: 'REF-PAYSTACK',
+        paymentId: 'pay-1',
+      });
+      expect(runner.runs).toEqual(['payment.initiate']);
+      expect(prisma.payment.updateMany).toHaveBeenLastCalledWith({
+        where: expect.objectContaining({
+          id: 'pay-1',
+          status: PaymentStatus.PENDING,
+        }),
+        data: expect.objectContaining({
+          transactionReference: 'REF-PAYSTACK',
+          paymentLink: 'https://checkout.paystack.com/abc',
+        }),
+      });
+      expect(runner.published).toEqual([
+        expect.objectContaining({
+          type: 'payment.initiated',
+          aggregate: { type: 'payment', id: 'pay-1' },
+          actor: { type: 'user', id: 'u-1' },
+          payload: {
+            paymentId: 'pay-1',
+            orderId: 'ord-1',
+            orderNumber: 'ORD-1',
+            userId: 'u-1',
+            amount: '5000',
+            currency: 'ngn',
+            reference: 'REF-PAYSTACK',
+          },
+        }),
+      ]);
+    });
+
+    it('publishes nothing when another request already stored its own link', async () => {
+      paystack.post.mockResolvedValue(started);
+      prisma.payment.updateMany
+        .mockResolvedValueOnce({ count: 1 }) // claiming the reference
+        .mockResolvedValueOnce({ count: 0 }); // storing the link lost the race
+
+      await service.initializeForOrder('u-1', 'ord-1');
+
+      expect(runner.published).toHaveLength(0);
+    });
+
+    it('publishes nothing when Paystack refuses to start the checkout', async () => {
+      paystack.post.mockResolvedValue({ status: false, message: 'nope' });
+
+      await expect(service.initializeForOrder('u-1', 'ord-1')).rejects.toThrow(
+        'nope',
+      );
+
+      expect(runner.published).toHaveLength(0);
+    });
+
+    it('a rollback publishes nothing', async () => {
+      runner.discardOnRollback = true;
+      paystack.post.mockResolvedValue(started);
+      prisma.payment.updateMany
+        .mockResolvedValueOnce({ count: 1 })
+        .mockRejectedValueOnce(new Error('db went away'));
+
+      await expect(service.initializeForOrder('u-1', 'ord-1')).rejects.toThrow(
+        'db went away',
+      );
+
+      expect(runner.published).toHaveLength(0);
+    });
   });
 });

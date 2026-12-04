@@ -1,3 +1,4 @@
+import { FakeTransactionRunner } from '@api/infrastructure/database/tests/fake-transaction-runner-spec';
 import { BadRequestException } from '@nestjs/common';
 import { ROLE } from '@prisma/client';
 import { validate } from 'class-validator';
@@ -23,8 +24,11 @@ describe('PushSubscriptionsController', () => {
       findUnique: jest.Mock;
       count: jest.Mock;
       upsert: jest.Mock;
+      findMany: jest.Mock;
+      deleteMany: jest.Mock;
     };
   };
+  let runner: FakeTransactionRunner;
   let webPush: { sendToUser: jest.Mock; getPublicKey: jest.Mock };
   let controller: PushSubscriptionsController;
 
@@ -43,6 +47,8 @@ describe('PushSubscriptionsController', () => {
       pushSubscription: {
         findUnique: jest.fn().mockResolvedValue(null),
         count: jest.fn().mockResolvedValue(0),
+        findMany: jest.fn().mockResolvedValue([]),
+        deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
         upsert: jest
           .fn()
           .mockImplementation(({ create }: { create: { endpoint: string } }) =>
@@ -58,10 +64,12 @@ describe('PushSubscriptionsController', () => {
       sendToUser: jest.fn().mockResolvedValue(3),
       getPublicKey: jest.fn(),
     };
+    runner = new FakeTransactionRunner(prisma);
     controller = new PushSubscriptionsController(
       webPush as never,
       prisma as never,
       {} as never,
+      runner as never,
     );
   });
 
@@ -145,6 +153,77 @@ describe('PushSubscriptionsController', () => {
       await expect(controller.subscribe(user, dto())).rejects.toThrow(
         BadRequestException,
       );
+    });
+  });
+
+  describe('events', () => {
+    it('announces a new device in the transaction that saves it', async () => {
+      await controller.subscribe(user, dto());
+
+      expect(runner.runs).toEqual(['push.subscribe']);
+      expect(runner.published).toEqual([
+        {
+          type: 'push.subscription_added',
+          aggregate: { type: 'push_subscription', id: 'sub-1' },
+          actor: { type: 'user', id: 'user-1' },
+          payload: { userId: 'user-1', subscriptionId: 'sub-1' },
+        },
+      ]);
+    });
+
+    it('does not announce a refresh of a device the user already had', async () => {
+      prisma.pushSubscription.findUnique.mockResolvedValue({
+        userId: 'user-1',
+        role: ROLE.USER,
+      });
+
+      await controller.subscribe(user, dto());
+
+      expect(runner.published).toEqual([]);
+    });
+
+    it('announces nothing when the save fails', async () => {
+      runner.discardOnRollback = true;
+      prisma.pushSubscription.upsert.mockRejectedValue(new Error('db down'));
+
+      await expect(controller.subscribe(user, dto())).rejects.toThrow(
+        'db down',
+      );
+      expect(runner.published).toEqual([]);
+    });
+
+    it('announces each device an unsubscribe removed', async () => {
+      prisma.pushSubscription.findMany.mockResolvedValue([{ id: 'sub-9' }]);
+      prisma.pushSubscription.deleteMany.mockResolvedValue({ count: 1 });
+
+      await controller.unsubscribe(user, {
+        endpoint: 'https://push.example.com/abc',
+      });
+
+      expect(prisma.pushSubscription.deleteMany).toHaveBeenCalledWith({
+        where: {
+          endpoint: 'https://push.example.com/abc',
+          userId: 'user-1',
+          role: ROLE.USER,
+        },
+      });
+      expect(runner.published).toEqual([
+        {
+          type: 'push.subscription_removed',
+          aggregate: { type: 'push_subscription', id: 'sub-9' },
+          actor: { type: 'user', id: 'user-1' },
+          payload: { userId: 'user-1', subscriptionId: 'sub-9' },
+        },
+      ]);
+    });
+
+    it('unsubscribing a device that is not there announces nothing', async () => {
+      await controller.unsubscribe(user, {
+        endpoint: 'https://push.example.com/none',
+      });
+
+      expect(prisma.pushSubscription.deleteMany).not.toHaveBeenCalled();
+      expect(runner.published).toEqual([]);
     });
   });
 

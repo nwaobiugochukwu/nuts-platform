@@ -13,6 +13,8 @@ import * as bcrypt from 'bcrypt';
 
 import { CacheService } from '@api/infrastructure/cache/cache.service';
 import { PrismaService } from '@api/infrastructure/database/prisma.service';
+import { TransactionRunnerService } from '@api/infrastructure/database/transaction-runner.service';
+import { DomainEvents } from '@api/infrastructure/messaging/events/domain-events.constants';
 import {
   resolveCategoryHierarchy,
   type CategorySummaryRef,
@@ -145,6 +147,7 @@ export class VendorsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly cacheService: CacheService,
+    private readonly transactions: TransactionRunnerService,
   ) {}
 
   async getProfile(vendorId: string): Promise<VendorProfileDto> {
@@ -254,13 +257,32 @@ export class VendorsService {
     let updated: VendorSelectPayload;
 
     try {
-      updated = await this.prisma.vendor.update({
-        where: {
-          id: vendorId,
+      updated = await this.transactions.run(
+        async (ctx) => {
+          const row = await ctx.tx.vendor.update({
+            where: {
+              id: vendorId,
+            },
+            data,
+            select: vendorSelect,
+          });
+          await ctx.publish({
+            type: DomainEvents.VENDOR_PROFILE_UPDATED,
+            aggregate: { type: 'vendor', id: vendorId },
+            actor: { type: 'vendor', id: vendorId },
+            payload: {
+              vendorId,
+              fields: Object.keys(data),
+              storeSlug: row.storeSlug,
+              ...(row.storeSlug !== vendor.storeSlug
+                ? { previousStoreSlug: vendor.storeSlug }
+                : {}),
+            },
+          });
+          return row;
         },
-        data,
-        select: vendorSelect,
-      });
+        { name: 'vendor.update-profile', preset: 'short' },
+      );
     } catch (error) {
       if (
         error instanceof Prisma.PrismaClientKnownRequestError &&
@@ -298,52 +320,49 @@ export class VendorsService {
       });
     }
 
-    /*
-     * Store slug can change during the update.
-     * Invalidate both the old and new store cache keys so neither version
-     * remains stale.
-     */
-    const cacheSlugs = new Set([vendor.storeSlug, updated.storeSlug]);
-
-    await Promise.all([
-      ...[...cacheSlugs].map((slug) =>
-        this.cacheService.del(VENDOR_STORE(slug)),
-      ),
-      ...[...cacheSlugs].map((slug) =>
-        this.cacheService.del(VENDOR_STORE_PRODUCTS(slug)),
-      ),
-    ]);
-
+    // The store's cache entries (old and new slug) are cleared by the cache-invalidation consumer (vendor.profile_updated).
     return this.toVendorProfile(updated);
   }
 
   async deactivateProfile(vendorId: string): Promise<VendorStatusResponseDto> {
     await this.getVendorOrThrow(vendorId);
 
-    const updated = await this.prisma.vendor.update({
-      where: {
-        id: vendorId,
+    const updated = await this.transactions.run(
+      async (ctx) => {
+        const row = await ctx.tx.vendor.update({
+          where: {
+            id: vendorId,
+          },
+          data: {
+            isActive: false,
+            deactivatedAt: new Date(),
+            refreshToken: null,
+            refreshTokenId: null,
+            tokenVersion: { increment: 1 },
+          },
+          select: {
+            id: true,
+            isActive: true,
+            isApproved: true,
+            isVerified: true,
+            updatedAt: true,
+            avatarUrl: true,
+            authProvider: true,
+            email: true,
+            storeName: true,
+            storeSlug: true,
+          },
+        });
+        await ctx.publish({
+          type: DomainEvents.VENDOR_DEACTIVATED,
+          aggregate: { type: 'vendor', id: vendorId },
+          actor: { type: 'vendor', id: vendorId },
+          payload: { vendorId, by: 'VENDOR', storeSlug: row.storeSlug },
+        });
+        return row;
       },
-      data: {
-        isActive: false,
-        deactivatedAt: new Date(),
-        refreshToken: null,
-        refreshTokenId: null,
-        tokenVersion: { increment: 1 },
-      },
-      select: {
-        id: true,
-        isActive: true,
-        isApproved: true,
-        isVerified: true,
-        updatedAt: true,
-        avatarUrl: true,
-        authProvider: true,
-        email: true,
-        storeName: true,
-        storeSlug: true,
-      },
-    });
+      { name: 'vendor.deactivate', preset: 'short' },
+    );
 
     auditDetails({
       entityId: vendorId,
@@ -352,10 +371,6 @@ export class VendorsService {
         storeName: updated.storeName,
       },
     });
-    await Promise.all([
-      this.cacheService.del(VENDOR_STORE(updated.storeSlug)),
-      this.cacheService.del(VENDOR_STORE_PRODUCTS(updated.storeSlug)),
-    ]);
 
     return {
       id: updated.id,
@@ -402,29 +417,45 @@ export class VendorsService {
       throw new BadRequestException('Account is already active');
     }
 
-    const updated = await this.prisma.vendor.update({
-      where: {
-        id: vendor.id,
+    const updated = await this.transactions.run(
+      async (ctx) => {
+        const row = await ctx.tx.vendor.update({
+          where: {
+            id: vendor.id,
+          },
+          data: {
+            isActive: true,
+            deactivatedAt: null,
+            deactivatedReason: null,
+            tokenVersion: { increment: 1 },
+          },
+          select: {
+            id: true,
+            isActive: true,
+            isApproved: true,
+            isVerified: true,
+            updatedAt: true,
+            avatarUrl: true,
+            authProvider: true,
+            email: true,
+            storeName: true,
+            storeSlug: true,
+          },
+        });
+        await ctx.publish({
+          type: DomainEvents.VENDOR_REACTIVATED,
+          aggregate: { type: 'vendor', id: vendor.id },
+          actor: { type: 'vendor', id: vendor.id },
+          payload: {
+            vendorId: vendor.id,
+            by: 'VENDOR',
+            storeSlug: row.storeSlug,
+          },
+        });
+        return row;
       },
-      data: {
-        isActive: true,
-        deactivatedAt: null,
-        deactivatedReason: null,
-        tokenVersion: { increment: 1 },
-      },
-      select: {
-        id: true,
-        isActive: true,
-        isApproved: true,
-        isVerified: true,
-        updatedAt: true,
-        avatarUrl: true,
-        authProvider: true,
-        email: true,
-        storeName: true,
-        storeSlug: true,
-      },
-    });
+      { name: 'vendor.reactivate', preset: 'short' },
+    );
 
     auditDetails({
       entityId: vendor.id,
@@ -433,10 +464,6 @@ export class VendorsService {
         storeName: updated.storeName,
       },
     });
-    await Promise.all([
-      this.cacheService.del(VENDOR_STORE(updated.storeSlug)),
-      this.cacheService.del(VENDOR_STORE_PRODUCTS(updated.storeSlug)),
-    ]);
 
     return {
       id: updated.id,
@@ -462,17 +489,29 @@ export class VendorsService {
     };
 
     try {
-      vendor = await this.prisma.vendor.delete({
-        where: {
-          id: vendorId,
+      vendor = await this.transactions.run(
+        async (ctx) => {
+          const row = await ctx.tx.vendor.delete({
+            where: {
+              id: vendorId,
+            },
+            select: {
+              id: true,
+              email: true,
+              storeName: true,
+              storeSlug: true,
+            },
+          });
+          await ctx.publish({
+            type: DomainEvents.VENDOR_DELETED,
+            aggregate: { type: 'vendor', id: vendorId },
+            actor: { type: 'vendor', id: vendorId },
+            payload: { vendorId, storeSlug: row.storeSlug },
+          });
+          return row;
         },
-        select: {
-          id: true,
-          email: true,
-          storeName: true,
-          storeSlug: true,
-        },
-      });
+        { name: 'vendor.delete', preset: 'short' },
+      );
     } catch (error) {
       if (
         error instanceof Prisma.PrismaClientKnownRequestError &&
@@ -500,10 +539,6 @@ export class VendorsService {
         storeName: vendor.storeName,
       },
     });
-    await Promise.all([
-      this.cacheService.del(VENDOR_STORE(vendor.storeSlug)),
-      this.cacheService.del(VENDOR_STORE_PRODUCTS(vendor.storeSlug)),
-    ]);
   }
 
   async findAllPublicVendors(

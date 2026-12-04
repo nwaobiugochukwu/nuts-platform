@@ -24,5 +24,6 @@ import { StoreDiscoveryService } from './services/store-discovery.service';
     GoodPlaceToStartService,
     RecommendationsService,
   ],
+  exports: [PersonalizedFeedService],
 })
 export class RecommendationsModule {}

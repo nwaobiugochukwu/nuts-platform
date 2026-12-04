@@ -2,7 +2,6 @@ import {
   getErrorMessage,
   getErrorStack,
 } from '@api/common/utils/error-details.util';
-import { roleCan } from '@api/config/process-role.config';
 import { parseEnvelope } from '@api/infrastructure/messaging/events/event-envelope.util';
 import { PermanentConsumerError } from '@api/infrastructure/messaging/rabbitmq/consumer-retry.util';
 import { RABBITMQ_QUEUES } from '@api/infrastructure/messaging/rabbitmq/rabbitmq.constants';
@@ -40,8 +39,6 @@ export class TrackingConsumer implements OnModuleInit {
   ) {}
 
   async onModuleInit() {
-    // Queue consumers run only in the worker role (or when one process runs everything).
-    if (!roleCan('consumers')) return;
     await this.rabbitmq.consume<unknown>(RABBITMQ_QUEUES.ANALYTICS, (raw) =>
       this.handle(raw),
     );

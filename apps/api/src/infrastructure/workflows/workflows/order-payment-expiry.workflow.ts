@@ -5,6 +5,7 @@ import {
   sleep,
   condition,
 } from '@temporalio/workflow';
+import { reportFailureAndRethrow } from './workflow-failure.util';
 
 /** The activities this workflow calls; implemented in modules/orders/activities. */
 export interface OrderPaymentExpiryActivityContract {
@@ -52,5 +53,9 @@ export async function orderPaymentExpiryWorkflow(
 
   if (!timedOut) return;
 
-  await cancelExpiredOrder(input.orderId);
+  try {
+    await cancelExpiredOrder(input.orderId);
+  } catch (error) {
+    await reportFailureAndRethrow(error);
+  }
 }

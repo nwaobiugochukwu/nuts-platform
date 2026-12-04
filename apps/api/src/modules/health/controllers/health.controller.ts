@@ -14,6 +14,7 @@ import { REDIS_CLIENT } from '@api/infrastructure/cache/redis.constants';
 import { Public } from '@api/common/decorators/public.decorator';
 import type { Response } from 'express';
 import Redis from 'ioredis';
+import { RabbitMQService } from '@api/infrastructure/messaging/rabbitmq/rabbitmq.service';
 import {
   HeartbeatService,
   type BackgroundStatus,
@@ -29,6 +30,7 @@ export class HealthController {
     private readonly prisma: PrismaService,
     @Optional() @Inject(REDIS_CLIENT) private readonly redis?: Redis,
     @Optional() private readonly heartbeat?: HeartbeatService,
+    @Optional() private readonly rabbitmq?: RabbitMQService,
   ) {}
 
   @Get()
@@ -45,7 +47,7 @@ export class HealthController {
   @ApiOperation({
     summary: 'Readiness check (database & cache)',
     description:
-      'Readiness probe that verifies database and Redis connections are healthy.',
+      'Readiness probe that verifies the database and Redis, the two dependencies the API cannot serve without. The broker state is reported but never fails readiness: while it is down, events wait in the outbox and are published when it returns.',
   })
   @ApiResponse({
     status: 503,
@@ -56,6 +58,7 @@ export class HealthController {
     database: string;
     redis: string;
     redisLatencyMs?: number;
+    broker: string;
     timestamp: string;
   }> {
     let dbStatus = 'connected';
@@ -87,6 +90,13 @@ export class HealthController {
       redisStatus = 'disabled';
     }
 
+    // Informational only: the outbox holds events while the broker is unavailable.
+    const brokerStatus = !this.rabbitmq
+      ? 'disabled'
+      : this.rabbitmq.isAvailable()
+        ? 'connected'
+        : 'disconnected';
+
     if (
       dbStatus !== 'connected' ||
       (redisStatus !== 'connected' && redisStatus !== 'disabled')
@@ -96,6 +106,7 @@ export class HealthController {
         database: dbStatus,
         redis: redisStatus,
         redisLatencyMs,
+        broker: brokerStatus,
         timestamp: new Date().toISOString(),
       });
     }
@@ -105,15 +116,16 @@ export class HealthController {
       database: dbStatus,
       redis: redisStatus,
       redisLatencyMs,
+      broker: brokerStatus,
       timestamp: new Date().toISOString(),
     };
   }
 
   @Get('background')
   @ApiOperation({
-    summary: 'Are the queue-worker and scheduler programs running?',
+    summary: 'Are the events and workflows programs running?',
     description:
-      'Fails (503) when the queue-worker or scheduler program has stopped sending heartbeats or a queue has no consumer, which would otherwise be a silent failure: queued emails and scheduled jobs would simply stop. Run after every deploy (scripts/verify-deploy.sh). Not used as a container health check, so a missing worker never takes the API out of rotation.',
+      'Fails (503) when the events or workflows program has stopped sending heartbeats or a queue has no consumer, which would otherwise be a silent failure: queued emails, workflows and scheduled jobs would simply stop. Run after every deploy (scripts/verify-deploy.sh). Not used as a container health check, so a missing worker never takes the API out of rotation.',
   })
   @ApiResponse({
     status: 503,
@@ -129,8 +141,8 @@ export class HealthController {
       : {
           ok: false,
           heartbeats: {
-            'queue-worker': { state: 'missing', ageSeconds: null },
-            scheduler: { state: 'missing', ageSeconds: null },
+            events: { state: 'missing', ageSeconds: null },
+            workflows: { state: 'missing', ageSeconds: null },
           },
           queuesWithoutConsumers: [],
           problems: ['heartbeat service unavailable'],

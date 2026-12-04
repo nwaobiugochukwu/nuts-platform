@@ -15,6 +15,11 @@ import {
 
 import { isFirstOrderOnlyDiscount } from '../utils/first-order.util';
 import { FirstOrderEligibilityService } from './first-order-eligibility.service';
+import {
+  buildProductDeals,
+  pickBestDeal,
+  pickUnlockableDeal,
+} from '../utils/product-deal.util';
 
 /**
  * What the storefront shows shoppers about offers: the platform's current campaigns, and the deals
@@ -220,94 +225,8 @@ export class PublicPromotionsService {
           }),
       );
 
-      const allVouchers: ProductVoucherSummaryDto[] = validCodes.map((c) => {
-        const val = Number(c.value);
-        const minOrder = Number(c.minOrderAmount);
-        const spendMet = productPrice >= minOrder || minOrder <= 0;
-        // "Buy 3+" offers cannot apply to one item, so they are shown as conditional.
-        const meetsMinSpend = spendMet && (c.minQuantity ?? 1) <= 1;
-        const shortfall = spendMet ? 0 : Math.max(0, minOrder - productPrice);
-
-        let estimatedSavings = 0;
-        if (c.type === DiscountCodeType.PERCENTAGE) {
-          estimatedSavings = (productPrice * val) / 100;
-          if (c.maxDiscountAmount) {
-            estimatedSavings = Math.min(
-              estimatedSavings,
-              Number(c.maxDiscountAmount),
-            );
-          }
-        } else {
-          estimatedSavings = Math.min(productPrice, val);
-        }
-
-        const dealPrice = Math.max(
-          0,
-          Math.round((productPrice - estimatedSavings) * 100) / 100,
-        );
-
-        return {
-          id: c.id,
-          code: c.code,
-          description: c.description,
-          type: c.type,
-          value: val,
-          scope: c.scope,
-          minOrderAmount: minOrder,
-          maxDiscountAmount: c.maxDiscountAmount
-            ? Number(c.maxDiscountAmount)
-            : null,
-          estimatedSavings: Math.round(estimatedSavings * 100) / 100,
-          dealPrice: meetsMinSpend ? dealPrice : undefined,
-          isApplicable: meetsMinSpend,
-          minOrderShortfall: Math.round(shortfall * 100) / 100,
-          expiresAt: c.expiresAt,
-          isFirstOrderOnly: isFirstOrderOnlyDiscount(c),
-          autoApply: c.autoApply,
-          minQuantity: c.minQuantity,
-        };
-      });
-
-      // Prioritize immediately applicable deals first (highest savings),
-      // then conditional/unlockable order vouchers (lowest spend deficit first)
-      allVouchers.sort((a, b) => {
-        if (a.isApplicable && !b.isApplicable) return -1;
-        if (!a.isApplicable && b.isApplicable) return 1;
-        if (a.isApplicable && b.isApplicable) {
-          return b.estimatedSavings - a.estimatedSavings;
-        }
-        const diff = (a.minOrderShortfall ?? 0) - (b.minOrderShortfall ?? 0);
-        if (diff !== 0) return diff;
-        return b.estimatedSavings - a.estimatedSavings;
-      });
-
-      const topApplicable = allVouchers.find(
-        (v) => v.isApplicable && v.estimatedSavings > 0,
-      );
-      const bestDiscount = topApplicable
-        ? {
-            ...topApplicable,
-            dealPrice:
-              topApplicable.dealPrice ??
-              Math.max(
-                0,
-                Math.round(
-                  (productPrice - topApplicable.estimatedSavings) * 100,
-                ) / 100,
-              ),
-          }
-        : null;
-
-      const topConditional = allVouchers.find(
-        (v) => !v.isApplicable && v.estimatedSavings > 0,
-      );
-      const unlockableDiscount = topConditional
-        ? {
-            ...topConditional,
-            minOrderAmount: topConditional.minOrderAmount,
-            minOrderShortfall: topConditional.minOrderShortfall ?? 0,
-          }
-        : null;
+      const { allVouchers, bestDiscount, unlockableDiscount } =
+        buildProductDeals(validCodes, productPrice, isFirstOrderOnlyDiscount);
 
       return {
         productId,
@@ -340,36 +259,16 @@ export class PublicPromotionsService {
           exhausted.has(voucher.id) ? { ...voucher, usedByYou: true } : voucher,
         )
         .sort((a, b) => Number(!!a.usedByYou) - Number(!!b.usedByYou));
-      const topApplicable = allVouchers.find(
-        (v) => !v.usedByYou && v.isApplicable && v.estimatedSavings > 0,
-      );
-      const topConditional = allVouchers.find(
-        (v) => !v.usedByYou && !v.isApplicable && v.estimatedSavings > 0,
-      );
+      const usedUp = (v: ProductVoucherSummaryDto) => !!v.usedByYou;
       return {
         productId,
         allVouchers,
-        bestDiscount: topApplicable
-          ? {
-              ...topApplicable,
-              dealPrice:
-                topApplicable.dealPrice ??
-                Math.max(
-                  0,
-                  Math.round(
-                    (cachedDeal.productPrice - topApplicable.estimatedSavings) *
-                      100,
-                  ) / 100,
-                ),
-            }
-          : null,
-        unlockableDiscount: topConditional
-          ? {
-              ...topConditional,
-              minOrderAmount: topConditional.minOrderAmount,
-              minOrderShortfall: topConditional.minOrderShortfall ?? 0,
-            }
-          : null,
+        bestDiscount: pickBestDeal(
+          allVouchers,
+          cachedDeal.productPrice,
+          usedUp,
+        ),
+        unlockableDiscount: pickUnlockableDeal(allVouchers, usedUp),
       };
     }
 
@@ -464,7 +363,7 @@ export class PublicPromotionsService {
                   minOrderShortfall: number;
                 })
               | null;
-          }>(`discounts:deal:v4:${id}:${audienceKey}`);
+          }>(`discounts:deal:v5:${id}:${audienceKey}`);
           if (cached !== undefined) {
             result[id] = cached;
           } else {
@@ -521,6 +420,8 @@ export class PublicPromotionsService {
           },
         ],
       },
+      // The same order the product page reads them in, so offers that tie are broken the same way.
+      orderBy: [{ value: 'desc' }],
     });
 
     const validCodes = codes.filter(
@@ -540,86 +441,14 @@ export class PublicPromotionsService {
         }),
       );
 
-      let best: (ProductVoucherSummaryDto & { dealPrice: number }) | null =
-        null;
-      let maxApplicableSavings = 0;
-
-      let unlockable:
-        | (ProductVoucherSummaryDto & {
-            minOrderAmount: number;
-            minOrderShortfall: number;
-          })
-        | null = null;
-      let maxConditionalSavings = 0;
-
-      for (const c of matchingCodes) {
-        const val = Number(c.value);
-        const minOrder = Number(c.minOrderAmount);
-        const spendMet = prodPrice >= minOrder || minOrder <= 0;
-        const meetsMinSpend = spendMet && (c.minQuantity ?? 1) <= 1;
-        const shortfall = spendMet ? 0 : Math.max(0, minOrder - prodPrice);
-
-        let savings = 0;
-        if (c.type === DiscountCodeType.PERCENTAGE) {
-          savings = (prodPrice * val) / 100;
-          if (c.maxDiscountAmount) {
-            savings = Math.min(savings, Number(c.maxDiscountAmount));
-          }
-        } else {
-          savings = Math.min(prodPrice, val);
-        }
-
-        const voucherSummary: ProductVoucherSummaryDto = {
-          id: c.id,
-          code: c.code,
-          description: c.description,
-          type: c.type,
-          value: val,
-          scope: c.scope,
-          minOrderAmount: minOrder,
-          maxDiscountAmount: c.maxDiscountAmount
-            ? Number(c.maxDiscountAmount)
-            : null,
-          estimatedSavings: Math.round(savings * 100) / 100,
-          dealPrice: meetsMinSpend
-            ? Math.max(0, Math.round((prodPrice - savings) * 100) / 100)
-            : undefined,
-          isApplicable: meetsMinSpend,
-          minOrderShortfall: Math.round(shortfall * 100) / 100,
-          expiresAt: c.expiresAt,
-          isFirstOrderOnly: isFirstOrderOnlyDiscount(c),
-          autoApply: c.autoApply,
-          minQuantity: c.minQuantity,
-        };
-
-        if (meetsMinSpend) {
-          if (savings > maxApplicableSavings) {
-            maxApplicableSavings = savings;
-            best = {
-              ...voucherSummary,
-              dealPrice: Math.max(
-                0,
-                Math.round((prodPrice - savings) * 100) / 100,
-              ),
-            };
-          }
-        } else {
-          if (savings > maxConditionalSavings) {
-            maxConditionalSavings = savings;
-            unlockable = {
-              ...voucherSummary,
-              minOrderAmount: minOrder,
-              minOrderShortfall: Math.round(shortfall * 100) / 100,
-            };
-          }
-        }
-      }
+      const { bestDiscount: best, unlockableDiscount: unlockable } =
+        buildProductDeals(matchingCodes, prodPrice, isFirstOrderOnlyDiscount);
 
       const dealEntry = { bestDiscount: best, unlockableDiscount: unlockable };
       result[prod.id] = dealEntry;
       if (this.cacheService) {
         void this.cacheService.set(
-          `discounts:deal:v4:${prod.id}:${audienceKey}`,
+          `discounts:deal:v5:${prod.id}:${audienceKey}`,
           dealEntry,
           180,
         );

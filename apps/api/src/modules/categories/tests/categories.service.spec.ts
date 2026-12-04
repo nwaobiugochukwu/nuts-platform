@@ -9,10 +9,12 @@ import { CacheService } from '@api/infrastructure/cache/cache.service';
 import { PrismaService } from '@api/infrastructure/database/prisma.service';
 import { captureAudit } from '@api/modules/audit/audit-testing-spec';
 import { CategoriesService } from '../services/categories.service';
+import { FakeTransactionRunner } from '@api/infrastructure/database/tests/fake-transaction-runner-spec';
 import { TransactionRunnerService } from '@api/infrastructure/database/transaction-runner.service';
 
 describe('CategoriesService (Hierarchical Catalog System)', () => {
   let service: CategoriesService;
+  let runner: FakeTransactionRunner;
   type AsyncMock = jest.Mock<Promise<unknown>, unknown[]>;
   const asyncMock = (): AsyncMock => jest.fn<Promise<unknown>, unknown[]>();
   let prisma: {
@@ -113,13 +115,16 @@ describe('CategoriesService (Hierarchical Catalog System)', () => {
       delByPattern: asyncMock().mockResolvedValue(undefined),
     };
 
+    runner = new FakeTransactionRunner(prisma);
+    runner.discardOnRollback = true;
+
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         CategoriesService,
         { provide: PrismaService, useValue: prisma },
         {
           provide: TransactionRunnerService,
-          useValue: new TransactionRunnerService(prisma as never, {} as never),
+          useValue: runner,
         },
         { provide: CacheService, useValue: cacheService },
       ],
@@ -400,6 +405,110 @@ describe('CategoriesService (Hierarchical Catalog System)', () => {
       expect(reorderDetails).toMatchObject({
         payload: { parentId: 'parent-1', order: ['child-2', 'child-1'] },
       });
+    });
+  });
+  describe('5. Domain events, published in the same transaction', () => {
+    const published = () =>
+      runner.published.map((e) => [e.type, e.payload] as const);
+
+    it('create publishes category.created', async () => {
+      prisma.category.findFirst.mockResolvedValue(null);
+      prisma.category.create.mockResolvedValue({
+        ...mockCategories[0],
+        id: 'new-id',
+      });
+      await captureAudit(() => service.create({ name: 'Home' }));
+      expect(published()).toEqual([
+        ['category.created', { categoryId: 'new-id' }],
+      ]);
+      expect(runner.runs).toContain('category.create');
+      // The cache is cleared by the cache-invalidation consumer, from category.created.
+      expect(cacheService.delByPattern).not.toHaveBeenCalled();
+    });
+
+    it('create publishes nothing when the insert fails', async () => {
+      prisma.category.findFirst.mockResolvedValue(null);
+      prisma.category.create.mockRejectedValue(new Error('boom'));
+      await expect(
+        captureAudit(() => service.create({ name: 'Home' })),
+      ).rejects.toBeDefined();
+      expect(runner.published).toEqual([]);
+    });
+
+    it('archive publishes one category.changed for the category it archived', async () => {
+      prisma.category.findFirst.mockResolvedValue(mockCategories[0]);
+      prisma.category.findUnique.mockResolvedValue(mockCategories[0]);
+      prisma.category.findMany.mockResolvedValue([]);
+      prisma.$queryRaw.mockResolvedValue([]);
+      prisma.category.findUniqueOrThrow.mockResolvedValue(mockCategories[0]);
+      await captureAudit(() => service.archiveCategory('electronics'));
+      expect(published()).toEqual([
+        ['category.changed', { categoryId: 'cat-root-electronics' }],
+      ]);
+    });
+
+    it('archive publishes nothing when the update fails', async () => {
+      prisma.category.findFirst.mockResolvedValue(mockCategories[0]);
+      prisma.category.findMany.mockResolvedValue([]);
+      prisma.$queryRaw.mockResolvedValue([]);
+      prisma.category.updateMany.mockRejectedValue(new Error('boom'));
+      await expect(
+        captureAudit(() => service.archiveCategory('electronics')),
+      ).rejects.toBeDefined();
+      expect(runner.published).toEqual([]);
+    });
+
+    it('setActive publishes category.changed', async () => {
+      prisma.category.findFirst.mockResolvedValue(mockCategories[0]);
+      prisma.category.findMany.mockResolvedValue([]);
+      prisma.$queryRaw.mockResolvedValue([]);
+      await captureAudit(() => service.setActive('electronics', false));
+      expect(published()).toEqual([
+        ['category.changed', { categoryId: 'cat-root-electronics' }],
+      ]);
+    });
+
+    it('restore publishes category.changed', async () => {
+      prisma.category.findFirst.mockResolvedValue({
+        ...mockCategories[0],
+        parentId: null,
+      });
+      prisma.category.update.mockResolvedValue(mockCategories[0]);
+      await captureAudit(() => service.restoreCategory('electronics'));
+      expect(published()).toEqual([
+        ['category.changed', { categoryId: 'cat-root-electronics' }],
+      ]);
+    });
+
+    it('reorder publishes category.changed for each category moved', async () => {
+      prisma.category.findMany.mockResolvedValue([
+        { id: 'a', parentId: null },
+        { id: 'b', parentId: null },
+      ]);
+      prisma.category.update.mockResolvedValue({});
+      await captureAudit(() => service.reorderChildren(null, ['a', 'b']));
+      expect(published()).toEqual([
+        ['category.changed', { categoryId: 'a' }],
+        ['category.changed', { categoryId: 'b' }],
+      ]);
+    });
+
+    it('remove publishes category.deleted with the delete, and nothing when the delete fails', async () => {
+      prisma.category.findFirst.mockResolvedValue(mockCategories[2]);
+      prisma.category.count.mockResolvedValue(0);
+      prisma.product.count.mockResolvedValue(0);
+      prisma.category.delete.mockResolvedValue({});
+      await captureAudit(() => service.remove('cat-leaf-samsung'));
+      expect(published()).toEqual([
+        ['category.deleted', { categoryId: 'cat-leaf-samsung' }],
+      ]);
+
+      runner.published.length = 0;
+      prisma.category.delete.mockRejectedValue(new Error('fk'));
+      await expect(
+        captureAudit(() => service.remove('cat-leaf-samsung')),
+      ).rejects.toBeDefined();
+      expect(runner.published).toEqual([]);
     });
   });
 });

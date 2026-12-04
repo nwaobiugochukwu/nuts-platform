@@ -6,7 +6,6 @@ import { EmailService } from '@api/infrastructure/mail/email.service';
 import { PrismaService } from '@api/infrastructure/database/prisma.service';
 import { CircuitBreakerService } from '@api/infrastructure/resilience/circuit-breaker.service';
 import { UsersService } from '@api/modules/users/services/users.service';
-import { WalletService } from '@api/modules/wallets/services/wallet.service';
 import { PaystackClientService } from '../services/paystack-client.service';
 import { TransactionRunnerService } from '@api/infrastructure/database/transaction-runner.service';
 import { PaymentConfirmationService } from '../services/payment-confirmation.service';
@@ -19,7 +18,6 @@ describe('Paystack Webhook & Payment Verification Security', () => {
   let mockOutbox: any;
   let paystack: PaystackClientService;
   let mockInbox: any;
-  let mockWalletService: any;
   let confirmation: PaymentConfirmationService;
   const secretKey = 'sk_test_secret_key_12345';
 
@@ -70,10 +68,6 @@ describe('Paystack Webhook & Payment Verification Security', () => {
       }),
     };
 
-    mockWalletService = {
-      creditVendorPending: jest.fn(),
-    };
-
     mockInbox = {
       receive: jest
         .fn()
@@ -92,21 +86,15 @@ describe('Paystack Webhook & Payment Verification Security', () => {
     } as unknown as CircuitBreakerService);
 
     const runner = new TransactionRunnerService(mockPrisma, mockOutbox);
-    confirmation = new PaymentConfirmationService(
-      mockPrisma,
-      runner,
-      paystack,
-      mockWalletService,
-    );
+    confirmation = new PaymentConfirmationService(mockPrisma, runner, paystack);
 
     service = new PaymentsService(
       mockPrisma,
       { assertActiveAccount: jest.fn() } as unknown as UsersService,
       mockConfig,
       {} as unknown as EmailService,
-      mockWalletService,
       paystack,
-      mockOutbox,
+      runner,
       mockInbox,
       {} as never,
       confirmation,
@@ -200,9 +188,23 @@ describe('Paystack Webhook & Payment Verification Security', () => {
       mockPrisma.payment.updateMany.mockResolvedValue({ count: 1 });
       mockPrisma.order.updateMany.mockResolvedValue({ count: 1 });
       mockPrisma.order.findUnique.mockResolvedValue({
+        id: 'ord-x',
         orderNumber: 'ORD-1',
+        user: { id: 'u-1', email: 'buyer@example.com', firstName: 'Ada' },
+        payment: { currency: 'NGN' },
+        totalAmount: new Prisma.Decimal(100),
+        finalAmount: new Prisma.Decimal(100),
+        shippingAddress: '1 Main St',
         orderItems: [
-          { vendorId: 'v-1', quantity: 1, unitPrice: new Prisma.Decimal(100) },
+          {
+            vendorId: 'v-1',
+            quantity: 1,
+            unitPrice: new Prisma.Decimal(100),
+            totalPrice: new Prisma.Decimal(100),
+            product: { name: 'Red Shoe' },
+            variant: null,
+            vendor: { id: 'v-1', email: 'v@x.com', storeName: 'Shop' },
+          },
         ],
       });
       // confirmPayment fetches the refreshed payment entity after the transaction commits
@@ -226,7 +228,7 @@ describe('Paystack Webhook & Payment Verification Security', () => {
       });
     });
 
-    it('publishes order.processing and payment.confirmed in the same transaction, and wakes the relay only after it commits', async () => {
+    it('publishes order.paid and payment.confirmed in the same transaction, and wakes the relay only after it commits', async () => {
       const rawBody = JSON.stringify({
         event: 'charge.success',
         data: { reference: 'TX-REF-200', status: 'success' },
@@ -295,7 +297,7 @@ describe('Paystack Webhook & Payment Verification Security', () => {
         ([tx, event, options]: any[]) => ({ tx, event, options }),
       );
       expect(published.map((p: any) => p.event.type)).toEqual([
-        'order.processing',
+        'order.paid',
         'payment.confirmed',
       ]);
       for (const p of published) {
@@ -306,6 +308,7 @@ describe('Paystack Webhook & Payment Verification Security', () => {
         aggregate: { type: 'order', id: 'ord-2' },
         payload: {
           orderId: 'ord-2',
+          paymentId: 'pay-2',
           userEmail: 'buyer@example.com',
           currency: 'NGN',
           items: [expect.objectContaining({ productName: 'Red Shoe' })],
@@ -321,11 +324,14 @@ describe('Paystack Webhook & Payment Verification Security', () => {
 
     describe('a failed payment', () => {
       const failing = (updated: number) => {
-        mockPrisma.payment.findFirst = jest.fn().mockResolvedValue({
+        mockPrisma.payment.findFirst = jest
+          .fn()
+          .mockResolvedValue({ id: 'pay-9' });
+        mockPrisma.payment.findUnique.mockResolvedValue({
           id: 'pay-9',
           orderId: 'ord-9',
           userId: 'u-9',
-          user: { email: 'buyer@example.com', firstName: 'Ada' },
+          user: { id: 'u-9', email: 'buyer@example.com', firstName: 'Ada' },
           order: { orderNumber: 'ORD-9' },
         });
         mockPrisma.payment.updateMany.mockResolvedValue({ count: updated });
@@ -430,9 +436,23 @@ describe('Paystack Webhook & Payment Verification Security', () => {
       mockPrisma.payment.updateMany.mockResolvedValue({ count: 1 });
       mockPrisma.order.updateMany.mockResolvedValue({ count: 1 });
       mockPrisma.order.findUnique.mockResolvedValue({
+        id: 'ord-x',
         orderNumber: 'ORD-FALLBACK',
+        user: { id: 'u-1', email: 'buyer@example.com', firstName: 'Ada' },
+        payment: { currency: 'NGN' },
+        totalAmount: new Prisma.Decimal(100),
+        finalAmount: new Prisma.Decimal(100),
+        shippingAddress: '1 Main St',
         orderItems: [
-          { vendorId: 'v-1', quantity: 1, unitPrice: new Prisma.Decimal(100) },
+          {
+            vendorId: 'v-1',
+            quantity: 1,
+            unitPrice: new Prisma.Decimal(100),
+            totalPrice: new Prisma.Decimal(100),
+            product: { name: 'Red Shoe' },
+            variant: null,
+            vendor: { id: 'v-1', email: 'v@x.com', storeName: 'Shop' },
+          },
         ],
       });
       mockPrisma.payment.findUniqueOrThrow.mockResolvedValue({
@@ -473,6 +493,7 @@ describe('Paystack Webhook & Payment Verification Security', () => {
       };
 
       mockPrisma.payment.findUnique.mockResolvedValue(existingPayment);
+      mockPrisma.payment.updateMany.mockResolvedValue({ count: 1 });
 
       // Attacker paid only 50 NGN (5,000 kobo)
       jest.spyOn<any, any>(paystack, 'verifyTransaction').mockResolvedValue({

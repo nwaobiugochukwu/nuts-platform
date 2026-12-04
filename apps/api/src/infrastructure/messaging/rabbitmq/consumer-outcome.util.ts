@@ -14,6 +14,8 @@ export type ConsumerOutcomeListener = (event: {
   queue: string;
   outcome: ConsumerOutcome;
   durationSeconds?: number;
+  /** How long the message sat in the queue before this delivery started (publish to start). */
+  waitSeconds?: number;
 }) => void;
 
 const listeners = new Set<ConsumerOutcomeListener>();
@@ -29,10 +31,11 @@ export function recordConsumerOutcome(
   queue: string,
   outcome: ConsumerOutcome,
   durationSeconds?: number,
+  waitSeconds?: number,
 ): void {
   for (const listener of listeners) {
     try {
-      listener({ queue, outcome, durationSeconds });
+      listener({ queue, outcome, durationSeconds, waitSeconds });
     } catch {
       // Metrics must never break message handling.
     }

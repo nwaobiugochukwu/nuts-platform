@@ -2,7 +2,6 @@ import { Module } from '@nestjs/common';
 import { CacheModule } from '@api/infrastructure/cache/cache.module';
 import { RedisModule } from '@api/infrastructure/cache/redis.module';
 import { PrismaModule } from '@api/infrastructure/database/prisma.module';
-import { TrackingConsumer } from './consumers/tracking.consumer';
 import { ActivityEventsController } from './controllers/activity-events.controller';
 import { ActivityRetentionJob } from './jobs/activity-retention.job';
 import { ProductViewsService } from './services/product-views.service';
@@ -32,9 +31,12 @@ import { TrackingService } from './services/tracking.service';
     TrackingRecorderService,
     TrackingStoreService,
     RecommendationRefreshService,
-    TrackingConsumer,
     ActivityRetentionJob,
   ],
-  exports: [TrackingService, RecommendationRefreshService],
+  exports: [
+    TrackingService,
+    TrackingStoreService,
+    RecommendationRefreshService,
+  ],
 })
 export class TrackingModule {}

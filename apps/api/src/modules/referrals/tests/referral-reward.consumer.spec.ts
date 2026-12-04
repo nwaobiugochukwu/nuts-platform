@@ -2,8 +2,7 @@ import { buildEnvelope } from '@api/infrastructure/messaging/events/event-envelo
 import {
   fakeProcessed,
   fakeRabbit,
-  withRole,
-} from '@api/infrastructure/messaging/rabbitmq/consumer-harness-spec';
+} from '@api/infrastructure/messaging/rabbitmq/tests/consumer-harness-spec';
 import { RABBITMQ_QUEUES } from '@api/infrastructure/messaging/rabbitmq/rabbitmq.constants';
 import { ReferralRewardConsumer } from '../consumers/referral-reward.consumer';
 
@@ -71,9 +70,17 @@ describe('ReferralRewardConsumer', () => {
     await expect(handle(delivered())).rejects.toThrow('conflict');
   });
 
+  it.each([{ orderId: 'o-1' }, { orderId: 'o-1', userId: null }])(
+    'rewards nobody for an order whose customer account is gone, and does not retry (%j)',
+    async (payload) => {
+      await handle(delivered(payload));
+
+      expect(referrals.grantReferralRewards).not.toHaveBeenCalled();
+    },
+  );
+
   it.each([
     ['an event with no order id', delivered({ userId: 'u-1' })],
-    ['an event with no user id', delivered({ orderId: 'o-1' })],
     ['another event type', delivered(undefined, 'order.shipped')],
     ['a message that is not an envelope', { orderId: 'o-1', userId: 'u-1' }],
   ])('dead-letters %s at once', async (_label, raw) => {
@@ -83,16 +90,8 @@ describe('ReferralRewardConsumer', () => {
     expect(referrals.grantReferralRewards).not.toHaveBeenCalled();
   });
 
-  it.each(['api', 'scheduler'])(
-    'does not consume in the %s program',
-    async (role) => {
-      await withRole(role, () => consumer.onModuleInit());
-      expect(harness.consume).not.toHaveBeenCalled();
-    },
-  );
-
   it('consumes in the worker program', async () => {
-    await withRole('queue-worker', () => consumer.onModuleInit());
+    await consumer.onModuleInit();
     expect(harness.consume).toHaveBeenCalledTimes(1);
   });
 });

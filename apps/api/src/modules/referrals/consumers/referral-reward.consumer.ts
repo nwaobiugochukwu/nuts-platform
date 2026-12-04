@@ -1,4 +1,3 @@
-import { roleCan } from '@api/config/process-role.config';
 import { DomainEvents } from '@api/infrastructure/messaging/events/domain-events.constants';
 import { parseEnvelope } from '@api/infrastructure/messaging/events/event-envelope.util';
 import { ProcessedEventService } from '@api/infrastructure/messaging/idempotency/processed-event.service';
@@ -25,8 +24,6 @@ export class ReferralRewardConsumer implements OnModuleInit {
   ) {}
 
   async onModuleInit(): Promise<void> {
-    // Queue consumers run only in the worker role (or when one process runs everything).
-    if (!roleCan('consumers')) return;
     await this.rabbit.consume<unknown>(
       RABBITMQ_QUEUES.REFERRAL_REWARDS,
       async (raw) => {
@@ -35,11 +32,11 @@ export class ReferralRewardConsumer implements OnModuleInit {
           { type: DomainEvents.ORDER_DELIVERED, supportedVersions: [1] },
         );
         const { orderId, userId } = event.payload;
-        if (!orderId || !userId) {
-          throw new PermanentConsumerError(
-            'order.delivered has no orderId or userId',
-          );
+        if (!orderId) {
+          throw new PermanentConsumerError('order.delivered has no orderId');
         }
+        // The customer account was deleted after the order was placed: nobody to reward.
+        if (!userId) return;
         await this.processed.runOnce('referral-rewards', event.eventId, () =>
           this.referrals.grantReferralRewards(orderId, userId),
         );

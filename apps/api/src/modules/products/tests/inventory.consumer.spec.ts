@@ -3,7 +3,7 @@ import { InventoryConsumer } from '../consumers/inventory.consumer';
 import {
   fakeProcessed,
   fakeRabbit,
-} from '../../../infrastructure/messaging/rabbitmq/consumer-harness-spec';
+} from '../../../infrastructure/messaging/rabbitmq/tests/consumer-harness-spec';
 import { TransactionRunnerService } from '@api/infrastructure/database/transaction-runner.service';
 
 describe('InventoryConsumer', () => {
@@ -12,10 +12,23 @@ describe('InventoryConsumer', () => {
   let prisma: any;
   let tx: any;
   let consumer: InventoryConsumer;
+  let outbox: {
+    appendEnvelope: jest.Mock;
+    appendEvent: jest.Mock;
+    wakeRelay: jest.Mock;
+  };
+  /** The domain events written to the outbox, as given to ctx.publish. */
+  const published = () =>
+    outbox.appendEnvelope.mock.calls.map(([, input]) => input);
 
   beforeEach(() => {
     harness = fakeRabbit();
     idempotency = fakeProcessed();
+    outbox = {
+      appendEnvelope: jest.fn().mockResolvedValue(undefined),
+      appendEvent: jest.fn().mockResolvedValue(undefined),
+      wakeRelay: jest.fn(),
+    };
     tx = {
       product: { update: jest.fn() },
       stockHistory: { create: jest.fn().mockResolvedValue({}) },
@@ -28,7 +41,7 @@ describe('InventoryConsumer', () => {
     consumer = new InventoryConsumer(
       harness.rabbit,
       prisma,
-      new TransactionRunnerService(prisma, {} as never),
+      new TransactionRunnerService(prisma, outbox as never),
       idempotency.processed,
     );
     jest
@@ -47,8 +60,8 @@ describe('InventoryConsumer', () => {
   }
 
   /** The product row after the increment: what Postgres returns from the atomic update. */
-  const stockAfterIncrement = (stock: number) =>
-    tx.product.update.mockResolvedValueOnce({ stock });
+  const stockAfterIncrement = (stock: number, lowStockThreshold = 5) =>
+    tx.product.update.mockResolvedValueOnce({ stock, lowStockThreshold });
 
   it('ignores a message without a product id', async () => {
     await handle({ adjustment: 5 });
@@ -84,7 +97,7 @@ describe('InventoryConsumer', () => {
     expect(tx.product.update).toHaveBeenCalledWith({
       where: { id: 'p1' },
       data: { stock: { increment: -3 } },
-      select: { stock: true },
+      select: { stock: true, lowStockThreshold: true },
     });
     expect(tx.stockHistory.create).toHaveBeenCalledWith({
       data: {
@@ -125,6 +138,52 @@ describe('InventoryConsumer', () => {
     expect(data.variantId).toBeNull();
   });
 
+  describe('facts published in the same transaction', () => {
+    const types = () => published().map((e: { type: string }) => e.type);
+
+    it('publishes stock.adjusted with the old and new stock', async () => {
+      stockAfterIncrement(7);
+      await handle({
+        productId: 'p1',
+        variantId: 'v1',
+        adjustment: -3,
+        reason: 'Order shipped',
+        createdBy: 'admin-1',
+      });
+      expect(published()[0]).toEqual(
+        expect.objectContaining({
+          type: 'stock.adjusted',
+          aggregate: { type: 'product', id: 'p1' },
+          actor: { type: 'user', id: 'admin-1' },
+          payload: {
+            productId: 'p1',
+            variantId: 'v1',
+            oldStock: 10,
+            newStock: 7,
+            reason: 'Order shipped',
+          },
+        }),
+      );
+    });
+
+    it.each([
+      // [old, adjustment, threshold, expected extra events]
+      [7, -1, 5, []], // 6 left: above the threshold
+      [6, -1, 5, ['product.low_stock_detected']], // 5 left: at the threshold (inclusive)
+      [3, -3, 5, ['product.out_of_stock']],
+      [0, 4, 5, ['product.restocked']],
+      [2, 1, 5, []], // still low but going up: no new alert
+      [11, -1, 10, ['product.low_stock_detected']], // the product's own threshold
+    ])(
+      'from %i adjusted by %i (threshold %i)',
+      async (old, adjustment, threshold, extra) => {
+        stockAfterIncrement(old + adjustment, threshold);
+        await handle({ productId: 'p1', adjustment });
+        expect(types()).toEqual(['stock.adjusted', ...extra]);
+      },
+    );
+  });
+
   it('rethrows a database failure so the queue retries it instead of losing the adjustment', async () => {
     prisma.$transaction.mockRejectedValue(new Error('deadlock'));
 
@@ -138,7 +197,7 @@ describe('InventoryConsumer', () => {
     consumer = new InventoryConsumer(
       harness.rabbit,
       prisma,
-      new TransactionRunnerService(prisma, {} as never),
+      new TransactionRunnerService(prisma, outbox as never),
       dup.processed,
     );
     harness.consumers.length = 0;

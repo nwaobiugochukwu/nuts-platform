@@ -9,6 +9,7 @@ import {
   IsNumber,
   IsOptional,
   IsString,
+  Max,
   Min,
   MinLength,
   validateSync,
@@ -145,6 +146,46 @@ export class EnvironmentVariables {
   @IsOptional()
   PRISMA_SLOW_QUERY_MS: number = 1000;
 
+  /** Connections this process may hold open (see PrismaService). */
+  @Type(() => Number)
+  @IsNumber()
+  @Min(1)
+  @Max(200)
+  @IsOptional()
+  DB_CONNECTION_LIMIT?: number;
+
+  /** Seconds to wait for a free connection before failing. */
+  @Type(() => Number)
+  @IsNumber()
+  @Min(1)
+  @IsOptional()
+  DB_POOL_TIMEOUT?: number;
+
+  @Type(() => Number)
+  @IsNumber()
+  @Min(0)
+  @IsOptional()
+  DB_IDLE_TIMEOUT_MS?: number;
+
+  /** Server-side limits per connection, in ms; 0 disables. */
+  @Type(() => Number)
+  @IsNumber()
+  @Min(0)
+  @IsOptional()
+  DB_STATEMENT_TIMEOUT_MS?: number;
+
+  @Type(() => Number)
+  @IsNumber()
+  @Min(0)
+  @IsOptional()
+  DB_LOCK_TIMEOUT_MS?: number;
+
+  @Type(() => Number)
+  @IsNumber()
+  @Min(0)
+  @IsOptional()
+  DB_IDLE_IN_TRANSACTION_TIMEOUT_MS?: number;
+
   // ─── Redis / BullMQ ──────────────────────────────────────────────────────────
 
   @IsString()
@@ -161,12 +202,12 @@ export class EnvironmentVariables {
 
   // ─── Process role (see docs/architecture/platform-reliability-plan.md) ──────
 
-  /** all (default) | api | queue-worker | scheduler | workflow-worker. Unknown values fail startup. */
+  /** all (default) | api | events | workflows. Unknown values fail startup. */
   @IsString()
   @IsOptional()
   PROCESS_ROLE?: string;
 
-  /** Health port for the queue-worker, scheduler and workflow-worker roles (they have no HTTP API). */
+  /** Health port for the events and workflows roles (they have no HTTP API). */
   @IsString()
   @IsOptional()
   HEALTH_PORT?: string;
@@ -182,15 +223,11 @@ export class EnvironmentVariables {
    */
   @IsString()
   @IsOptional()
-  QUEUE_WORKER_HEALTH_PORT?: string;
+  EVENTS_HEALTH_PORT?: string;
 
   @IsString()
   @IsOptional()
-  SCHEDULER_HEALTH_PORT?: string;
-
-  @IsString()
-  @IsOptional()
-  WORKFLOW_WORKER_HEALTH_PORT?: string;
+  WORKFLOWS_HEALTH_PORT?: string;
 
   @IsString()
   @IsOptional()
@@ -198,13 +235,13 @@ export class EnvironmentVariables {
 
   @IsString()
   @IsOptional()
-  QUEUE_WORKER_METRICS_PORT?: string;
+  EVENTS_METRICS_PORT?: string;
 
   @IsString()
   @IsOptional()
-  SCHEDULER_METRICS_PORT?: string;
+  WORKFLOWS_METRICS_PORT?: string;
 
-  /** Which program a container runs under PM2: all (default), api, queue-worker, scheduler or workflow-worker. */
+  /** Which program a container runs under PM2: all (default), api, events or workflows. */
   @IsString()
   @IsOptional()
   PM2_APP?: string;
@@ -215,11 +252,6 @@ export class EnvironmentVariables {
   METRICS_TOKEN?: string;
 
   // ─── Temporal (durable workflows) ───────────────────────────────────────────
-
-  /** "true" to connect to Temporal. Default off: workflow starts are logged no-ops. */
-  @IsString()
-  @IsOptional()
-  TEMPORAL_ENABLED?: string;
 
   @IsString()
   @IsOptional()
@@ -238,12 +270,12 @@ export class EnvironmentVariables {
   @IsOptional()
   TEMPORAL_TLS?: string;
 
-  /** Comma-separated task queues the workflow-worker polls (default: all). */
+  /** Comma-separated task queues the workflows process polls (default: all). */
   @IsString()
   @IsOptional()
   TEMPORAL_TASK_QUEUES?: string;
 
-  /** Prometheus port for the Temporal SDK metrics (workflow-worker only; off when unset). */
+  /** Prometheus port for the Temporal SDK metrics (workflows only; off when unset). */
   @IsString()
   @IsOptional()
   TEMPORAL_METRICS_PORT?: string;
@@ -400,6 +432,112 @@ export class EnvironmentVariables {
   @IsString()
   @IsOptional()
   SENTRY_RELEASE?: string;
+
+  // ─── Web push (VAPID) ────────────────────────────────────────────────────────
+  // Optional as a group: all of the pair, or none (see assertPairedSettings).
+  @IsString()
+  @IsOptional()
+  VAPID_PUBLIC_KEY?: string;
+
+  @IsString()
+  @IsOptional()
+  VAPID_PRIVATE_KEY?: string;
+
+  /** A `mailto:` or `https:` contact the push services can reach. */
+  @IsString()
+  @IsOptional()
+  VAPID_SUBJECT?: string;
+
+  // ─── Image storage (Cloudinary) ──────────────────────────────────────────────
+  @IsString()
+  @IsOptional()
+  CLOUDINARY_CLOUD_NAME?: string;
+
+  @IsString()
+  @IsOptional()
+  CLOUDINARY_API_KEY?: string;
+
+  @IsString()
+  @IsOptional()
+  CLOUDINARY_API_SECRET?: string;
+
+  @IsString()
+  @IsOptional()
+  CLOUDINARY_FOLDER?: string;
+
+  // ─── Feature switches and timings read outside the validated class ───────────
+  @IsString()
+  @IsOptional()
+  COOKIE_SECURE?: string;
+
+  /** `false` turns off the cache warm-up at start-up. */
+  @IsString()
+  @IsOptional()
+  CACHE_WARMUP_ENABLED?: string;
+
+  /** Milliseconds between keep-alive queries; 0 (the default) sends none. */
+  @Type(() => Number)
+  @IsNumber()
+  @Min(0)
+  @IsOptional()
+  DB_HEARTBEAT_MS?: number;
+
+  /** How long an unpaid order holds its stock, in minutes. */
+  @Type(() => Number)
+  @IsNumber()
+  @Min(5)
+  @Max(120)
+  @IsOptional()
+  UNPAID_ORDER_TTL_MINUTES?: number;
+}
+
+const isSet = (value: unknown): boolean =>
+  typeof value === 'string' && value.trim() !== '';
+
+/**
+ * Settings that only work as a group. Half of a group is not "off", it is a mistake that would
+ * otherwise show up later as a vague runtime failure, so it stops the start with a clear message.
+ */
+export function assertPairedSettings(config: {
+  VAPID_PUBLIC_KEY?: string;
+  VAPID_PRIVATE_KEY?: string;
+  VAPID_SUBJECT?: string;
+  CLOUDINARY_CLOUD_NAME?: string;
+  CLOUDINARY_API_KEY?: string;
+  CLOUDINARY_API_SECRET?: string;
+}): void {
+  const problems: string[] = [];
+
+  if (isSet(config.VAPID_PUBLIC_KEY) !== isSet(config.VAPID_PRIVATE_KEY)) {
+    problems.push(
+      'VAPID_PUBLIC_KEY and VAPID_PRIVATE_KEY must be set together (generate a pair with `npm run push:keys`).',
+    );
+  }
+  if (
+    isSet(config.VAPID_SUBJECT) &&
+    !/^(mailto:|https:\/\/)\S+$/i.test(config.VAPID_SUBJECT!.trim())
+  ) {
+    problems.push(
+      'VAPID_SUBJECT must start with "mailto:" or "https://" (for example mailto:support@nuts.com).',
+    );
+  }
+
+  const cloudinary = [
+    config.CLOUDINARY_CLOUD_NAME,
+    config.CLOUDINARY_API_KEY,
+    config.CLOUDINARY_API_SECRET,
+  ].map(isSet);
+  if (cloudinary.some(Boolean) && !cloudinary.every(Boolean)) {
+    problems.push(
+      'CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY and CLOUDINARY_API_SECRET must all be set, or none of them.',
+    );
+  }
+
+  if (problems.length > 0) {
+    throw new Error(
+      `Environment validation failed:\n${problems.map((p) => `  ${p}`).join('\n')}`,
+    );
+  }
 }
 
 const PROD_REQUIRED: Array<keyof EnvironmentVariables> = [
@@ -486,6 +624,8 @@ export function validateEnv(config: Record<string, unknown>) {
         .join('\n')}`,
     );
   }
+
+  assertPairedSettings(validated);
 
   if (validated.NODE_ENV === Environment.Production) {
     const missing = PROD_REQUIRED.filter((key) => !validated[key]);

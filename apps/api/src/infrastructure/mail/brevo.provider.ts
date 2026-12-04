@@ -60,10 +60,11 @@ export class BrevoProvider implements EmailProvider {
         : {}),
     };
 
-    await this.request('/smtp/email', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    });
+    await this.request(
+      '/smtp/email',
+      { method: 'POST', body: JSON.stringify(payload) },
+      options.signal,
+    );
   }
 
   async verifyConnection(): Promise<boolean> {
@@ -88,6 +89,7 @@ export class BrevoProvider implements EmailProvider {
   private async request(
     path: string,
     init: Pick<RequestInit, 'method' | 'body'>,
+    callerSignal?: AbortSignal,
   ): Promise<void> {
     if (!this.apiKey) {
       throw new Error('BREVO_API_KEY is not configured.');
@@ -100,7 +102,9 @@ export class BrevoProvider implements EmailProvider {
         'api-key': this.apiKey,
         ...(init.body ? { 'content-type': 'application/json' } : {}),
       },
-      signal: AbortSignal.timeout(8_000),
+      signal: callerSignal
+        ? AbortSignal.any([callerSignal, AbortSignal.timeout(8_000)])
+        : AbortSignal.timeout(8_000),
     });
 
     if (!response.ok) {

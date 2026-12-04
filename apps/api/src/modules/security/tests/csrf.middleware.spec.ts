@@ -187,6 +187,37 @@ describe('CsrfMiddleware', () => {
     expect(status).not.toHaveBeenCalled();
   });
 
+  it('lets a mail client post the signed unsubscribe link: no cookie, no browser origin', () => {
+    Object.defineProperty(req, 'path', {
+      value: '/api/v1/notifications/unsubscribe',
+      configurable: true,
+    });
+    req.cookies = {};
+    req.headers = {
+      'user-agent': 'mail-client',
+      'sec-fetch-site': 'cross-site',
+    };
+
+    middleware.use(req as Request, res as Response, next);
+
+    expect(next).toHaveBeenCalledTimes(1);
+    expect(status).not.toHaveBeenCalled();
+  });
+
+  it('does not extend that exemption to other notification routes', () => {
+    Object.defineProperty(req, 'path', {
+      value: '/api/v1/notifications/mark-all-read',
+      configurable: true,
+    });
+    req.cookies = {};
+    req.headers = { 'user-agent': 'x', origin: 'https://shop.example.com' };
+
+    middleware.use(req as Request, res as Response, next);
+
+    expect(status).toHaveBeenCalledWith(403);
+    expect(next).not.toHaveBeenCalled();
+  });
+
   it('allows vendor and admin auth actions across versioned paths', () => {
     Object.defineProperty(req, 'path', {
       value: '/api/v2/vendors/auth/register',

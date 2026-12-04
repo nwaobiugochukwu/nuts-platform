@@ -3,19 +3,17 @@ import {
   ConflictException,
   Injectable,
   NotFoundException,
-  Optional,
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
 import { CacheService } from '@api/infrastructure/cache/cache.service';
 import { PrismaService } from '@api/infrastructure/database/prisma.service';
-import { TransactionRunnerService } from '@api/infrastructure/database/transaction-runner.service';
-
 import {
-  PRODUCT_BY_SLUG,
-  PRODUCT_TTL,
-  VENDOR_STORE_PRODUCTS,
-} from '@api/common/constants/cache.constants';
+  TransactionRunnerService,
+  type TransactionContext,
+} from '@api/infrastructure/database/transaction-runner.service';
+
+import { PRODUCT_TTL } from '@api/common/constants/cache.constants';
 
 import { resolveCategoryIdFromPath } from '@api/common/utils/category-path.util';
 import {
@@ -25,7 +23,7 @@ import {
 import { generateSlug } from '@api/common/utils/slug.util';
 import { getStockStatus } from '@api/common/utils/stock-status.util';
 
-import { createPaginationMeta } from '@api/common/utils/pagination-meta.util';
+import { buildPaginationMeta } from '@api/common/utils/pagination-meta.util';
 import { getPagination } from '@api/common/utils/pagination.util';
 
 import {
@@ -34,9 +32,8 @@ import {
 } from '@api/common/utils/cursor-pagination.util';
 
 import { AuditLogService } from '@api/modules/audit/services/audit-log.service';
-import { RabbitMQService } from '@api/infrastructure/messaging/rabbitmq/rabbitmq.service';
 import { DomainEvents } from '@api/infrastructure/messaging/events/domain-events.constants';
-import { LOW_STOCK } from '@api/common/constants';
+import { publishStockChange } from '../utils/stock-events.util';
 
 import { AdminCreateProductDto } from '../dto/admin-create-product.dto';
 import { AdminProductResponseDto } from '../dto/admin-product-response.dto';
@@ -80,7 +77,6 @@ export class ProductsService {
     private readonly cacheService: CacheService,
     private readonly auditLog: AuditLogService,
     private readonly categories: ProductCategoryResolverService,
-    @Optional() private readonly rabbitmq?: RabbitMQService,
   ) {}
 
   /* ==========================================================================
@@ -113,70 +109,81 @@ export class ProductsService {
     const slug = await this.resolveProductSlug(dto.name, categoryId, dto.slug);
 
     try {
-      const imageUrls = normalizeImageUrls(dto.imageUrls, dto.imageUrl);
+      const { product, freshProduct } = await this.transactions.run(
+        async (ctx) => {
+          const tx = ctx.tx;
+          const imageUrls = normalizeImageUrls(dto.imageUrls, dto.imageUrl);
 
-      const product = await this.prisma.product.create({
-        data: {
-          name: dto.name,
-          slug,
-          description: dto.description,
+          const product = await tx.product.create({
+            data: {
+              name: dto.name,
+              slug,
+              description: dto.description,
 
-          hasVariants: dto.hasVariants ?? false,
+              hasVariants: dto.hasVariants ?? false,
 
-          /*
-           * A variant product does not maintain product-level stock.
-           * Its stock is calculated from its variants.
-           */
-          stock: dto.hasVariants ? 0 : (dto.stock ?? 0),
+              /*
+               * A variant product does not maintain product-level stock.
+               * Its stock is calculated from its variants.
+               */
+              stock: dto.hasVariants ? 0 : (dto.stock ?? 0),
 
-          price: dto.price ?? 0,
+              price: dto.price ?? 0,
 
-          sku: dto.sku,
-          isActive: dto.isActive ?? true,
+              sku: dto.sku,
+              isActive: dto.isActive ?? true,
 
-          categoryId,
-          vendorId: dto.vendorId,
+              categoryId,
+              vendorId: dto.vendorId,
 
-          images:
-            imageUrls.length > 0
-              ? {
-                  create: imageUrls.map((url, index) => ({
-                    url,
-                    position: index,
-                    isPrimary: index === 0,
-                  })),
-                }
-              : undefined,
+              images:
+                imageUrls.length > 0
+                  ? {
+                      create: imageUrls.map((url, index) => ({
+                        url,
+                        position: index,
+                        isPrimary: index === 0,
+                      })),
+                    }
+                  : undefined,
+            },
+
+            include: productInclude,
+          });
+
+          if (dto.hasVariants && dto.variants && dto.variants.length > 0) {
+            await this.createInitialVariants(tx, product.id, dto.variants);
+          }
+
+          const freshProduct =
+            dto.hasVariants && dto.variants && dto.variants.length > 0
+              ? await tx.product.findUnique({
+                  where: { id: product.id },
+                  include: productInclude,
+                })
+              : product;
+
+          await this.publishProductFact(
+            ctx,
+            DomainEvents.PRODUCT_CREATED,
+            product.id,
+            product.vendor.id,
+            undefined,
+            {
+              slugs: [product.slug],
+              vendorStoreSlug: product.vendor.storeSlug,
+            },
+          );
+
+          return { product, freshProduct };
         },
-
-        include: productInclude,
-      });
-
-      if (dto.hasVariants && dto.variants && dto.variants.length > 0) {
-        await this.createInitialVariants(product.id, dto.variants);
-      }
-
-      const freshProduct =
-        dto.hasVariants && dto.variants && dto.variants.length > 0
-          ? await this.prisma.product.findUnique({
-              where: { id: product.id },
-              include: productInclude,
-            })
-          : product;
+        { name: 'product.create' },
+      );
 
       const response = toResponse(freshProduct || product);
 
-      /*
-       * Product creation invalidates:
-       * - exact product cache
-       * - public product listings
-       * - vendor store listing
-       */
-      await this.invalidateProductCaches({
-        id: product.id,
-        slugs: [product.slug],
-        vendorStoreSlug: product.vendor.storeSlug,
-      });
+      // The shared caches are cleared by the cache-invalidation consumer (product.created).
+      this.forgetCategoryLookup();
 
       auditDetails({
         entityId: product.id,
@@ -205,58 +212,74 @@ export class ProductsService {
     const slug = await this.resolveProductSlug(dto.name, categoryId, dto.slug);
 
     try {
-      const imageUrls = normalizeImageUrls(dto.imageUrls, dto.imageUrl);
+      const { product, freshProduct } = await this.transactions.run(
+        async (ctx) => {
+          const tx = ctx.tx;
+          const imageUrls = normalizeImageUrls(dto.imageUrls, dto.imageUrl);
 
-      const product = await this.prisma.product.create({
-        data: {
-          name: dto.name,
-          slug,
-          description: dto.description,
+          const product = await tx.product.create({
+            data: {
+              name: dto.name,
+              slug,
+              description: dto.description,
 
-          hasVariants: dto.hasVariants ?? false,
-          stock: dto.hasVariants ? 0 : (dto.stock ?? 0),
-          price: dto.price ?? 0,
+              hasVariants: dto.hasVariants ?? false,
+              stock: dto.hasVariants ? 0 : (dto.stock ?? 0),
+              price: dto.price ?? 0,
 
-          sku: dto.sku,
-          isActive: dto.isActive ?? true,
+              sku: dto.sku,
+              isActive: dto.isActive ?? true,
 
-          categoryId,
-          vendorId,
+              categoryId,
+              vendorId,
 
-          images:
-            imageUrls.length > 0
-              ? {
-                  create: imageUrls.map((url, index) => ({
-                    url,
-                    position: index,
-                    isPrimary: index === 0,
-                  })),
-                }
-              : undefined,
+              images:
+                imageUrls.length > 0
+                  ? {
+                      create: imageUrls.map((url, index) => ({
+                        url,
+                        position: index,
+                        isPrimary: index === 0,
+                      })),
+                    }
+                  : undefined,
+            },
+
+            include: vendorProductInclude,
+          });
+
+          if (dto.hasVariants && dto.variants && dto.variants.length > 0) {
+            await this.createInitialVariants(tx, product.id, dto.variants);
+          }
+
+          const freshProduct =
+            dto.hasVariants && dto.variants && dto.variants.length > 0
+              ? await tx.product.findUnique({
+                  where: { id: product.id },
+                  include: vendorProductInclude,
+                })
+              : product;
+
+          await this.publishProductFact(
+            ctx,
+            DomainEvents.PRODUCT_CREATED,
+            product.id,
+            vendorId,
+            { type: 'vendor', id: vendorId },
+            {
+              slugs: [product.slug],
+              vendorStoreSlug: product.vendor.storeSlug,
+            },
+          );
+
+          return { product, freshProduct };
         },
-
-        include: vendorProductInclude,
-      });
-
-      if (dto.hasVariants && dto.variants && dto.variants.length > 0) {
-        await this.createInitialVariants(product.id, dto.variants);
-      }
-
-      const freshProduct =
-        dto.hasVariants && dto.variants && dto.variants.length > 0
-          ? await this.prisma.product.findUnique({
-              where: { id: product.id },
-              include: vendorProductInclude,
-            })
-          : product;
+        { name: 'product.create' },
+      );
 
       const response = toVendorResponse(freshProduct || product);
 
-      await this.invalidateProductCaches({
-        id: product.id,
-        slugs: [product.slug],
-        vendorStoreSlug: product.vendor.storeSlug,
-      });
+      this.forgetCategoryLookup();
 
       auditDetails({
         entityId: product.id,
@@ -285,7 +308,7 @@ export class ProductsService {
     query: QueryProductDto,
   ): Promise<{
     data: VendorProductResponseDto[];
-    meta: ReturnType<typeof createPaginationMeta>;
+    meta: ReturnType<typeof buildPaginationMeta>;
   }> {
     const page = Math.max(1, query.page ?? 1);
     const limit = Math.min(Math.max(1, query.limit ?? 10), 50);
@@ -319,7 +342,7 @@ export class ProductsService {
 
     return {
       data: products.map((product) => toVendorResponse(product, categoryMap)),
-      meta: createPaginationMeta(total, page, limit),
+      meta: buildPaginationMeta(total, page, limit),
     };
   }
 
@@ -363,7 +386,7 @@ export class ProductsService {
   async findAllForAdmin(query: QueryProductDto): Promise<{
     data: AdminProductResponseDto[];
     meta:
-      | ReturnType<typeof createPaginationMeta>
+      | ReturnType<typeof buildPaginationMeta>
       | ReturnType<typeof buildCursorMeta>;
   }> {
     const page = Math.max(1, query.page ?? 1);
@@ -449,7 +472,7 @@ export class ProductsService {
 
     return {
       data: products.map((product) => toAdminResponse(product, categoryMap)),
-      meta: createPaginationMeta(total, page, limit),
+      meta: buildPaginationMeta(total, page, limit),
     };
   }
 
@@ -580,7 +603,8 @@ export class ProductsService {
 
     try {
       const result = await this.transactions.run(
-        async ({ tx }) => {
+        async (ctx) => {
+          const tx = ctx.tx;
           /*
            * Fetch only fields required for validation.
            */
@@ -594,6 +618,7 @@ export class ProductsService {
               slug: true,
               stock: true,
               hasVariants: true,
+              lowStockThreshold: true,
               vendor: {
                 select: {
                   storeSlug: true,
@@ -709,6 +734,22 @@ export class ProductsService {
             },
           });
 
+          /*
+           * The facts are written with the change, so a failed publish rolls the adjustment back
+           * instead of losing the alert: stock.adjusted, plus low stock, out of stock or
+           * restocked as the single low-stock rule decides.
+           */
+          await publishStockChange(ctx, {
+            productId: id,
+            oldStock,
+            newStock: updated.stock,
+            lowStockThreshold: product.lowStockThreshold,
+            reason: description ?? 'manual',
+            actor: userId ? { type: 'user', id: userId } : undefined,
+            slug: updated.slug,
+            vendorStoreSlug: product.vendor?.storeSlug,
+          });
+
           return {
             product,
             updated,
@@ -719,7 +760,7 @@ export class ProductsService {
         { name: 'product.update-stock' },
       );
 
-      const { updated, oldStock, product, replayed } = result;
+      const { updated, oldStock, replayed } = result;
 
       const { inStock, stockStatus } = getStockStatus(updated.stock, true);
 
@@ -741,17 +782,8 @@ export class ProductsService {
         return response;
       }
 
-      /*
-       * Cache invalidation happens AFTER the transaction has committed.
-       *
-       * This prevents invalidating caches for a DB operation that later rolls
-       * back.
-       */
-      await this.invalidateProductCaches({
-        id: updated.id,
-        slugs: [updated.slug],
-        vendorStoreSlug: product.vendor?.storeSlug,
-      });
+      // The shared caches are cleared by the cache-invalidation consumer, after commit, from the stock facts.
+      this.forgetCategoryLookup();
 
       auditDetails({
         entityId: id,
@@ -761,23 +793,6 @@ export class ProductsService {
           adjustment: quantity,
         },
       });
-
-      if (this.rabbitmq) {
-        const newStock = updated.stock;
-        if (newStock > 0 && newStock < LOW_STOCK.THRESHOLD) {
-          void this.rabbitmq
-            .publish(DomainEvents.PRODUCT_LOW_STOCK_DETECTED, {
-              productId: id,
-              currentStock: newStock,
-            })
-            .catch(() => undefined);
-        }
-        if (oldStock === 0 && newStock > 0) {
-          void this.rabbitmq
-            .publish(DomainEvents.PRODUCT_RESTOCKED, { productId: id })
-            .catch(() => undefined);
-        }
-      }
 
       return response;
     } catch (error) {
@@ -875,6 +890,7 @@ export class ProductsService {
      * ---------------------------------------------------------------------- */
 
     let nextSlug: string | undefined;
+    let replaceImages = false;
 
     /*
      * Explicit slug supplied.
@@ -911,13 +927,8 @@ export class ProductsService {
     if (imageUrls !== undefined) {
       const normalizedImages = normalizeImageUrls(imageUrls, imageUrl);
 
-      // Remove existing non-variant images so the new order/selection applies
-      await this.prisma.productImage.deleteMany({
-        where: {
-          productId: id,
-          variantId: null,
-        },
-      });
+      // Existing non-variant images are removed (in the update transaction) so the new order/selection applies.
+      replaceImages = true;
 
       if (normalizedImages.length > 0) {
         data.images = {
@@ -948,29 +959,101 @@ export class ProductsService {
     }
 
     try {
-      const updated = await this.prisma.product.update({
-        where: {
-          id,
+      const priceChanged =
+        dto.price !== undefined &&
+        !new Prisma.Decimal(dto.price).equals(existing.price);
+
+      const updated = await this.transactions.run(
+        async (ctx) => {
+          const tx = ctx.tx;
+          if (replaceImages) {
+            const removed = await tx.productImage.findMany({
+              where: { productId: id, variantId: null },
+              select: { id: true },
+            });
+            await tx.productImage.deleteMany({
+              where: { productId: id, variantId: null },
+            });
+            for (const image of removed) {
+              await ctx.publish({
+                type: DomainEvents.IMAGE_DELETED,
+                aggregate: { type: 'image', id: image.id },
+                actor: { type: 'system' },
+                payload: { imageId: image.id, productId: id },
+              });
+            }
+          }
+          const row = await tx.product.update({
+            where: {
+              id,
+            },
+            data,
+            include: productInclude,
+          });
+
+          const vendorId = row.vendor.id;
+          // Both the old and the new slug when it changed: each had a cached page.
+          const cacheHints = {
+            slugs:
+              row.slug !== existing.slug
+                ? [existing.slug, row.slug]
+                : [row.slug],
+            vendorStoreSlug: row.vendor.storeSlug,
+          };
+          await this.publishProductFact(
+            ctx,
+            DomainEvents.PRODUCT_UPDATED,
+            id,
+            vendorId,
+            undefined,
+            cacheHints,
+          );
+          if (
+            dto.isActive !== undefined &&
+            dto.isActive !== existing.isActive
+          ) {
+            await this.publishProductFact(
+              ctx,
+              dto.isActive
+                ? DomainEvents.PRODUCT_PUBLISHED
+                : DomainEvents.PRODUCT_UNPUBLISHED,
+              id,
+              vendorId,
+              undefined,
+              cacheHints,
+            );
+          }
+          if (priceChanged) {
+            await ctx.publish({
+              type: DomainEvents.PRODUCT_PRICE_CHANGED,
+              aggregate: { type: 'product', id },
+              actor: { type: 'system' },
+              payload: {
+                productId: id,
+                oldPrice: existing.price.toString(),
+                newPrice: new Prisma.Decimal(dto.price as number).toString(),
+              },
+            });
+          }
+          if (row.stock !== existing.stock) {
+            await publishStockChange(ctx, {
+              productId: id,
+              oldStock: existing.stock,
+              newStock: row.stock,
+              lowStockThreshold: row.lowStockThreshold,
+              reason: 'product update',
+              slug: row.slug,
+              vendorStoreSlug: row.vendor.storeSlug,
+            });
+          }
+          return row;
         },
-        data,
-        include: productInclude,
-      });
+        { name: 'product.update' },
+      );
 
       const response = toAdminResponse(updated);
 
-      /*
-       * Invalidate BOTH old and new slug caches when the slug changes.
-       */
-      const slugsToInvalidate =
-        updated.slug !== existing.slug
-          ? [existing.slug, updated.slug]
-          : [updated.slug];
-
-      await this.invalidateProductCaches({
-        id: updated.id,
-        slugs: slugsToInvalidate,
-        vendorStoreSlug: updated.vendor.storeSlug,
-      });
+      this.forgetCategoryLookup();
 
       auditDetails({
         entityId: id,
@@ -978,20 +1061,6 @@ export class ProductsService {
           changes: JSON.parse(JSON.stringify(dto)) as Prisma.InputJsonValue,
         },
       });
-
-      if (
-        this.rabbitmq &&
-        dto.price !== undefined &&
-        !new Prisma.Decimal(dto.price).equals(existing.price)
-      ) {
-        void this.rabbitmq
-          .publish(DomainEvents.PRODUCT_PRICE_CHANGED, {
-            productId: id,
-            oldPrice: existing.price.toString(),
-            newPrice: new Prisma.Decimal(dto.price).toString(),
-          })
-          .catch(() => undefined);
-      }
 
       return response;
     } catch (error) {
@@ -1018,6 +1087,7 @@ export class ProductsService {
         sku: true,
         slug: true,
         isActive: true,
+        vendorId: true,
         vendor: {
           select: {
             storeSlug: true,
@@ -1035,23 +1105,36 @@ export class ProductsService {
      * if already inactive, no unnecessary DB update occurs.
      */
     if (product.isActive) {
-      await this.prisma.product.updateMany({
-        where: {
-          id,
-          isDeleted: false,
-          isActive: true,
+      await this.transactions.run(
+        async (ctx) => {
+          const changed = await ctx.tx.product.updateMany({
+            where: {
+              id,
+              isDeleted: false,
+              isActive: true,
+            },
+            data: {
+              isActive: false,
+            },
+          });
+          if (changed.count === 0) return;
+          await this.publishProductFact(
+            ctx,
+            DomainEvents.PRODUCT_UNPUBLISHED,
+            id,
+            product.vendorId,
+            undefined,
+            {
+              slugs: [product.slug],
+              vendorStoreSlug: product.vendor?.storeSlug,
+            },
+          );
         },
-        data: {
-          isActive: false,
-        },
-      });
+        { name: 'product.deactivate', preset: 'short' },
+      );
     }
 
-    await this.invalidateProductCaches({
-      id: product.id,
-      slugs: [product.slug],
-      vendorStoreSlug: product.vendor?.storeSlug,
-    });
+    this.forgetCategoryLookup();
 
     auditDetails({
       entityId: id,
@@ -1091,31 +1174,42 @@ export class ProductsService {
       );
     }
 
-    const updated = await this.prisma.product.update({
-      where: {
-        id,
-      },
-      data: {
-        isActive: true,
-      },
-      select: {
-        id: true,
-        slug: true,
-        isActive: true,
-        updatedAt: true,
-        vendor: {
-          select: {
-            storeSlug: true,
+    const updated = await this.transactions.run(
+      async (ctx) => {
+        const row = await ctx.tx.product.update({
+          where: {
+            id,
           },
-        },
+          data: {
+            isActive: true,
+          },
+          select: {
+            id: true,
+            slug: true,
+            isActive: true,
+            updatedAt: true,
+            vendorId: true,
+            vendor: {
+              select: {
+                storeSlug: true,
+              },
+            },
+          },
+        });
+        await this.publishProductFact(
+          ctx,
+          DomainEvents.PRODUCT_PUBLISHED,
+          id,
+          row.vendorId,
+          undefined,
+          { slugs: [row.slug], vendorStoreSlug: row.vendor?.storeSlug },
+        );
+        return row;
       },
-    });
+      { name: 'product.reactivate', preset: 'short' },
+    );
 
-    await this.invalidateProductCaches({
-      id: updated.id,
-      slugs: [updated.slug],
-      vendorStoreSlug: updated.vendor?.storeSlug,
-    });
+    this.forgetCategoryLookup();
 
     auditDetails({
       entityId: id,
@@ -1145,6 +1239,7 @@ export class ProductsService {
         name: true,
         sku: true,
         slug: true,
+        vendorId: true,
       },
     });
 
@@ -1161,11 +1256,24 @@ export class ProductsService {
     }
 
     try {
-      await this.prisma.product.delete({
-        where: {
-          id,
+      await this.transactions.run(
+        async (ctx) => {
+          await ctx.tx.product.delete({
+            where: {
+              id,
+            },
+          });
+          await this.publishProductFact(
+            ctx,
+            DomainEvents.PRODUCT_DELETED,
+            id,
+            product.vendorId,
+            undefined,
+            { slugs: [product.slug] },
+          );
         },
-      });
+        { name: 'product.delete', preset: 'short' },
+      );
     } catch (error) {
       mapDeleteBlockedByHistory(
         error,
@@ -1173,10 +1281,7 @@ export class ProductsService {
       );
     }
 
-    await this.invalidateProductCaches({
-      id: product.id,
-      slugs: [product.slug],
-    });
+    this.forgetCategoryLookup();
 
     auditDetails({
       entityId: id,
@@ -1217,26 +1322,39 @@ export class ProductsService {
     );
 
     try {
-      const updated = await this.prisma.product.update({
-        where: {
-          id,
+      const updated = await this.transactions.run(
+        async (ctx) => {
+          const row = await ctx.tx.product.update({
+            where: {
+              id,
+            },
+            data: {
+              slug,
+              isDeleted: false,
+              isActive: true,
+              deletedAt: null,
+            },
+            include: productInclude,
+          });
+          await this.publishProductFact(
+            ctx,
+            DomainEvents.PRODUCT_PUBLISHED,
+            id,
+            row.vendor.id,
+            userId ? { type: 'admin', id: userId } : undefined,
+            {
+              slugs: [existing.slug, row.slug],
+              vendorStoreSlug: row.vendor.storeSlug,
+            },
+          );
+          return row;
         },
-        data: {
-          slug,
-          isDeleted: false,
-          isActive: true,
-          deletedAt: null,
-        },
-        include: productInclude,
-      });
+        { name: 'product.restore', preset: 'short' },
+      );
 
       const response = toResponse(updated);
 
-      await this.invalidateProductCaches({
-        id: updated.id,
-        slugs: [existing.slug, updated.slug],
-        vendorStoreSlug: updated.vendor.storeSlug,
-      });
+      this.forgetCategoryLookup();
 
       await this.auditLog.log({
         action: 'RESTORE_PRODUCT',
@@ -1323,7 +1441,7 @@ export class ProductsService {
   async findAll(query: QueryProductDto): Promise<{
     data: AdminProductResponseDto[];
     meta:
-      | ReturnType<typeof createPaginationMeta>
+      | ReturnType<typeof buildPaginationMeta>
       | ReturnType<typeof buildCursorMeta>;
   }> {
     return this.findAllForAdmin(query);
@@ -1337,7 +1455,7 @@ export class ProductsService {
     query: QueryProductDto,
   ): Promise<{
     data: VendorProductResponseDto[];
-    meta: ReturnType<typeof createPaginationMeta>;
+    meta: ReturnType<typeof buildPaginationMeta>;
   }> {
     return this.findAllForVendor(vendorId, query);
   }
@@ -1350,9 +1468,12 @@ export class ProductsService {
    * Creates initial variants for a product during creation.
    */
   private async createInitialVariants(
+    tx: Prisma.TransactionClient,
     productId: string,
     variants: CreateVariantDto[],
   ): Promise<void> {
+    // A failed statement would abort the whole transaction, so duplicates are skipped up front.
+    const seenKeys = new Set<string>();
     for (const variant of variants) {
       const names = new Set<string>();
       const normalized = (variant.options || [])
@@ -1374,22 +1495,54 @@ export class ProductsService {
         .map((opt) => `${opt.name}:${opt.value}`)
         .join('|');
 
-      try {
-        await this.prisma.productVariant.create({
-          data: {
-            productId,
-            options: normalized,
-            optionsKey,
-            stock: Math.max(0, Number(variant.stock) || 0),
-            images: Array.isArray(variant.images)
-              ? variant.images.filter(Boolean)
-              : [],
-          },
-        });
-      } catch {
-        // Skip duplicate variant option keys gracefully
-      }
+      // Skip duplicate variant option keys gracefully.
+      if (seenKeys.has(optionsKey)) continue;
+      seenKeys.add(optionsKey);
+
+      await tx.productVariant.create({
+        data: {
+          productId,
+          options: normalized,
+          optionsKey,
+          stock: Math.max(0, Number(variant.stock) || 0),
+          images: Array.isArray(variant.images)
+            ? variant.images.filter(Boolean)
+            : [],
+        },
+      });
     }
+  }
+
+  /** Publishes a product lifecycle fact in the caller's transaction. */
+  private publishProductFact(
+    ctx: TransactionContext,
+    type:
+      | typeof DomainEvents.PRODUCT_CREATED
+      | typeof DomainEvents.PRODUCT_UPDATED
+      | typeof DomainEvents.PRODUCT_PUBLISHED
+      | typeof DomainEvents.PRODUCT_UNPUBLISHED
+      | typeof DomainEvents.PRODUCT_DELETED,
+    productId: string,
+    vendorId?: string,
+    actor: { type: 'user' | 'vendor' | 'admin' | 'system'; id?: string } = {
+      type: 'system',
+    },
+    hints: { slugs?: string[]; vendorStoreSlug?: string } = {},
+  ): Promise<void> {
+    return ctx.publish({
+      type,
+      aggregate: { type: 'product', id: productId },
+      actor,
+      payload: {
+        productId,
+        ...(vendorId ? { vendorId } : {}),
+        // Which cached pages the cache-invalidation consumer must drop.
+        ...(hints.slugs?.length ? { slugs: hints.slugs } : {}),
+        ...(hints.vendorStoreSlug
+          ? { vendorStoreSlug: hints.vendorStoreSlug }
+          : {}),
+      },
+    });
   }
 
   /**
@@ -1673,62 +1826,12 @@ export class ProductsService {
    * ======================================================================== */
 
   /**
-   * Centralized product cache invalidation.
-   *
-   * Exact keys handle product detail pages.
-   * Pattern keys handle product listing caches.
+   * The shared (Redis) cache entries for products, their lists, categories and the store pages are
+   * cleared by the cache-invalidation consumer when the product facts committed with the change
+   * arrive. What it cannot reach is this process's own in-memory category lookup, so that is still
+   * dropped here.
    */
-  private async invalidateProductCaches(params: {
-    slugs?: string[];
-    id?: string;
-    vendorStoreSlug?: string;
-  }): Promise<void> {
-    const exactKeys = (params.slugs ?? [])
-      .filter(Boolean)
-      .flatMap((slug) => [PRODUCT_BY_SLUG(slug), `product:slug:${slug}`]);
-
-    if (params.id) {
-      exactKeys.push(`product:id:${params.id}`);
-    }
-
+  private forgetCategoryLookup(): void {
     this.categories.invalidateLookup();
-
-    const operations = [
-      ...exactKeys.map((key) => this.cacheService.del(key)),
-
-      /*
-       * Both page and cursor public listing caches are invalidated here.
-       */
-      this.cacheService.delByPattern('product:list:public:*'),
-
-      /*
-       * Trending showcase cache.
-       */
-      this.cacheService.delByPattern('products:trending:*'),
-
-      /*
-       * Legacy cache namespace retained for compatibility.
-       */
-      this.cacheService.delByPattern('products:public:*'),
-
-      /*
-       * Invalidate category trees and listings so product counts remain accurate.
-       */
-      this.cacheService.delByPattern('category:*'),
-      this.cacheService.delByPattern('categories:*'),
-    ];
-
-    if (params.vendorStoreSlug) {
-      operations.push(
-        this.cacheService.delByPattern(
-          VENDOR_STORE_PRODUCTS(params.vendorStoreSlug),
-        ),
-      );
-    }
-
-    /*
-     * All invalidations are independent, so execute them concurrently.
-     */
-    await Promise.all(operations);
   }
 }

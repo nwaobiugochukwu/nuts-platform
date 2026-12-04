@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { Logger } from '@nestjs/common';
 import type Redis from 'ioredis';
 
 /**
@@ -41,6 +42,11 @@ export async function runWithCronLock(
     await job();
     return true;
   } finally {
-    await redis.eval(RELEASE_SCRIPT, 1, key, token).catch(() => undefined);
+    // A failed release is not fatal: the lock expires on its own TTL. Say so rather than hide it.
+    await redis.eval(RELEASE_SCRIPT, 1, key, token).catch((err: unknown) => {
+      new Logger('CronLock').warn(
+        `Could not release lock ${key}; it will expire on its own: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    });
   }
 }

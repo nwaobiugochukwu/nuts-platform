@@ -3,8 +3,7 @@ import { EmailConsumer } from '../consumers/email.consumer';
 import {
   fakeProcessed,
   fakeRabbit,
-  withRole,
-} from '../../../infrastructure/messaging/rabbitmq/consumer-harness-spec';
+} from '../../../infrastructure/messaging/rabbitmq/tests/consumer-harness-spec';
 
 describe('EmailConsumer', () => {
   let harness: ReturnType<typeof fakeRabbit>;
@@ -31,11 +30,17 @@ describe('EmailConsumer', () => {
       .mockImplementation(() => undefined);
   });
 
-  async function handle(payload: unknown, messageId?: string) {
+  async function handle(
+    payload: unknown,
+    messageId?: string,
+    signal?: AbortSignal,
+  ) {
     await consumer.onModuleInit();
-    return harness.handlerFor(RABBITMQ_QUEUES.EMAILS)(payload, {
-      properties: { messageId },
-    });
+    return harness.handlerFor(RABBITMQ_QUEUES.EMAILS)(
+      payload,
+      { properties: { messageId } },
+      signal,
+    );
   }
 
   it('consumes the emails queue', async () => {
@@ -55,6 +60,20 @@ describe('EmailConsumer', () => {
       html: '<p>x</p>',
       text: 'x',
     });
+  });
+
+  it('hands the handler’s abort signal to the send so a timed-out handler stops its request', async () => {
+    const controller = new AbortController();
+
+    await handle(
+      { to: 'a@b.com', subject: 'Hi', html: 'x' },
+      'm1',
+      controller.signal,
+    );
+
+    expect(emailService.sendEmail).toHaveBeenCalledWith(
+      expect.objectContaining({ signal: controller.signal }),
+    );
   });
 
   it.each([
@@ -97,20 +116,4 @@ describe('EmailConsumer', () => {
       'provider down',
     );
   });
-
-  it.each(['api', 'scheduler'])(
-    'does not consume in the %s program',
-    async (role) => {
-      await withRole(role, () => consumer.onModuleInit());
-      expect(harness.consume).not.toHaveBeenCalled();
-    },
-  );
-
-  it.each(['queue-worker', 'all', undefined])(
-    'consumes in the %s program',
-    async (role) => {
-      await withRole(role, () => consumer.onModuleInit());
-      expect(harness.consume).toHaveBeenCalledTimes(1);
-    },
-  );
 });

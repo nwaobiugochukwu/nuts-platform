@@ -6,7 +6,7 @@ import { PrismaService } from '@api/infrastructure/database/prisma.service';
 import { DiscountCodeService } from '@api/modules/discounts/services/discount-code.service';
 import { UsersService } from '@api/modules/users/services/users.service';
 import { CartService } from '../services/cart.service';
-import { FakeTransactionRunner } from '@api/infrastructure/database/fake-transaction-runner-spec';
+import { FakeTransactionRunner } from '@api/infrastructure/database/tests/fake-transaction-runner-spec';
 import type { TransactionRunnerService } from '@api/infrastructure/database/transaction-runner.service';
 
 describe('CartService', () => {
@@ -229,6 +229,71 @@ describe('CartService', () => {
       await expect(
         service.previewDiscount('u-1', 'VENDOR_DEAL'),
       ).rejects.toThrow(BadRequestException);
+    });
+  });
+
+  describe('clearCart events', () => {
+    const build = () => {
+      const runner = new FakeTransactionRunner(mockPrisma);
+      const svc = new CartService(
+        mockPrisma,
+        mockUsersService,
+        mockDiscountService,
+        mockCacheService,
+        runner as unknown as TransactionRunnerService,
+      );
+      mockPrisma.cart.findFirst.mockResolvedValue({
+        id: 'c-1',
+        userId: 'u-1',
+        checkedOut: false,
+        cartItems: [],
+      });
+      return { runner, svc };
+    };
+
+    it('publishes cart.cleared in the clearing transaction when lines were removed', async () => {
+      const { runner, svc } = build();
+      mockPrisma.cartItem.findMany.mockResolvedValue([
+        {
+          cartId: 'c-1',
+          productId: 'p-1',
+          variantId: null,
+          quantity: 2,
+          product: { vendorId: 'v-1', categoryId: 'cat-1' },
+        },
+      ]);
+      mockPrisma.cartItem.deleteMany.mockResolvedValue({ count: 1 });
+
+      await svc.clearCart('u-1');
+
+      expect(runner.runs).toContain('cart.clear');
+      expect(runner.published).toEqual([
+        {
+          type: 'cart.cleared',
+          aggregate: { type: 'cart', id: 'c-1' },
+          payload: { cartId: 'c-1', userId: 'u-1', itemCount: 1 },
+        },
+      ]);
+    });
+
+    it('publishes nothing when the cart was already empty', async () => {
+      const { runner, svc } = build();
+      mockPrisma.cartItem.findMany.mockResolvedValue([]);
+      mockPrisma.cartItem.deleteMany.mockResolvedValue({ count: 0 });
+
+      await svc.clearCart('u-1');
+
+      expect(runner.published).toEqual([]);
+    });
+
+    it('publishes nothing when the delete fails (rollback)', async () => {
+      const { runner, svc } = build();
+      runner.discardOnRollback = true;
+      mockPrisma.cartItem.findMany.mockResolvedValue([]);
+      mockPrisma.cartItem.deleteMany.mockRejectedValue(new Error('db down'));
+
+      await expect(svc.clearCart('u-1')).rejects.toThrow('db down');
+      expect(runner.published).toEqual([]);
     });
   });
 

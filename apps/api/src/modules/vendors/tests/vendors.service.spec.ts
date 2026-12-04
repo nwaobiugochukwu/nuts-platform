@@ -6,12 +6,14 @@ import {
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import * as bcrypt from 'bcrypt';
+import { FakeTransactionRunner } from '@api/infrastructure/database/tests/fake-transaction-runner-spec';
 import { VendorsService } from '../services/vendors.service';
 
 describe('VendorsService', () => {
   let service: VendorsService;
   let mockPrisma: any;
   let mockCache: any;
+  let transactions: FakeTransactionRunner;
 
   const baseVendorRecord = {
     id: 'vendor-1',
@@ -66,7 +68,8 @@ describe('VendorsService', () => {
       ),
     };
 
-    service = new VendorsService(mockPrisma, mockCache);
+    transactions = new FakeTransactionRunner(mockPrisma);
+    service = new VendorsService(mockPrisma, mockCache, transactions as never);
   });
 
   // ===========================================================================
@@ -112,7 +115,7 @@ describe('VendorsService', () => {
       ).rejects.toThrow(ConflictException);
     });
 
-    it('invalidates both old and new store slug cache keys when store name changes', async () => {
+    it('leaves the old and new store cache keys to the consumer: it publishes both slugs and clears nothing itself', async () => {
       const updatedVendor = {
         ...baseVendorRecord,
         storeName: 'New Store',
@@ -123,12 +126,54 @@ describe('VendorsService', () => {
 
       await service.updateProfile('vendor-1', { storeName: 'New Store' });
 
-      expect(mockCache.del).toHaveBeenCalledWith(
-        expect.stringContaining('nuts-store'),
-      );
-      expect(mockCache.del).toHaveBeenCalledWith(
-        expect.stringContaining('new-store'),
-      );
+      expect(mockCache.del).not.toHaveBeenCalled();
+      expect(transactions.published).toEqual([
+        expect.objectContaining({
+          type: 'vendor.profile_updated',
+          payload: expect.objectContaining({
+            storeSlug: 'new-store',
+            previousStoreSlug: 'nuts-store',
+          }),
+        }),
+      ]);
+    });
+
+    it('publishes vendor.profile_updated with the changed field names (never values) and the old slug', async () => {
+      mockPrisma.vendor.findUnique.mockResolvedValue(baseVendorRecord);
+      mockPrisma.vendor.update.mockResolvedValue({
+        ...baseVendorRecord,
+        storeName: 'New Store',
+        storeSlug: 'new-store',
+      });
+
+      await service.updateProfile('vendor-1', {
+        storeName: 'New Store',
+        phone: '+2340000',
+      });
+
+      expect(transactions.published).toEqual([
+        expect.objectContaining({
+          type: 'vendor.profile_updated',
+          aggregate: { type: 'vendor', id: 'vendor-1' },
+          payload: {
+            vendorId: 'vendor-1',
+            fields: ['phone', 'storeName', 'storeSlug'],
+            storeSlug: 'new-store',
+            previousStoreSlug: 'nuts-store',
+          },
+        }),
+      ]);
+    });
+
+    it('publishes nothing when the update fails', async () => {
+      transactions.discardOnRollback = true;
+      mockPrisma.vendor.findUnique.mockResolvedValue(baseVendorRecord);
+      mockPrisma.vendor.update.mockRejectedValue(new Error('db down'));
+
+      await expect(
+        service.updateProfile('vendor-1', { phone: '+2340000' }),
+      ).rejects.toThrow('db down');
+      expect(transactions.published).toEqual([]);
     });
   });
 
@@ -158,7 +203,17 @@ describe('VendorsService', () => {
           }),
         }),
       );
-      expect(mockCache.del).toHaveBeenCalled();
+      expect(mockCache.del).not.toHaveBeenCalled();
+      expect(transactions.published).toEqual([
+        expect.objectContaining({
+          type: 'vendor.deactivated',
+          payload: {
+            vendorId: 'vendor-1',
+            by: 'VENDOR',
+            storeSlug: baseVendorRecord.storeSlug,
+          },
+        }),
+      ]);
     });
   });
 
@@ -187,6 +242,16 @@ describe('VendorsService', () => {
       });
 
       expect(res.isActive).toBe(true);
+      expect(transactions.published).toEqual([
+        expect.objectContaining({
+          type: 'vendor.reactivated',
+          payload: {
+            vendorId: 'vendor-1',
+            by: 'VENDOR',
+            storeSlug: baseVendorRecord.storeSlug,
+          },
+        }),
+      ]);
       expect(mockPrisma.vendor.update).toHaveBeenCalledWith(
         expect.objectContaining({
           where: { id: 'vendor-1' },
@@ -222,7 +287,7 @@ describe('VendorsService', () => {
   // DELETE PROFILE
   // ===========================================================================
   describe('deleteProfile()', () => {
-    it('deletes vendor and invalidates store caches', async () => {
+    it('deletes the vendor and publishes vendor.deleted with the store slug (the consumer clears the store caches)', async () => {
       mockPrisma.vendor.delete.mockResolvedValue({
         id: 'vendor-1',
         email: 'shop@nuts.dev',
@@ -236,7 +301,13 @@ describe('VendorsService', () => {
         where: { id: 'vendor-1' },
         select: expect.any(Object),
       });
-      expect(mockCache.del).toHaveBeenCalled();
+      expect(mockCache.del).not.toHaveBeenCalled();
+      expect(transactions.published).toEqual([
+        expect.objectContaining({
+          type: 'vendor.deleted',
+          payload: { vendorId: 'vendor-1', storeSlug: 'nuts-store' },
+        }),
+      ]);
     });
 
     it('throws NotFoundException if vendor does not exist', async () => {
@@ -249,6 +320,7 @@ describe('VendorsService', () => {
       await expect(service.deleteProfile('non-existent')).rejects.toThrow(
         NotFoundException,
       );
+      expect(transactions.published).toEqual([]);
     });
 
     it('refuses to delete a store that has order lines', async () => {

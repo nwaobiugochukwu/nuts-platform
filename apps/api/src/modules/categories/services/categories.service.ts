@@ -2,13 +2,16 @@
   BadRequestException,
   ConflictException,
   Injectable,
-  Logger,
   NotFoundException,
 } from '@nestjs/common';
 import { Category, CategoryStatus, Prisma } from '@prisma/client';
 import { CacheService } from '@api/infrastructure/cache/cache.service';
 import { PrismaService } from '@api/infrastructure/database/prisma.service';
-import { TransactionRunnerService } from '@api/infrastructure/database/transaction-runner.service';
+import {
+  TransactionRunnerService,
+  type TransactionContext,
+} from '@api/infrastructure/database/transaction-runner.service';
+import { DomainEvents } from '@api/infrastructure/messaging/events/domain-events.constants';
 import {
   CATEGORY_BY_PATH,
   CATEGORY_BY_SLUG,
@@ -28,8 +31,6 @@ import { auditDetails } from '@api/modules/audit/utils/audit-details.util';
 
 @Injectable()
 export class CategoriesService {
-  private readonly logger = new Logger(CategoriesService.name);
-
   constructor(
     private readonly prisma: PrismaService,
     private readonly transactions: TransactionRunnerService,
@@ -194,19 +195,30 @@ export class CategoriesService {
     const isActive = status === CategoryStatus.ACTIVE;
 
     try {
-      const category = await this.prisma.category.create({
-        data: {
-          name: dto.name.trim(),
-          slug,
-          description: dto.description?.trim() || null,
-          imageUrl: dto.imageUrl?.trim() || null,
-          parentId,
-          sortOrder: dto.sortOrder ?? 0,
-          status,
-          isActive,
-          path,
+      const category = await this.transactions.run(
+        async (ctx) => {
+          const row = await ctx.tx.category.create({
+            data: {
+              name: dto.name.trim(),
+              slug,
+              description: dto.description?.trim() || null,
+              imageUrl: dto.imageUrl?.trim() || null,
+              parentId,
+              sortOrder: dto.sortOrder ?? 0,
+              status,
+              isActive,
+              path,
+            },
+          });
+          await this.publishCategoryFact(
+            ctx,
+            DomainEvents.CATEGORY_CREATED,
+            row.id,
+          );
+          return row;
         },
-      });
+        { name: 'category.create', preset: 'short' },
+      );
 
       auditDetails({
         entityId: category.id,
@@ -218,8 +230,6 @@ export class CategoriesService {
           path: category.path,
         },
       });
-
-      await this.invalidateCache();
       return this.toCategoryResponse(category);
     } catch (error) {
       mapPrismaError(error);
@@ -282,7 +292,8 @@ export class CategoriesService {
     const newIsActive = newStatus === CategoryStatus.ACTIVE;
 
     const updated = await this.transactions.run(
-      async ({ tx }) => {
+      async (ctx) => {
+        const tx = ctx.tx;
         const cat = await tx.category.update({
           where: { id },
           data: {
@@ -309,6 +320,11 @@ export class CategoriesService {
           await this.updateDescendantPathsInTx(tx, cat.id, newPath);
         }
 
+        await this.publishCategoryFact(
+          ctx,
+          DomainEvents.CATEGORY_CHANGED,
+          cat.id,
+        );
         return cat;
       },
       { name: 'category.update' },
@@ -333,8 +349,6 @@ export class CategoriesService {
         },
       },
     });
-
-    await this.invalidateCache();
     return this.toCategoryResponse(updated);
   }
 
@@ -371,12 +385,17 @@ export class CategoriesService {
     }
 
     await this.transactions.run(
-      async ({ tx }) => {
+      async (ctx) => {
         for (const [index, id] of categoryIds.entries()) {
-          await tx.category.update({
+          await ctx.tx.category.update({
             where: { id },
             data: { sortOrder: index },
           });
+          await this.publishCategoryFact(
+            ctx,
+            DomainEvents.CATEGORY_CHANGED,
+            id,
+          );
         }
       },
       { name: 'category.reorder-children' },
@@ -385,8 +404,6 @@ export class CategoriesService {
     auditDetails({
       payload: { parentId, order: categoryIds },
     });
-
-    await this.invalidateCache();
     return this.getChildren(parentId, true);
   }
 
@@ -402,14 +419,23 @@ export class CategoriesService {
     const descendantIds = await this.getDescendantIds(category.id);
     const allAffectedIds = [category.id, ...descendantIds];
 
-    // One statement: atomic by itself.
-    await this.prisma.category.updateMany({
-      where: { id: { in: allAffectedIds } },
-      data: {
-        status: targetStatus,
-        isActive,
+    await this.transactions.run(
+      async (ctx) => {
+        await ctx.tx.category.updateMany({
+          where: { id: { in: allAffectedIds } },
+          data: {
+            status: targetStatus,
+            isActive,
+          },
+        });
+        await this.publishCategoryFact(
+          ctx,
+          DomainEvents.CATEGORY_CHANGED,
+          category.id,
+        );
       },
-    });
+      { name: 'category.set-active', preset: 'short' },
+    );
 
     auditDetails({
       entityId: category.id,
@@ -419,8 +445,6 @@ export class CategoriesService {
         cascadedToCount: descendantIds.length,
       },
     });
-
-    await this.invalidateCache();
   }
 
   /**
@@ -432,14 +456,23 @@ export class CategoriesService {
     const descendantIds = await this.getDescendantIds(category.id);
     const allAffectedIds = Array.from(new Set([category.id, ...descendantIds]));
 
-    // One statement: atomic by itself.
-    await this.prisma.category.updateMany({
-      where: { id: { in: allAffectedIds } },
-      data: {
-        status: CategoryStatus.ARCHIVED,
-        isActive: false,
+    await this.transactions.run(
+      async (ctx) => {
+        await ctx.tx.category.updateMany({
+          where: { id: { in: allAffectedIds } },
+          data: {
+            status: CategoryStatus.ARCHIVED,
+            isActive: false,
+          },
+        });
+        await this.publishCategoryFact(
+          ctx,
+          DomainEvents.CATEGORY_CHANGED,
+          category.id,
+        );
       },
-    });
+      { name: 'category.archive', preset: 'short' },
+    );
 
     auditDetails({
       entityId: category.id,
@@ -449,8 +482,6 @@ export class CategoriesService {
         cascadedToCount: descendantIds.length,
       },
     });
-
-    await this.invalidateCache();
     const updated = await this.prisma.category.findUniqueOrThrow({
       where: { id: category.id },
     });
@@ -474,13 +505,24 @@ export class CategoriesService {
       }
     }
 
-    const updated = await this.prisma.category.update({
-      where: { id: category.id },
-      data: {
-        status: CategoryStatus.ACTIVE,
-        isActive: true,
+    const updated = await this.transactions.run(
+      async (ctx) => {
+        const row = await ctx.tx.category.update({
+          where: { id: category.id },
+          data: {
+            status: CategoryStatus.ACTIVE,
+            isActive: true,
+          },
+        });
+        await this.publishCategoryFact(
+          ctx,
+          DomainEvents.CATEGORY_CHANGED,
+          category.id,
+        );
+        return row;
       },
-    });
+      { name: 'category.restore', preset: 'short' },
+    );
 
     auditDetails({
       entityId: category.id,
@@ -489,8 +531,6 @@ export class CategoriesService {
         slug: category.slug,
       },
     });
-
-    await this.invalidateCache();
     return this.toCategoryResponse(updated);
   }
 
@@ -520,7 +560,17 @@ export class CategoriesService {
       );
     }
 
-    await this.prisma.category.delete({ where: { id: category.id } });
+    await this.transactions.run(
+      async (ctx) => {
+        await ctx.tx.category.delete({ where: { id: category.id } });
+        await this.publishCategoryFact(
+          ctx,
+          DomainEvents.CATEGORY_DELETED,
+          category.id,
+        );
+      },
+      { name: 'category.delete', preset: 'short' },
+    );
 
     auditDetails({
       entityId: category.id,
@@ -529,8 +579,6 @@ export class CategoriesService {
         deletedSlug: category.slug,
       },
     });
-
-    await this.invalidateCache();
     return { message: `Category '${category.name}' permanently deleted.` };
   }
 
@@ -1002,12 +1050,21 @@ export class CategoriesService {
     return category;
   }
 
-  private async invalidateCache(): Promise<void> {
-    try {
-      await this.cacheService.delByPattern('category:*');
-    } catch (err) {
-      this.logger.warn({ err }, 'Cache invalidation warning');
-    }
+  /** Publishes a category fact in the caller's transaction. */
+  private publishCategoryFact(
+    ctx: TransactionContext,
+    type:
+      | typeof DomainEvents.CATEGORY_CREATED
+      | typeof DomainEvents.CATEGORY_CHANGED
+      | typeof DomainEvents.CATEGORY_DELETED,
+    categoryId: string,
+  ): Promise<void> {
+    return ctx.publish({
+      type,
+      aggregate: { type: 'category', id: categoryId },
+      actor: { type: 'system' },
+      payload: { categoryId },
+    });
   }
 
   private toCategoryResponse(category: Category): CategoryResponseDto {

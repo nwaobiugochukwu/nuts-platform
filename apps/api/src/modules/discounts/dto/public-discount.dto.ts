@@ -1,6 +1,6 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { DiscountCodeScope, DiscountCodeType } from '@prisma/client';
-import { ArrayMaxSize, IsArray, IsOptional, IsUUID } from 'class-validator';
+import { ArrayMaxSize, ArrayMinSize, IsArray, IsUUID } from 'class-validator';
 
 export class PublicPlatformPromoDto {
   @ApiProperty({ description: 'Discount code ID', example: 'uuid' })
@@ -173,24 +173,20 @@ export class PublicProductDealDto {
   allVouchers!: ProductVoucherSummaryDto[];
 }
 
+/**
+ * The products a list or shelf wants the best deal for. One request for the whole screen. A single
+ * product is fetched with `GET /public/discounts/:productId/available-product-deals-and-vouchers`,
+ * which also returns every offer on it.
+ */
 export class BatchProductDiscountsDto {
-  @ApiPropertyOptional({
-    description: 'Single product ID to calculate deals and vouchers for',
-    example: '1625d433-56d9-4443-80df-a4a6d7999b05',
-  })
-  @IsOptional()
-  @IsUUID('4')
-  productId?: string;
-
-  @ApiPropertyOptional({
+  @ApiProperty({
     type: [String],
-    description: 'List of product IDs to calculate discounts for (max 100)',
+    description: 'Product IDs to calculate the best deal for (1 to 100)',
+    example: ['1625d433-56d9-4443-80df-a4a6d7999b05'],
   })
-  @IsOptional()
   @IsArray()
-  @IsUUID('4', { each: true })
+  @ArrayMinSize(1)
   @ArrayMaxSize(100)
-  productIds?: string[];
+  @IsUUID('4', { each: true })
+  productIds!: string[];
 }
-
-export class QueryProductDealsDto extends BatchProductDiscountsDto {}

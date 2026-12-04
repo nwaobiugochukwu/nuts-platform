@@ -6,10 +6,12 @@ import {
   PLATFORM_CONFIG_ROW_KEY,
 } from '@api/common/constants/platform-config.constants';
 
+import { FakeTransactionRunner } from '@api/infrastructure/database/tests/fake-transaction-runner-spec';
 describe('PlatformService', () => {
   let service: PlatformService;
   let mockPrisma: any;
   let mockCache: any;
+  let runner: FakeTransactionRunner;
   let dbRow: { value: unknown; updatedAt: Date } | null;
 
   beforeEach(() => {
@@ -33,10 +35,41 @@ describe('PlatformService', () => {
       set: jest.fn().mockResolvedValue(undefined),
     };
 
-    service = new PlatformService(mockPrisma, mockCache);
+    runner = new FakeTransactionRunner(mockPrisma);
+    service = new PlatformService(mockPrisma, mockCache, runner as never);
     jest
       .spyOn((service as any).logger, 'warn')
       .mockImplementation(() => undefined);
+  });
+
+  describe('platform.config_changed', () => {
+    it('is published in the transaction that saves the switches, naming only what changed', async () => {
+      await service.updatePlatformConfig({ maintenanceMode: true }, 'admin-1');
+
+      expect(runner.runs).toEqual(['platform.update-config']);
+      expect(runner.published).toEqual([
+        {
+          type: 'platform.config_changed',
+          aggregate: { type: 'platform', id: PLATFORM_CONFIG_ROW_KEY },
+          actor: { type: 'admin', id: 'admin-1' },
+          payload: {
+            key: PLATFORM_CONFIG_ROW_KEY,
+            updatedBy: 'admin-1',
+            changed: ['maintenanceMode'],
+          },
+        },
+      ]);
+    });
+
+    it('publishes nothing when the save fails', async () => {
+      runner.discardOnRollback = true;
+      mockPrisma.platformConfig.upsert.mockRejectedValue(new Error('db down'));
+
+      await expect(
+        service.updatePlatformConfig({ maintenanceMode: true }),
+      ).rejects.toThrow('db down');
+      expect(runner.published).toEqual([]);
+    });
   });
 
   describe('reading the platform config', () => {

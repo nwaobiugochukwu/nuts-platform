@@ -12,6 +12,7 @@ import { AdminAuthService } from '../services/admin-auth.service';
 import { PrismaService } from '@api/infrastructure/database/prisma.service';
 import { CacheService } from '@api/infrastructure/cache/cache.service';
 import { AccountLockService } from '@api/modules/security/services/account-lock.service';
+import { FakeTransactionRunner } from '@api/infrastructure/database/tests/fake-transaction-runner-spec';
 import { AdminVendorsService } from '@api/modules/vendors/services/admin-vendors.service';
 import { captureAudit } from '@api/modules/audit/audit-testing-spec';
 import { TransactionRunnerService } from '@api/infrastructure/database/transaction-runner.service';
@@ -29,6 +30,7 @@ describe('AdminAuthService', () => {
   let mockPrisma: any;
   let mockConfig: any;
   let mockAccountLock: any;
+  let mockOutbox: { appendEnvelope: jest.Mock };
 
   const baseAdmin = {
     id: 'admin-1',
@@ -105,9 +107,10 @@ describe('AdminAuthService', () => {
       revokeSession: jest.fn().mockResolvedValue(undefined),
     };
 
+    mockOutbox = { appendEnvelope: jest.fn().mockResolvedValue('e-1') };
     service = new AdminAuthService(
       mockPrisma,
-      new TransactionRunnerService(mockPrisma, {} as never),
+      new TransactionRunnerService(mockPrisma, mockOutbox as never),
       mockConfig,
       mockAccountLock,
       mockRefreshSession as any,
@@ -234,6 +237,23 @@ describe('AdminAuthService', () => {
         }),
       );
       expect(result.tokens).toBeDefined();
+      // Announced in the transaction that created the admin.
+      expect(mockOutbox.appendEnvelope).toHaveBeenCalledTimes(1);
+      expect(mockOutbox.appendEnvelope).toHaveBeenCalledWith(
+        mockPrisma,
+        expect.objectContaining({
+          type: 'admin.setup_completed',
+          aggregate: { type: 'admin', id: baseAdmin.id },
+          payload: { adminId: baseAdmin.id },
+        }),
+        expect.anything(),
+      );
+    });
+
+    it('announces nothing when setup is refused', async () => {
+      mockPrisma.admin.count.mockResolvedValue(1);
+      await expect(service.setup(dto)).rejects.toThrow(ConflictException);
+      expect(mockOutbox.appendEnvelope).not.toHaveBeenCalled();
     });
   });
 });
@@ -243,7 +263,7 @@ describe('AdminAuthService', () => {
 describe('AdminVendorsService', () => {
   let service: AdminVendorsService;
   let mockPrisma: any;
-  let mockCache: any;
+  let transactions: FakeTransactionRunner;
 
   const statusRow = {
     id: 'vendor-1',
@@ -257,8 +277,6 @@ describe('AdminVendorsService', () => {
     firstName: 'Ugo',
   };
 
-  let mockEmailService: any;
-
   beforeEach(() => {
     mockPrisma = {
       vendor: {
@@ -268,16 +286,14 @@ describe('AdminVendorsService', () => {
         delete: jest.fn(),
         count: jest.fn().mockResolvedValue(0),
       },
+      // The history check in delete(): a vendor with no order lines, ledger rows or wallet money.
+      orderItem: { count: jest.fn().mockResolvedValue(0) },
+      walletTransaction: { count: jest.fn().mockResolvedValue(0) },
+      vendorWallet: { findUnique: jest.fn().mockResolvedValue(null) },
     };
-    mockCache = {
-      del: jest.fn().mockResolvedValue(undefined),
-      delByPattern: jest.fn().mockResolvedValue(undefined),
-    };
-    mockEmailService = {
-      sendVendorApprovedEmail: jest.fn().mockResolvedValue(undefined),
-    };
+    transactions = new FakeTransactionRunner(mockPrisma);
 
-    service = new AdminVendorsService(mockPrisma, mockCache, mockEmailService);
+    service = new AdminVendorsService(mockPrisma, transactions as never);
   });
 
   describe('findAll()', () => {
@@ -343,7 +359,7 @@ describe('AdminVendorsService', () => {
   });
 
   describe('status transitions', () => {
-    it('approve(): sets the flag, writes an audit diff and evicts caches', async () => {
+    it('approve(): sets the flag, writes an audit diff and publishes vendor.approved with the store slug', async () => {
       mockPrisma.vendor.findUnique.mockResolvedValue({ isApproved: false });
       mockPrisma.vendor.update.mockResolvedValue(statusRow);
 
@@ -356,12 +372,17 @@ describe('AdminVendorsService', () => {
         action: 'APPROVE_VENDOR',
         entityId: 'vendor-1',
       });
-      expect(mockCache.del).toHaveBeenCalledWith('vendor:store:nuts-store:v2');
+      expect(transactions.published).toEqual([
+        expect.objectContaining({
+          type: 'vendor.approved',
+          payload: expect.objectContaining({ storeSlug: 'nuts-store' }),
+        }),
+      ]);
     });
 
-    // REGRESSION: admin moderation previously never touched the cache, so a
-    // deactivated vendor stayed publicly visible for up to 1h.
-    it('deactivate(): revokes sessions atomically and evicts store + public list caches', async () => {
+    // REGRESSION: admin moderation once never cleared the cache, so a deactivated vendor stayed publicly
+    // visible for up to 1h. The cache-invalidation consumer now clears the store and listings from this fact.
+    it('deactivate(): revokes sessions atomically and publishes vendor.deactivated with the store slug', async () => {
       mockPrisma.vendor.findUnique.mockResolvedValue({ isActive: true });
       mockPrisma.vendor.update.mockResolvedValue({
         ...statusRow,
@@ -380,12 +401,15 @@ describe('AdminVendorsService', () => {
           },
         }),
       );
-      expect(mockCache.del).toHaveBeenCalledWith('vendor:store:nuts-store:v2');
-      expect(mockCache.del).toHaveBeenCalledWith(
-        'vendor:store:nuts-store:products:v2',
-      );
-      expect(mockCache.delByPattern).toHaveBeenCalledWith('vendors:public:*');
-      expect(mockCache.delByPattern).toHaveBeenCalledWith('products:public:*');
+      expect(transactions.published).toEqual([
+        expect.objectContaining({
+          type: 'vendor.deactivated',
+          payload: expect.objectContaining({
+            by: 'ADMIN',
+            storeSlug: 'nuts-store',
+          }),
+        }),
+      ]);
     });
 
     it('returns 404 (not 500) when the vendor does not exist', async () => {
@@ -412,33 +436,32 @@ describe('AdminVendorsService', () => {
         NotFoundException,
       );
     });
-
-    it('does not fail the request if cache eviction throws (DB already committed)', async () => {
-      mockPrisma.vendor.findUnique.mockResolvedValue({ isActive: true });
-      mockPrisma.vendor.update.mockResolvedValue({
-        ...statusRow,
-        isActive: false,
-      });
-      mockCache.delByPattern.mockRejectedValue(new Error('redis down'));
-
-      const { result, details } = await captureAudit(() =>
-        service.deactivate('admin-1', 'vendor-1'),
-      );
-      expect(result).toEqual(expect.objectContaining({ isActive: false }));
-      expect(details).toMatchObject({ action: 'DEACTIVATE_VENDOR' });
-    });
   });
 
   describe('delete()', () => {
-    it('evicts caches and audits after a successful delete', async () => {
+    it('audits after a successful delete and publishes vendor.deleted with the store slug', async () => {
       mockPrisma.vendor.delete.mockResolvedValue(statusRow);
 
       const { details } = await captureAudit(() =>
         service.delete('admin-1', 'vendor-1'),
       );
 
-      expect(mockCache.del).toHaveBeenCalledWith('vendor:store:nuts-store:v2');
+      expect(transactions.published).toEqual([
+        expect.objectContaining({
+          type: 'vendor.deleted',
+          payload: { vendorId: 'vendor-1', storeSlug: 'nuts-store' },
+        }),
+      ]);
       expect(details).toMatchObject({ entityId: 'vendor-1' });
+    });
+
+    it('refuses to delete a vendor that has order history, so the history is kept', async () => {
+      mockPrisma.orderItem.count.mockResolvedValue(3);
+
+      await expect(service.delete('admin-1', 'vendor-1')).rejects.toThrow(
+        ConflictException,
+      );
+      expect(mockPrisma.vendor.delete).not.toHaveBeenCalled();
     });
 
     it('maps P2025 to 404', async () => {

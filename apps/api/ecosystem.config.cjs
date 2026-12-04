@@ -9,9 +9,8 @@
  *   all     everything in one process (PROCESS_ROLE=all): the DEFAULT when PM2_APP is unset,
  *           and the one-service fallback for hosts that run a single container
  *   api     HTTP + SSE (PROCESS_ROLE=api)
- *   queue-worker     RabbitMQ consumers + outbox relay (PROCESS_ROLE=queue-worker)
- *   scheduler        scheduled jobs, exactly one instance (PROCESS_ROLE=scheduler)
- *   workflow-worker  Temporal workflows and activities (glibc image only)
+ *   events     RabbitMQ consumers + outbox relay (PROCESS_ROLE=events)
+ *   workflows  Temporal workflows, activities and Temporal Schedules (glibc image only)
  *
  * Tunables (all optional):
  *   PM2_API_INSTANCES   api instances; >1 switches api to cluster mode (needs spare CPUs)
@@ -68,29 +67,21 @@ module.exports = {
     },
     {
       ...common,
-      name: 'queue-worker',
-      script: 'dist/bootstrap/worker.js',
+      name: 'events',
+      script: 'dist/bootstrap/events.js',
       exec_mode: 'fork',
       instances: 1,
-      env: { ...common.env, PROCESS_ROLE: 'queue-worker' },
+      env: { ...common.env, PROCESS_ROLE: 'events' },
     },
     {
       // Temporal workflows and activities. Needs a glibc image (see Dockerfile
       // target runner-workflow); do not start it from the Alpine image.
       ...common,
-      name: 'workflow-worker',
-      script: 'dist/bootstrap/workflow-worker.js',
+      name: 'workflows',
+      script: 'dist/bootstrap/workflows.js',
       exec_mode: 'fork',
       instances: 1,
-      env: { ...common.env, PROCESS_ROLE: 'workflow-worker' },
-    },
-    {
-      ...common,
-      name: 'scheduler',
-      script: 'dist/bootstrap/worker.js',
-      exec_mode: 'fork',
-      instances: 1,
-      env: { ...common.env, PROCESS_ROLE: 'scheduler' },
+      env: { ...common.env, PROCESS_ROLE: 'workflows' },
     },
   ],
 };

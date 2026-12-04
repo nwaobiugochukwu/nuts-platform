@@ -1,7 +1,7 @@
 import * as Sentry from '@sentry/nestjs';
 import { nodeProfilingIntegration } from '@sentry/profiling-node';
 import './load-env';
-import { installProcessErrorHandlers } from './process-handlers.util';
+import { installProcessErrorHandlers } from './utils/process-handlers.util';
 
 const dsn = process.env.SENTRY_DSN;
 
@@ -85,7 +85,7 @@ if (dsn) {
   });
 }
 
-// Every program imports this file first, so one call here covers api, queue-worker, scheduler and workflow-worker.
+// Every program imports this file first, so one call here covers api, events and workflows.
 installProcessErrorHandlers({
   program: process.env.PM2_APP_NAME ?? process.env.PROCESS_ROLE ?? 'api',
 });

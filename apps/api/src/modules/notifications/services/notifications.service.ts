@@ -1,4 +1,3 @@
-import { roleCan } from '@api/config/process-role.config';
 import {
   HttpException,
   HttpStatus,
@@ -8,7 +7,6 @@ import {
   MessageEvent,
   NotFoundException,
   OnModuleDestroy,
-  OnModuleInit,
   Optional,
 } from '@nestjs/common';
 import {
@@ -106,11 +104,10 @@ function mapTypeToCategory(type: NotificationType): NotificationCategory {
 }
 
 @Injectable()
-export class NotificationsService implements OnModuleInit, OnModuleDestroy {
+export class NotificationsService implements OnModuleDestroy {
   private readonly logger = new Logger(NotificationsService.name);
   private readonly instanceId = randomUUID();
   private readonly sseSubject = new Subject<NotificationSseEvent>();
-  private subClient: Redis | null = null;
   private readonly inMemoryConnectionCounts = new Map<string, number>();
 
   constructor(
@@ -122,60 +119,17 @@ export class NotificationsService implements OnModuleInit, OnModuleDestroy {
     private readonly preferencesService?: NotificationPreferencesService,
   ) {}
 
-  async onModuleInit(): Promise<void> {
-    if (!this.redis) return;
-    // Only the program that serves the live notification streams (SSE) listens for
-    // broadcasts. The worker and jobs publish through the main Redis client, so they
-    // skip the second connection (saves 2 Redis connections on a hosted plan).
-    if (!roleCan('http')) return;
-
-    try {
-      this.subClient = this.redis.duplicate();
-      this.subClient.on('error', (err) => {
-        this.logger.warn(
-          `Redis notification pub/sub subscriber error: ${getErrorMessage(err)}`,
-        );
-      });
-      await this.subClient.subscribe(NOTIFICATION_REDIS_CHANNEL);
-
-      this.subClient.on('message', (channel, message) => {
-        if (channel !== NOTIFICATION_REDIS_CHANNEL) return;
-        try {
-          const parsed = JSON.parse(message) as NotificationSseEvent;
-          // Prevent local pod duplicate emission: ignore events published by our own instance
-          if (parsed && parsed.originInstanceId === this.instanceId) {
-            return;
-          }
-          if (parsed && parsed.userId && parsed.notification) {
-            this.sseSubject.next(parsed);
-          }
-        } catch (err) {
-          this.logger.warn(
-            `Failed to parse Redis notification pub/sub payload: ${getErrorMessage(err)}`,
-          );
-        }
-      });
-
-      this.logger.log(
-        `Notification Redis Pub/Sub subscriber connected [instance: ${this.instanceId}].`,
-      );
-    } catch (err) {
-      this.logger.warn(
-        `Redis pub/sub initialization failed: ${getErrorMessage(err)}. Falling back to in-memory broadcast.`,
-      );
-    }
+  /**
+   * Hands a notification published by another node (received on the Redis channel by
+   * NotificationsSseSubscriberService) to this node's live streams. Our own broadcasts are ignored:
+   * they were already emitted locally.
+   */
+  receiveRemote(event: NotificationSseEvent): void {
+    if (event.originInstanceId === this.instanceId) return;
+    if (event.userId && event.notification) this.sseSubject.next(event);
   }
 
-  async onModuleDestroy(): Promise<void> {
-    if (this.subClient) {
-      try {
-        await this.subClient.unsubscribe(NOTIFICATION_REDIS_CHANNEL);
-        await this.subClient.quit();
-      } catch {
-        // Ignore during shutdown
-      }
-      this.subClient = null;
-    }
+  onModuleDestroy(): void {
     this.sseSubject.complete();
   }
 
@@ -709,7 +663,13 @@ export class NotificationsService implements OnModuleInit, OnModuleDestroy {
     }
 
     if (this.redis) {
-      this.redis.decr(connKey).catch(() => undefined);
+      this.redis
+        .decr(connKey)
+        .catch((err: unknown) =>
+          this.logger.warn(
+            `Could not decrement the SSE connection count: ${getErrorMessage(err)}`,
+          ),
+        );
     }
   }
 

@@ -12,8 +12,10 @@ import { OtpService } from '@api/modules/auth/services/otp.service';
 import { RefreshSessionService } from '@api/modules/auth/services/refresh-session.service';
 import { GoogleAuthService } from '@api/modules/auth/services/google-auth.service';
 import { DomainEvents } from '@api/infrastructure/messaging/events/domain-events.constants';
-import { TransactionRunnerService } from '@api/infrastructure/database/transaction-runner.service';
-import { EmailService } from '@api/infrastructure/mail/email.service';
+import {
+  TransactionRunnerService,
+  type TransactionContext,
+} from '@api/infrastructure/database/transaction-runner.service';
 import { PrismaService } from '@api/infrastructure/database/prisma.service';
 import { AccountLockService } from '@api/modules/security/services/account-lock.service';
 import {
@@ -69,7 +71,6 @@ export class VendorAuthService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly otpService: OtpService,
-    private readonly emailService: EmailService,
     private readonly accountLockService: AccountLockService,
     private readonly refreshSessionService: RefreshSessionService,
     private readonly transactions: TransactionRunnerService,
@@ -135,24 +136,32 @@ export class VendorAuthService {
 
     let vendor: VendorAuthRecord;
     try {
-      vendor = await this.prisma.vendor.create({
-        data: {
-          email: normalizedEmail,
-          password: hashedPassword,
-          storeName: dto.storeName.trim(),
-          storeSlug,
-          storeDescription: dto.storeDescription?.trim() ?? '',
-          businessPhone: dto.businessPhone,
-          businessEmail: dto.businessEmail?.trim() ?? '',
-          firstName: dto.firstName?.trim() ?? '',
-          lastName: dto.lastName?.trim() ?? '',
-          phone: dto.phone,
-          vendorWallet: {
-            create: {},
-          },
+      // The application-received email is sent by the vendor-lifecycle consumer of this event.
+      vendor = await this.transactions.run(
+        async (ctx) => {
+          const created = await ctx.tx.vendor.create({
+            data: {
+              email: normalizedEmail,
+              password: hashedPassword,
+              storeName: dto.storeName.trim(),
+              storeSlug,
+              storeDescription: dto.storeDescription?.trim() ?? '',
+              businessPhone: dto.businessPhone,
+              businessEmail: dto.businessEmail?.trim() ?? '',
+              firstName: dto.firstName?.trim() ?? '',
+              lastName: dto.lastName?.trim() ?? '',
+              phone: dto.phone,
+              vendorWallet: {
+                create: {},
+              },
+            },
+            select: vendorAuthSelect,
+          });
+          await this.publishRegistered(ctx, created, 'LOCAL');
+          return created;
         },
-        select: vendorAuthSelect,
-      });
+        { name: 'vendor.register', preset: 'short' },
+      );
     } catch (error) {
       if (
         error instanceof Prisma.PrismaClientKnownRequestError &&
@@ -184,19 +193,6 @@ export class VendorAuthService {
         storeSlug: vendor.storeSlug,
       },
     });
-
-    void this.emailService
-      .sendVendorApplicationReceivedEmail(
-        vendor.email,
-        vendor.storeName,
-        vendor.firstName || undefined,
-      )
-      .catch((error: unknown) => {
-        this.logger.error(
-          'Failed to send vendor application received email',
-          error,
-        );
-      });
 
     // Vendor registration does NOT auto-login. Unapproved vendors cannot have an active session.
     return {
@@ -469,28 +465,35 @@ export class VendorAuthService {
 
     let newVendor: VendorAuthRecord;
     try {
-      newVendor = await this.prisma.vendor.create({
-        data: {
-          email: payload.email,
-          password: null,
-          googleId: payload.googleId,
-          authProvider: 'GOOGLE',
-          avatarUrl: payload.avatarUrl,
-          firstName: payload.firstName,
-          lastName: payload.lastName,
-          storeName: effectiveStoreName,
-          storeSlug: finalSlug,
-          storeDescription: dto.storeDescription?.trim() ?? '',
-          businessPhone: dto.businessPhone,
-          businessEmail: dto.businessEmail?.trim() ?? payload.email,
-          isVerified: true,
-          isApproved: false,
-          vendorWallet: {
-            create: {},
-          },
+      newVendor = await this.transactions.run(
+        async (ctx) => {
+          const created = await ctx.tx.vendor.create({
+            data: {
+              email: payload.email,
+              password: null,
+              googleId: payload.googleId,
+              authProvider: 'GOOGLE',
+              avatarUrl: payload.avatarUrl,
+              firstName: payload.firstName,
+              lastName: payload.lastName,
+              storeName: effectiveStoreName,
+              storeSlug: finalSlug,
+              storeDescription: dto.storeDescription?.trim() ?? '',
+              businessPhone: dto.businessPhone,
+              businessEmail: dto.businessEmail?.trim() ?? payload.email,
+              isVerified: true,
+              isApproved: false,
+              vendorWallet: {
+                create: {},
+              },
+            },
+            select: vendorAuthSelect,
+          });
+          await this.publishRegistered(ctx, created, 'GOOGLE');
+          return created;
         },
-        select: vendorAuthSelect,
-      });
+        { name: 'vendor.register-google', preset: 'short' },
+      );
     } catch (error) {
       if (
         error instanceof Prisma.PrismaClientKnownRequestError &&
@@ -528,16 +531,6 @@ export class VendorAuthService {
         authProvider: 'GOOGLE',
       },
     });
-
-    void this.emailService
-      .sendVendorApplicationReceivedEmail(
-        newVendor.email,
-        newVendor.storeName,
-        newVendor.firstName || undefined,
-      )
-      .catch((err: unknown) => {
-        this.logger.error('Failed to send vendor welcome email', err);
-      });
 
     return {
       profile: this.toVendorProfile(newVendor),
@@ -664,6 +657,25 @@ export class VendorAuthService {
   // ---------------------------------------------------------------------------
   // HELPER
   // ---------------------------------------------------------------------------
+
+  private async publishRegistered(
+    ctx: TransactionContext,
+    vendor: VendorAuthRecord,
+    authProvider: 'LOCAL' | 'GOOGLE',
+  ): Promise<void> {
+    await ctx.publish({
+      type: DomainEvents.VENDOR_REGISTERED,
+      aggregate: { type: 'vendor', id: vendor.id },
+      actor: { type: 'vendor', id: vendor.id },
+      payload: {
+        vendorId: vendor.id,
+        email: vendor.email,
+        storeName: vendor.storeName,
+        firstName: vendor.firstName || null,
+        authProvider,
+      },
+    });
+  }
 
   toVendorProfile(vendor: VendorAuthRecord): VendorProfileDto {
     return {

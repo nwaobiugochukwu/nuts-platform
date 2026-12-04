@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   Injectable,
+  Logger,
   NotFoundException,
 } from '@nestjs/common';
 import { OrderStatus, Prisma } from '@prisma/client';
@@ -16,7 +17,7 @@ import {
 
 import { resolveCategoryIdFromPath } from '@api/common/utils/category-path.util';
 
-import { createPaginationMeta } from '@api/common/utils/pagination-meta.util';
+import { buildPaginationMeta } from '@api/common/utils/pagination-meta.util';
 import { getPagination } from '@api/common/utils/pagination.util';
 
 import {
@@ -49,6 +50,8 @@ import { ProductCategoryResolverService } from './product-category-resolver.serv
  */
 @Injectable()
 export class ProductCatalogService {
+  private readonly logger = new Logger(ProductCatalogService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly cacheService: CacheService,
@@ -78,7 +81,7 @@ export class ProductCatalogService {
   }): Promise<{
     data: ProductCardDto[];
     meta:
-      | ReturnType<typeof createPaginationMeta>
+      | ReturnType<typeof buildPaginationMeta>
       | ReturnType<typeof buildCursorMeta>;
   }> {
     const page = Math.max(1, params.page ?? 1);
@@ -146,7 +149,7 @@ export class ProductCatalogService {
           if (searchResult.ids.length === 0) {
             const emptyResponse = {
               data: [],
-              meta: createPaginationMeta(0, page, limit),
+              meta: buildPaginationMeta(0, page, limit),
             };
 
             return emptyResponse;
@@ -181,7 +184,7 @@ export class ProductCatalogService {
             data: orderedProducts.map((product) =>
               toCardResponse(product, categoryMap),
             ),
-            meta: createPaginationMeta(searchResult.total, page, limit),
+            meta: buildPaginationMeta(searchResult.total, page, limit),
           };
 
           return response;
@@ -224,7 +227,7 @@ export class ProductCatalogService {
 
       const response = {
         data: products.map((product) => toCardResponse(product, categoryMap)),
-        meta: createPaginationMeta(total, page, limit),
+        meta: buildPaginationMeta(total, page, limit),
       };
 
       return response;
@@ -589,58 +592,6 @@ export class ProductCatalogService {
 
     if (params.bypassCache) return loadTrending();
     return this.cacheService.wrap(cacheKey, PRODUCT_TTL, loadTrending);
-  }
-
-  /**
-   * Loads a small first page for each active direct child of a category.
-   * The response stays bounded per child while letting the category page render
-   * useful product rows before a shopper moves between subcategories.
-   */
-  async findCategoryPreviews(
-    parentCategoryId: string,
-    requestedLimit?: number,
-  ): Promise<
-    Record<
-      string,
-      { items: ProductCardDto[]; totalItems: number; totalPages: number }
-    >
-  > {
-    const limit = Math.min(Math.max(1, requestedLimit ?? 12), 12);
-    const children = await this.prisma.category.findMany({
-      where: {
-        parentId: parentCategoryId,
-        isActive: true,
-        status: 'ACTIVE',
-      },
-      orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }],
-      select: { id: true },
-    });
-
-    const entries = await Promise.all(
-      children.map(async (category) => {
-        const result = await this.findAllPublic({
-          categoryId: category.id,
-          page: 1,
-          limit,
-          sort: 'newest',
-        });
-        const meta = result.meta as {
-          totalItems?: number;
-          total?: number;
-          totalPages?: number;
-        };
-        return [
-          category.id,
-          {
-            items: result.data,
-            totalItems: Number(meta.totalItems ?? meta.total ?? 0),
-            totalPages: Number(meta.totalPages ?? 0),
-          },
-        ] as const;
-      }),
-    );
-
-    return Object.fromEntries(entries);
   }
 
   async findPublicCardsByIds(

@@ -46,8 +46,9 @@ export class AdminStaffController {
   @Message('Admin staff created successfully')
   async createStaff(
     @Body() dto: CreateAdminStaffDto,
+    @GetUser('id') createdBy: string,
   ): Promise<AdminStaffResponseDto> {
-    return this.staffService.createStaff(dto);
+    return this.staffService.createStaff(dto, createdBy);
   }
 
   @Audit({ action: 'ADMIN_STAFF_ACTIVATED', entity: 'Admin', entityId: 'id' })

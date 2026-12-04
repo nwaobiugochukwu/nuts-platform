@@ -97,11 +97,15 @@ export const QUEUE_PREFETCH: Record<string, number> = {
   'q.nuts.emails': 5, // each message calls the email provider
   'q.nuts.inventory': 1, // stock changes are applied one at a time
   'q.nuts.referral-rewards': 1, // money: one reward at a time
+  'q.nuts.wallet-ledger': 1, // money: one ledger movement at a time, in order
   'q.nuts.workflows': 5,
   'q.nuts.payment-webhooks': 5,
   'q.nuts.order-confirmation-emails': 2, // renders a PDF per message
   'q.nuts.analytics': 20, // cheap inserts
   'q.nuts.audit': 20,
+  'q.nuts.wf-announcement': 1, // schedule, reschedule and archive of one announcement must be applied in order
+  'q.nuts.wf-account-deletion': 1, // deactivate then reactivate must be applied in order
+  'q.nuts.announcement-fanout': 1, // each message notifies a whole audience; one campaign at a time
 };
 export const DEFAULT_PREFETCH = 10;
 

@@ -3,6 +3,7 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { Prisma } from '@prisma/client';
 import { CacheService } from '@api/infrastructure/cache/cache.service';
 import { PrismaService } from '@api/infrastructure/database/prisma.service';
+import { FakeTransactionRunner } from '@api/infrastructure/database/tests/fake-transaction-runner-spec';
 import { TransactionRunnerService } from '@api/infrastructure/database/transaction-runner.service';
 import { ProductVariantsService } from '../services/product-variants.service';
 
@@ -51,10 +52,7 @@ describe('ProductVariantsService: permanent removal', () => {
         { provide: PrismaService, useValue: mockPrisma },
         {
           provide: TransactionRunnerService,
-          useValue: new TransactionRunnerService(
-            mockPrisma as never,
-            {} as never,
-          ),
+          useValue: new FakeTransactionRunner(mockPrisma),
         },
         { provide: CacheService, useValue: mockCacheService },
       ],
@@ -83,6 +81,9 @@ describe('ProductVariantsService: permanent removal', () => {
       expect(mockPrisma.productVariant.delete).toHaveBeenCalledWith({
         where: { id: 'var-1' },
       });
+      // The cache is cleared by the cache-invalidation consumer, from product.variant_removed.
+      expect(mockCacheService.del).not.toHaveBeenCalled();
+      expect(mockCacheService.invalidateProductCache).not.toHaveBeenCalled();
     });
 
     it('refuses a variant that appears in orders, and points to the soft delete', async () => {

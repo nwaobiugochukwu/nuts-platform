@@ -1,3 +1,4 @@
+import { FakeTransactionRunner } from '@api/infrastructure/database/tests/fake-transaction-runner-spec';
 import {
   BadRequestException,
   ConflictException,
@@ -10,7 +11,6 @@ import {
   CLAIM_TTL_MS,
   VoucherClaimsService,
 } from '../services/voucher-claims.service';
-import { TransactionRunnerService } from '@api/infrastructure/database/transaction-runner.service';
 
 const D = (n: number) => new Prisma.Decimal(n);
 
@@ -45,6 +45,7 @@ function make(
     othersReserved?: number;
     priorOrders?: number;
     userUsage?: number | null;
+    claimsToRelease?: Array<Record<string, unknown>>;
   } = {},
 ) {
   const tx = {
@@ -60,6 +61,9 @@ function make(
     },
     discountCodeClaim: {
       count: jest.fn().mockResolvedValue(opts.othersReserved ?? 0),
+      findMany: jest.fn().mockResolvedValue(opts.claimsToRelease ?? []),
+      updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+      deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
       upsert: jest.fn().mockImplementation(({ create }) =>
         Promise.resolve({
           claimedAt: new Date(),
@@ -78,13 +82,12 @@ function make(
       updateMany: jest.fn().mockResolvedValue({ count: 1 }),
     },
   };
+  const runner = new FakeTransactionRunner(tx);
   return {
     tx,
     prisma,
-    service: new VoucherClaimsService(
-      prisma as never,
-      new TransactionRunnerService(prisma as never, {} as never),
-    ),
+    runner,
+    service: new VoucherClaimsService(prisma as never, runner as never),
   };
 }
 
@@ -187,14 +190,106 @@ describe('VoucherClaimsService', () => {
     });
   });
 
-  it('release only touches ACTIVE claims', async () => {
-    const { service, prisma } = make(baseCode());
+  it('release only touches ACTIVE claims, and says so', async () => {
+    const { service, tx, runner } = make(baseCode(), {
+      claimsToRelease: [{ id: 'cl1', discountCodeId: 'dc1' }],
+    });
     await service.release('u1', ' flash50 ');
-    const where = prisma.discountCodeClaim.updateMany.mock.calls[0][0].where;
+    const where = tx.discountCodeClaim.findMany.mock.calls[0][0].where;
     expect(where).toMatchObject({
       userId: 'u1',
       status: 'ACTIVE',
       discountCode: { code: 'FLASH50' },
+    });
+    expect(tx.discountCodeClaim.updateMany.mock.calls[0][0].where).toEqual({
+      id: { in: ['cl1'] },
+      status: 'ACTIVE',
+    });
+    expect(runner.published).toEqual([
+      {
+        type: 'voucher.released',
+        aggregate: { type: 'discount', id: 'dc1' },
+        payload: { discountId: 'dc1', userId: 'u1', reason: 'USER' },
+      },
+    ]);
+  });
+
+  it('releasing a voucher the shopper does not hold publishes nothing', async () => {
+    const { service, tx, runner } = make(baseCode());
+    await service.release('u1', 'FLASH50');
+    expect(tx.discountCodeClaim.updateMany).not.toHaveBeenCalled();
+    expect(runner.published).toEqual([]);
+  });
+
+  it('publishes voucher.claimed in the claiming transaction', async () => {
+    const { service, runner } = make(baseCode());
+    await service.claim('u1', 'FLASH50');
+    expect(runner.published).toEqual([
+      expect.objectContaining({
+        type: 'voucher.claimed',
+        aggregate: { type: 'discount', id: 'dc1' },
+        payload: {
+          discountId: 'dc1',
+          userId: 'u1',
+          expiresAt: expect.any(String),
+        },
+      }),
+    ]);
+  });
+
+  it('a refused claim publishes nothing', async () => {
+    const { service, runner } = make(baseCode({ perUserUsageLimit: 1 }), {
+      userUsage: 1,
+    });
+    runner.discardOnRollback = true;
+    await expect(service.claim('u1', 'FLASH50')).rejects.toBeInstanceOf(
+      ConflictException,
+    );
+    expect(runner.published).toEqual([]);
+  });
+
+  describe('purgeStale', () => {
+    const lapsed = new Date('2026-01-01T00:00:00.000Z');
+    it('removes the rows and announces only claims that lapsed unused', async () => {
+      const { service, tx, runner } = make(baseCode());
+      tx.discountCodeClaim.findMany.mockResolvedValue([
+        {
+          id: 'a',
+          discountCodeId: 'dc1',
+          userId: 'u1',
+          status: 'ACTIVE',
+          expiresAt: lapsed,
+        },
+        {
+          id: 'b',
+          discountCodeId: 'dc1',
+          userId: 'u2',
+          status: 'RELEASED',
+          expiresAt: lapsed,
+        },
+      ]);
+      tx.discountCodeClaim.deleteMany.mockResolvedValue({ count: 2 });
+
+      await expect(service.purgeStale()).resolves.toBe(2);
+
+      expect(runner.published).toEqual([
+        {
+          type: 'voucher.claim_expired',
+          aggregate: { type: 'discount', id: 'dc1' },
+          payload: {
+            discountId: 'dc1',
+            userId: 'u1',
+            expiresAt: lapsed.toISOString(),
+          },
+        },
+      ]);
+    });
+
+    it('does nothing when no row is stale', async () => {
+      const { service, tx, runner } = make(baseCode());
+      await expect(service.purgeStale()).resolves.toBe(0);
+      expect(tx.discountCodeClaim.deleteMany).not.toHaveBeenCalled();
+      expect(runner.published).toEqual([]);
     });
   });
 });
@@ -212,7 +307,10 @@ describe('DiscountCodeService.validate honours reservations', () => {
       discountCodeUserUsage: { findUnique: jest.fn() },
       order: { count: jest.fn().mockResolvedValue(0) },
     };
-    return new DiscountCodeService(prisma as never);
+    return new DiscountCodeService(
+      prisma as never,
+      new FakeTransactionRunner() as never,
+    );
   };
 
   it('blocks a shopper when others have reserved every remaining use', async () => {

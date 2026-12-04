@@ -6,6 +6,7 @@ import {
   fillAnalyticsDateGaps,
   parseDateRange,
 } from '@api/common/utils/date-range.util';
+import { isLowStock } from '@api/modules/products/utils/low-stock.util';
 import { ShopperEngagementService } from './shopper-engagement.service';
 import { VendorProductAnalyticsQueryDto } from '../dto/vendor-product-analytics-query.dto';
 import {
@@ -73,13 +74,16 @@ export class VendorAnalyticsService {
         this.prisma.product.count({
           where: { vendorId, isDeleted: false, isActive: true },
         }),
-        // Low stock products: computed differently for variants since stock is now per-option
-        this.prisma.product.count({
+        // Low stock products (those without variants; variants are judged below). The rule compares each
+        // product with its own threshold, so the rows are read and judged by the shared rule.
+        this.prisma.product.findMany({
           where: {
             vendorId,
             isDeleted: false,
-            OR: [{ hasVariants: false, stock: { gt: 0, lte: 5 } }],
+            hasVariants: false,
+            stock: { gt: 0 },
           },
+          select: { stock: true, lowStockThreshold: true },
         }),
         this.prisma.product.count({
           where: {
@@ -150,6 +154,7 @@ export class VendorAnalyticsService {
           where: { vendorId, isDeleted: false, hasVariants: true },
           select: {
             id: true,
+            lowStockThreshold: true,
             variants: {
               where: { isDeleted: false, isActive: true },
               select: { stock: true },
@@ -186,11 +191,10 @@ export class VendorAnalyticsService {
 
       let variantLowStockCount = 0;
       let variantOutOfStockCount = 0;
-      const threshold = 5; // same as the product-level threshold
 
       for (const product of variantProducts) {
-        const hasLowStock = product.variants.some(
-          (v) => v.stock > 0 && v.stock <= threshold,
+        const hasLowStock = product.variants.some((v) =>
+          isLowStock(v.stock, product.lowStockThreshold),
         );
         if (hasLowStock) variantLowStockCount++;
 
@@ -198,7 +202,11 @@ export class VendorAnalyticsService {
         if (hasOutOfStock) variantOutOfStockCount++;
       }
 
-      const adjustedLowStockProducts = lowStockProducts + variantLowStockCount;
+      const lowStockProductCount = lowStockProducts.filter((p) =>
+        isLowStock(p.stock, p.lowStockThreshold),
+      ).length;
+      const adjustedLowStockProducts =
+        lowStockProductCount + variantLowStockCount;
       const adjustedOutOfStockProducts =
         outOfStockProducts + variantOutOfStockCount;
 

@@ -1,5 +1,3 @@
-import { InventoryConsumer } from './consumers/inventory.consumer';
-import { LowStockConsumer } from './consumers/low-stock.consumer';
 import { Module } from '@nestjs/common';
 import { PrismaModule } from '@api/infrastructure/database/prisma.module';
 import { RedisModule } from '@api/infrastructure/cache/redis.module';
@@ -16,7 +14,6 @@ import { ProductCatalogService } from './services/product-catalog.service';
 import { ProductCategoryResolverService } from './services/product-category-resolver.service';
 import { ProductsService } from './services/products.service';
 import { ProductVariantsService } from './services/product-variants.service';
-import { LowStockJob } from './jobs/low-stock.job';
 
 @Module({
   imports: [
@@ -39,9 +36,6 @@ import { LowStockJob } from './jobs/low-stock.job';
     ProductCatalogService,
     ProductCategoryResolverService,
     ProductVariantsService,
-    LowStockJob,
-    InventoryConsumer,
-    LowStockConsumer,
   ],
   exports: [
     ProductsService,

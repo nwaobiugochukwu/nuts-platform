@@ -4,6 +4,7 @@ import { ROLE } from '@prisma/client';
 import { randomUUID } from 'node:crypto';
 import webpush, { PushSubscription as WebPushSubscription } from 'web-push';
 import { PrismaService } from '@api/infrastructure/database/prisma.service';
+import { TransactionRunnerService } from '@api/infrastructure/database/transaction-runner.service';
 import { getErrorMessage } from '@api/common/utils/error-details.util';
 import {
   PUSH_REQUEST_TIMEOUT_MS,
@@ -11,6 +12,7 @@ import {
   assertSafePushEndpoint,
   createSafePushAgent,
 } from '../utils/push-endpoint.util';
+import { checkVapidKeys } from '../utils/vapid-keys.util';
 
 export interface PushNotificationPayload {
   title: string;
@@ -34,16 +36,24 @@ export class WebPushService implements OnModuleInit {
   constructor(
     private readonly prisma: PrismaService,
     private readonly config: ConfigService,
+    private readonly transactions: TransactionRunnerService,
   ) {}
 
   onModuleInit(): void {
     const publicKey = this.config.get<string>('VAPID_PUBLIC_KEY');
     const privateKey = this.config.get<string>('VAPID_PRIVATE_KEY');
     const subject =
-      this.config.get<string>('VAPID_SUBJECT') ||
-      'mailto:ugochukwutemitayo@gmail.com';
+      this.config.get<string>('VAPID_SUBJECT') || 'mailto:support@nuts.com';
 
     if (publicKey && privateKey) {
+      // A bad pair would otherwise only show up as a vague browser error on every device.
+      const check = checkVapidKeys(publicKey, privateKey);
+      if (!check.ok) {
+        this.logger.error(
+          `Web push is OFF: ${check.reason}. Browsers cannot subscribe until this is fixed.`,
+        );
+        return;
+      }
       try {
         webpush.setVapidDetails(subject, publicKey, privateKey);
         this.publicKey = publicKey;
@@ -95,7 +105,12 @@ export class WebPushService implements OnModuleInit {
     });
 
     let delivered = 0;
-    const deadEndpoints: string[] = [];
+    const dead: Array<{
+      id: string;
+      endpoint: string;
+      statusCode?: number;
+      reason: 'GONE' | 'UNSAFE_ENDPOINT';
+    }> = [];
 
     await Promise.allSettled(
       subscriptions.map(async (sub) => {
@@ -126,7 +141,12 @@ export class WebPushService implements OnModuleInit {
             statusCode === 410 ||
             (err instanceof UnsafePushEndpointError && !err.transient)
           ) {
-            deadEndpoints.push(sub.endpoint);
+            dead.push({
+              id: sub.id,
+              endpoint: sub.endpoint,
+              ...(statusCode !== undefined ? { statusCode } : {}),
+              reason: statusCode === undefined ? 'UNSAFE_ENDPOINT' : 'GONE',
+            });
           } else {
             this.logger.warn(
               `Push notification delivery failed for ${sub.endpoint}: ${getErrorMessage(err)}`,
@@ -136,18 +156,43 @@ export class WebPushService implements OnModuleInit {
       }),
     );
 
-    // Prune dead subscriptions asynchronously
-    if (deadEndpoints.length > 0) {
-      this.prisma.pushSubscription
-        .deleteMany({
-          where: { endpoint: { in: deadEndpoints } },
-        })
-        .then((res) => {
-          this.logger.log(
-            `Pruned ${res.count} expired/unregistered push subscription(s).`,
-          );
-        })
-        .catch(() => undefined);
+    // Prune dead subscriptions, and announce each as `push.delivery_failed` in the same transaction.
+    if (dead.length > 0) {
+      try {
+        const removed = await this.transactions.run(
+          async (ctx) => {
+            const res = await ctx.tx.pushSubscription.deleteMany({
+              where: { endpoint: { in: dead.map((d) => d.endpoint) } },
+            });
+            if (res.count > 0) {
+              for (const sub of dead) {
+                await ctx.publish({
+                  type: 'push.delivery_failed',
+                  aggregate: { type: 'push_subscription', id: sub.id },
+                  actor: { type: 'system' },
+                  payload: {
+                    userId,
+                    subscriptionId: sub.id,
+                    ...(sub.statusCode !== undefined
+                      ? { statusCode: sub.statusCode }
+                      : {}),
+                    reason: sub.reason,
+                  },
+                });
+              }
+            }
+            return res.count;
+          },
+          { name: 'web-push.prune' },
+        );
+        this.logger.log(
+          `Pruned ${removed} expired/unregistered push subscription(s).`,
+        );
+      } catch (err) {
+        this.logger.warn(
+          `Could not prune dead push subscriptions: ${getErrorMessage(err)}`,
+        );
+      }
     }
 
     return delivered;

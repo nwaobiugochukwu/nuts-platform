@@ -1,3 +1,4 @@
+import { FakeTransactionRunner } from '@api/infrastructure/database/tests/fake-transaction-runner-spec';
 import { BadRequestException } from '@nestjs/common';
 import { DiscountCodeScope, DiscountCodeType, Prisma } from '@prisma/client';
 
@@ -225,7 +226,10 @@ describe('DiscountCodeService.validateForCart / update validation', () => {
     };
     return {
       prisma,
-      service: new DiscountCodeService(prisma as never),
+      service: new DiscountCodeService(
+        prisma as never,
+        new FakeTransactionRunner() as never,
+      ),
     };
   };
 

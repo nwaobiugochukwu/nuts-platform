@@ -16,9 +16,23 @@ export const ORDER_STATUS_TRANSITIONS: Record<OrderStatus, OrderStatus[]> = {
   [OrderStatus.REFUNDED]: [],
 };
 
-/** Statuses where stock was deducted at checkout and may be restored on cancel. */
+/**
+ * Statuses an order can be cancelled from, all of which hold stock that checkout deducted: it is
+ * deducted when the order is placed, so PENDING, CONFIRMED and PROCESSING orders all hand it back.
+ */
 export const STOCK_RESTORE_FROM_STATUSES: OrderStatus[] = [
   OrderStatus.PENDING,
+  OrderStatus.CONFIRMED,
+  OrderStatus.PROCESSING,
+];
+
+/**
+ * Statuses where the customer may still change the delivery address. Once the order ships (and
+ * after it is delivered, cancelled, or in a refund) the parcel and the money have moved on.
+ */
+export const SHIPPING_ADDRESS_EDITABLE_STATUSES: OrderStatus[] = [
+  OrderStatus.PENDING,
+  OrderStatus.CONFIRMED,
   OrderStatus.PROCESSING,
 ];
 

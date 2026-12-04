@@ -4,39 +4,23 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import {
-  NotificationPriority,
-  NotificationType,
-  OrderStatus,
-  PaymentStatus,
-  Prisma,
-  ROLE,
-} from '@prisma/client';
-import { VENDOR_COMMISSION_RATE } from '@api/common/constants/commission.constants';
-import { restoreOrderStock } from '@api/common/utils/restore-order-stock.util';
+import { OrderStatus, PaymentStatus } from '@prisma/client';
 import {
   TransactionRunnerService,
   type TransactionContext,
 } from '@api/infrastructure/database/transaction-runner.service';
 import { DomainEvents } from '@api/infrastructure/messaging/events/domain-events.constants';
-import type {
-  OrderCancelledPayload,
-  OrderDeliveredPayload,
-  OrderShippedPayload,
-} from '@api/infrastructure/messaging/events/event-payloads.types';
-import { RABBITMQ_ROUTING_KEYS } from '@api/infrastructure/messaging/rabbitmq/rabbitmq.constants';
-import {
-  computeVendorEarnings,
-  loadCreditedVendorEarnings,
-  loadVendorFundedDiscounts,
-  releaseDiscountUsage,
-} from '@api/modules/discounts/utils/discount-funding.util';
-import { WalletService } from '@api/modules/wallets/services/wallet.service';
 import {
   assertValidOrderTransition,
   generateStatusNote,
-  shouldRestoreStock,
 } from '../constants/order-status.constants';
+import {
+  buildOrderProcessingPayload,
+  loadOrderForEvent,
+  orderCustomerFields,
+  orderEventItems,
+  type OrderForEvent,
+} from '../utils/order-event-payload.util';
 
 /**
  * Order status changes. The one place that moves an order from one status to the next, so no
@@ -44,15 +28,16 @@ import {
  */
 @Injectable()
 export class OrderStatusService {
-  constructor(
-    private readonly transactions: TransactionRunnerService,
-    private readonly walletService: WalletService,
-  ) {}
+  constructor(private readonly transactions: TransactionRunnerService) {}
 
   /**
-   * Moves an order to the next status in one transaction: the state machine, stock and discount
-   * hand-back on cancellation, the customer's notice and the status event (both written in the
-   * transaction), and settling vendor earnings on delivery.
+   * Moves an order to the next status in one transaction: the state machine, the status history,
+   * the status event (written in the transaction, so it exists if and only if the change does) and
+   * settling vendor earnings on delivery. Handing stock and discounts back on cancellation, and
+   * every notice, are consumers of that event (stock-release, voucher-release, order-events).
+   *
+   * `expiry` marks the system cancelling an unpaid order whose payment window ran out: the fact is
+   * then `order.expired` instead of `order.cancelled`.
    */
   async transition(params: {
     orderId: string;
@@ -61,6 +46,7 @@ export class OrderStatusService {
     changedByVendorId?: string;
     changedByAdminId?: string;
     note?: string;
+    expiry?: { reason: string };
   }): Promise<string> {
     const {
       orderId,
@@ -69,7 +55,20 @@ export class OrderStatusService {
       changedByVendorId,
       changedByAdminId,
       note,
+      expiry,
     } = params;
+
+    // Refund states move money, so only the refund workflow may set them (it writes them in the
+    // same transaction as the refund). Allowing them here would let an admin or vendor mark an
+    // order refunded without any refund happening.
+    if (
+      nextStatus === OrderStatus.REFUNDED ||
+      nextStatus === OrderStatus.REFUND_PENDING
+    ) {
+      throw new BadRequestException(
+        'Refund statuses are set by the refund process. Start a refund instead of changing the status.',
+      );
+    }
 
     let originalStatus: OrderStatus | undefined;
 
@@ -138,36 +137,6 @@ export class OrderStatusService {
             );
           }
 
-          const restoreStock =
-            shouldRestoreStock(originalStatus, nextStatus) &&
-            !current.stockRestored;
-
-          if (restoreStock) {
-            await restoreOrderStock(
-              tx,
-              current.orderItems,
-              'Stock restored after order cancellation',
-            );
-
-            /**
-             * This flag is the idempotency guard for stock restoration.
-             */
-            await tx.order.update({
-              where: {
-                id: orderId,
-              },
-              data: {
-                stockRestored: true,
-              },
-            });
-          }
-
-          // A cancelled (necessarily unpaid) order will never redeem its
-          // discount: hand the redemption back.
-          if (nextStatus === OrderStatus.CANCELLED) {
-            await releaseDiscountUsage(tx, orderId);
-          }
-
           /**
            * Only transition an unpaid payment to FAILED when the order is
            * cancelled.
@@ -209,54 +178,16 @@ export class OrderStatusService {
             },
           });
 
-          const orderNotification = current.userId
-            ? this.orderStatusNotification(
-                current.userId,
-                current.id,
-                current.orderNumber,
-                nextStatus,
-              )
-            : null;
-          if (orderNotification) {
-            await ctx.emit(
-              'order',
-              current.id,
-              RABBITMQ_ROUTING_KEYS.NOTIFICATION_DISPATCH,
-              orderNotification,
-            );
-          }
-
-          // The fact the email and notification consumers react to, committed with the change.
-          await this.publishStatusChangeEvent(
-            ctx,
-            current.id,
+          // The fact every consumer reacts to (notices, stock and voucher hand-back), committed with the change.
+          await this.publishStatusChangeEvent(ctx, {
+            orderId: current.id,
+            previousStatus: originalStatus,
             nextStatus,
-            current.userId,
-          );
+            expiry,
+          });
 
-          /**
-           * Vendor earnings are credited when payment succeeds.
-           * They are therefore only settled after delivery.
-           */
-          if (nextStatus === OrderStatus.DELIVERED) {
-            // Settle exactly what was credited at payment time; fall back to
-            // the computed figure only for vendors with no ledger entry.
-            const credited = await loadCreditedVendorEarnings(tx, orderId);
-            const vendorEarnings = this.calculateVendorEarnings(
-              current.orderItems,
-              await loadVendorFundedDiscounts(tx, orderId),
-            );
-            for (const [vendorId, computed] of vendorEarnings) {
-              const amount = credited.get(vendorId) ?? computed;
-              if (amount.lessThanOrEqualTo(0)) continue;
-              await this.walletService.settleVendorEarning(
-                vendorId,
-                amount,
-                orderId,
-                tx,
-              );
-            }
-          }
+          // Vendor earnings are settled from pending to available by the wallet-ledger consumer,
+          // which reacts to the order.delivered event published above in this transaction.
 
           /**
            * If a paid order is cancelled, this path should normally not run
@@ -285,225 +216,114 @@ export class OrderStatusService {
     return orderId;
   }
 
-  private orderStatusNotification(
-    userId: string,
-    orderId: string,
-    orderNumber: string,
-    status: OrderStatus,
-  ):
-    | {
-        userId: string;
-        role: ROLE;
-        type: NotificationType;
-        title: string;
-        message: string;
-        priority: NotificationPriority;
-        link: string;
-        metadata: { orderId: string };
-        dedupeKey: string;
-      }
-    | undefined {
-    const notifications: Partial<
-      Record<
-        OrderStatus,
-        { type: NotificationType; title: string; message: string }
-      >
-    > = {
-      [OrderStatus.SHIPPED]: {
-        type: NotificationType.ORDER_SHIPPED,
-        title: 'Order Shipped',
-        message: `Your order #${orderNumber} has shipped.`,
-      },
-      [OrderStatus.DELIVERED]: {
-        type: NotificationType.ORDER_DELIVERED,
-        title: 'Order Delivered',
-        message: `Your order #${orderNumber} has been delivered.`,
-      },
-      [OrderStatus.CANCELLED]: {
-        type: NotificationType.ORDER_CANCELLED,
-        title: 'Order Cancelled',
-        message: `Your order #${orderNumber} has been cancelled.`,
-      },
-    };
-    const notification = notifications[status];
-    if (!notification) return undefined;
-    return {
-      userId,
-      role: ROLE.USER,
-      type: notification.type,
-      title: notification.title,
-      message: notification.message,
-      priority: NotificationPriority.HIGH,
-      link: `/order/${orderId}`,
-      metadata: { orderId },
-      dedupeKey: `${notification.type}:${orderId}:USER:${userId}`,
-    };
-  }
-
-  private calculateVendorEarnings(
-    items: Array<{
-      vendorId: string;
-      quantity: number;
-      unitPrice: Prisma.Decimal;
-    }>,
-    vendorFundedDiscounts: Map<string, Prisma.Decimal> = new Map(),
-  ): Map<string, Prisma.Decimal> {
-    // Decimal-only arithmetic; vendor-funded discounts reduce the vendor's
-    // gross sales before commission (platform-funded ones do not).
-    return computeVendorEarnings(
-      items,
-      VENDOR_COMMISSION_RATE,
-      vendorFundedDiscounts,
-    );
-  }
-
   // ---------------------------------------------------------------------------
   // HELPERS
   // ---------------------------------------------------------------------------
 
+  /**
+   * Publishes the fact for the status the order just moved to. It is published for every order,
+   * also one whose customer account is gone: stock and vouchers must still be handed back, and the
+   * notice consumers skip an order with no customer.
+   */
   private async publishStatusChangeEvent(
     ctx: TransactionContext,
-    orderId: string,
-    nextStatus: OrderStatus,
-    orderUserId: string | null | undefined,
+    change: {
+      orderId: string;
+      previousStatus: OrderStatus;
+      nextStatus: OrderStatus;
+      expiry?: { reason: string };
+    },
   ): Promise<void> {
-    if (!orderUserId) {
-      return;
-    }
+    const { orderId, previousStatus, nextStatus, expiry } = change;
+    const order = await loadOrderForEvent(ctx.tx, orderId);
+    if (!order) return;
 
-    {
-      const order = await ctx.tx.order.findUnique({
-        where: {
-          id: orderId,
-        },
-        include: {
-          user: {
-            select: {
-              id: true,
-              email: true,
-              firstName: true,
-            },
-          },
+    const aggregate = { type: 'order', id: order.id };
+    const base = {
+      orderId: order.id,
+      orderNumber: order.orderNumber,
+      ...orderCustomerFields(order),
+    };
 
-          orderItems: {
-            include: {
-              product: {
-                select: {
-                  name: true,
-                },
-              },
+    switch (nextStatus) {
+      case OrderStatus.CONFIRMED:
+        await ctx.publish({
+          type: DomainEvents.ORDER_CONFIRMED,
+          aggregate,
+          payload: base,
+        });
+        break;
 
-              variant: {
-                select: {
-                  options: true,
-                },
-              },
+      case OrderStatus.PROCESSING:
+        await ctx.publish({
+          type: DomainEvents.ORDER_PROCESSING,
+          aggregate,
+          payload: buildOrderProcessingPayload(order),
+        });
+        break;
 
-              vendor: {
-                select: {
-                  id: true,
-                  email: true,
-                  storeName: true,
-                },
-              },
-            },
-          },
-        },
-      });
-
-      if (!order?.user) {
-        return;
-      }
-
-      const items = order.orderItems.map((item) => ({
-        productName: item.product.name,
-
-        quantity: item.quantity,
-
-        unitPrice: Number(item.unitPrice),
-
-        totalPrice: Number(item.totalPrice),
-
-        variantOptions: item.variant
-          ? (item.variant.options as {
-              name: string;
-              value: string;
-            }[])
-          : undefined,
-      }));
-
-      switch (nextStatus) {
-        case OrderStatus.SHIPPED: {
-          const payload: OrderShippedPayload = {
-            orderId: order.id,
-            orderNumber: order.orderNumber,
-            userId: order.user.id,
-            userEmail: order.user.email,
-            userFirstName: order.user.firstName,
-
-            vendorEmails: order.orderItems.map((item) => ({
-              vendorId: item.vendor.id,
-              email: item.vendor.email,
-              storeName: item.vendor.storeName,
-            })),
-
+      case OrderStatus.SHIPPED:
+        await ctx.publish({
+          type: DomainEvents.ORDER_SHIPPED,
+          aggregate,
+          payload: {
+            ...base,
+            vendorEmails: this.vendorsOf(order),
             trackingNumber: undefined,
+            items: orderEventItems(order),
+          },
+        });
+        break;
 
-            items,
-          };
+      case OrderStatus.DELIVERED:
+        await ctx.publish({
+          type: DomainEvents.ORDER_DELIVERED,
+          aggregate,
+          payload: { ...base, items: orderEventItems(order) },
+        });
+        break;
 
+      case OrderStatus.CANCELLED:
+        if (expiry) {
           await ctx.publish({
-            type: DomainEvents.ORDER_SHIPPED,
-            aggregate: { type: 'order', id: order.id },
-            payload,
+            type: DomainEvents.ORDER_EXPIRED,
+            aggregate,
+            actor: { type: 'system' },
+            payload: {
+              ...base,
+              reason: expiry.reason,
+              previousStatus,
+              items: orderEventItems(order),
+            },
           });
-
-          break;
-        }
-
-        case OrderStatus.DELIVERED: {
-          const payload: OrderDeliveredPayload = {
-            orderId: order.id,
-            orderNumber: order.orderNumber,
-            userId: order.user.id,
-            userEmail: order.user.email,
-            userFirstName: order.user.firstName,
-            items,
-          };
-
-          await ctx.publish({
-            type: DomainEvents.ORDER_DELIVERED,
-            aggregate: { type: 'order', id: order.id },
-            payload,
-          });
-
-          break;
-        }
-
-        case OrderStatus.CANCELLED: {
-          const payload: OrderCancelledPayload = {
-            orderId: order.id,
-            orderNumber: order.orderNumber,
-            userId: order.user.id,
-            userEmail: order.user.email,
-            userFirstName: order.user.firstName,
-
-            reason: undefined,
-
-            refundProcessed: false,
-
-            items,
-          };
-
+        } else {
           await ctx.publish({
             type: DomainEvents.ORDER_CANCELLED,
-            aggregate: { type: 'order', id: order.id },
-            payload,
+            aggregate,
+            payload: {
+              ...base,
+              reason: undefined,
+              refundProcessed: false,
+              previousStatus,
+              items: orderEventItems(order),
+            },
           });
-
-          break;
         }
-      }
+        break;
+
+      default:
+        // REFUND_PENDING and REFUNDED are published by the refund workflow, not here.
+        break;
     }
+  }
+
+  private vendorsOf(
+    order: OrderForEvent,
+  ): { vendorId: string; email: string; storeName: string }[] {
+    return order.orderItems.map((item) => ({
+      vendorId: item.vendor.id,
+      email: item.vendor.email,
+      storeName: item.vendor.storeName,
+    }));
   }
 }

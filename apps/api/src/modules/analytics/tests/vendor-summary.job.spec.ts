@@ -1,11 +1,12 @@
 import { NotificationType, ROLE } from '@prisma/client';
 import { generateJobId } from '@api/common/utils';
-import { RABBITMQ_QUEUES } from '@api/infrastructure/messaging/rabbitmq/rabbitmq.constants';
+import { FakeTransactionRunner } from '@api/infrastructure/database/tests/fake-transaction-runner-spec';
+import { RABBITMQ_ROUTING_KEYS } from '@api/infrastructure/messaging/rabbitmq/rabbitmq.constants';
 import { VendorSummaryJob } from '../jobs/vendor-summary.job';
 
 describe('VendorSummaryJob', () => {
   let prisma: { $queryRaw: jest.Mock; vendor: { findMany: jest.Mock } };
-  let rabbitmq: { publish: jest.Mock };
+  let runner: FakeTransactionRunner;
   let templates: { weeklyVendorSummary: jest.Mock };
   let redis: { get: jest.Mock; set: jest.Mock; eval: jest.Mock };
   let cron: VendorSummaryJob;
@@ -27,7 +28,7 @@ describe('VendorSummaryJob', () => {
       $queryRaw: jest.fn().mockResolvedValue([]),
       vendor: { findMany: jest.fn().mockResolvedValue([]) },
     };
-    rabbitmq = { publish: jest.fn().mockResolvedValue(true) };
+    runner = new FakeTransactionRunner();
     templates = {
       weeklyVendorSummary: jest.fn().mockReturnValue('<html>summary</html>'),
     };
@@ -38,7 +39,7 @@ describe('VendorSummaryJob', () => {
     };
     cron = new VendorSummaryJob(
       prisma as never,
-      rabbitmq as never,
+      runner as never,
       templates as never,
       redis as never,
     );
@@ -63,7 +64,7 @@ describe('VendorSummaryJob', () => {
     await cron.handleWeeklySummary();
 
     expect(prisma.vendor.findMany).not.toHaveBeenCalled();
-    expect(rabbitmq.publish).not.toHaveBeenCalled();
+    expect(runner.emitted).toEqual([]);
     expect((cron as any).logger.log).toHaveBeenCalledWith(
       expect.objectContaining({
         weekStart: weekStartStr,
@@ -108,15 +109,20 @@ describe('VendorSummaryJob', () => {
       weekEnd: '2026-11-27',
       currency: 'NGN',
     });
-    expect(rabbitmq.publish).toHaveBeenCalledWith(RABBITMQ_QUEUES.EMAILS, {
+    const email = runner.emitted.find(
+      (e) => e.eventType === RABBITMQ_ROUTING_KEYS.EMAIL_DISPATCH,
+    );
+    expect(email?.payload).toEqual({
       to: 'v@shop.com',
       subject: 'Your Weekly Earnings Summary - NUTS',
       html: '<html>summary</html>',
       type: 'vendor_weekly_summary',
       metadata: { vendorId: 'vendor-1', weekStart: weekStartStr },
     });
-    expect(rabbitmq.publish).toHaveBeenCalledWith(
-      RABBITMQ_QUEUES.NOTIFICATIONS,
+    const notice = runner.emitted.find(
+      (e) => e.eventType === RABBITMQ_ROUTING_KEYS.NOTIFICATION_DISPATCH,
+    );
+    expect(notice?.payload).toEqual(
       expect.objectContaining({
         userId: 'vendor-1',
         role: ROLE.VENDOR,
@@ -124,6 +130,16 @@ describe('VendorSummaryJob', () => {
         link: '/vendor/analytics',
       }),
     );
+    expect(runner.published).toEqual([
+      {
+        type: 'vendor.weekly_summary_ready',
+        aggregate: { type: 'vendor', id: 'vendor-1' },
+        payload: {
+          vendorId: 'vendor-1',
+          period: { start: weekStartStr, end: '2026-11-27' },
+        },
+      },
+    ]);
     expect(redis.set).toHaveBeenCalledWith(
       `weekly-summary:${generateJobId('weekly-summary', 'vendor-1', weekStartStr)}`,
       'sent',
@@ -152,7 +168,8 @@ describe('VendorSummaryJob', () => {
 
     await cron.handleWeeklySummary();
 
-    expect(rabbitmq.publish).not.toHaveBeenCalled();
+    expect(runner.emitted).toEqual([]);
+    expect(runner.published).toEqual([]);
   });
 
   it('skips a vendor that is no longer active or approved, and keeps the rest', async () => {
@@ -166,10 +183,10 @@ describe('VendorSummaryJob', () => {
 
     await cron.handleWeeklySummary();
 
-    const emails = rabbitmq.publish.mock.calls.filter(
-      (c) => c[0] === RABBITMQ_QUEUES.EMAILS,
+    const emails = runner.emitted.filter(
+      (e) => e.eventType === RABBITMQ_ROUTING_KEYS.EMAIL_DISPATCH,
     );
-    expect(emails.map((c) => c[1].to)).toEqual(['two@shop.com']);
+    expect(emails.map((e) => e.payload.to)).toEqual(['two@shop.com']);
   });
 
   it('does nothing when another instance holds the lock', async () => {
@@ -182,7 +199,7 @@ describe('VendorSummaryJob', () => {
     expect(redis.eval).not.toHaveBeenCalled();
   });
 
-  it('logs a failure and rethrows it so the scheduler records the run as failed', async () => {
+  it('logs a failure and rethrows it so the schedule records the run as failed', async () => {
     prisma.$queryRaw.mockRejectedValue(new Error('db down'));
 
     await expect(cron.handleWeeklySummary()).rejects.toThrow('db down');

@@ -19,8 +19,3 @@ export function buildPaginationMeta(
     hasPreviousPage: page > 1,
   };
 }
-
-/**
- * @deprecated Use `buildPaginationMeta` instead. Kept for backward compatibility.
- */
-export const createPaginationMeta = buildPaginationMeta;

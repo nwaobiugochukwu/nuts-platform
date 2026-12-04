@@ -20,9 +20,7 @@ import {
   TrackingService,
   type CartItemChange,
 } from '@api/modules/tracking/services/tracking.service';
-import { WorkflowClientService } from '@api/infrastructure/workflows/workflow-client.service';
-import { TASK_QUEUES } from '@api/infrastructure/workflows/workflow.config';
-import { ABANDONED_CART } from '@api/common/constants';
+import { CART_CACHE_PREFIX } from '@api/common/constants/cache.constants';
 
 import { UpdateCartItemDto } from '../dto/update-cart-item.dto';
 
@@ -34,7 +32,7 @@ import { RemoveCartItemResponseDto } from '../dto/responses/remove-cart-item.dto
 import { UpdateCartItemResponseDto } from '../dto/responses/update-cart-item.dto';
 import type { CartRecommendationContextDto } from '../dto/add-to-cart-quantity.dto';
 
-export const CART_CACHE_PREFIX = 'user:cart:v3:';
+export { CART_CACHE_PREFIX };
 
 /*
  * Cart data is user-specific, so the cache key MUST contain the user ID.
@@ -135,7 +133,6 @@ export class CartService {
     private readonly cacheService: CacheService,
     private readonly transactions: TransactionRunnerService,
     @Optional() private readonly tracking?: TrackingService,
-    @Optional() private readonly temporal?: WorkflowClientService,
   ) {}
 
   // ---------------------------------------------------------------------------
@@ -485,8 +482,6 @@ export class CartService {
       );
     }
 
-    this.signalCartActivity(addedCartId, userId);
-
     return {
       cart: response.cart,
       addedItem,
@@ -514,7 +509,6 @@ export class CartService {
     const normalizedVariantId = this.normalizeVariantId(variantId);
     let quantityChange: { added: boolean; change: CartItemChange } | null =
       null;
-    let updatedCartId = '';
 
     await this.runSerializableTransaction(async (tx) => {
       let cartItem = await tx.cartItem.findFirst({
@@ -634,7 +628,6 @@ export class CartService {
           surface: 'CART',
         },
       };
-      updatedCartId = cartItem.cart.id;
 
       /*
        * Quantity <= 0 means remove.
@@ -706,8 +699,6 @@ export class CartService {
     }
 
     await this.invalidateCartCache(userId);
-
-    if (updatedCartId) this.signalCartActivity(updatedCartId, userId);
 
     const cart = await this.getOrCreateActiveCart(userId);
 
@@ -801,10 +792,6 @@ export class CartService {
 
     const cart = await this.getOrCreateActiveCart(userId);
 
-    // W7: signal the cart-recovery workflow that there's been activity (item removed).
-    const cartId = removedItems[0]?.cartId;
-    if (cartId) this.signalCartActivity(cartId, userId);
-
     return {
       cart: this.toResponse(cart),
     };
@@ -817,25 +804,44 @@ export class CartService {
   async clearCart(userId: string): Promise<ClearCartResponseDto> {
     await this.usersService.assertActiveAccount(userId);
 
-    const removedItems = await this.prisma.cartItem.findMany({
-      where: { cart: { userId, checkedOut: false } },
-      select: {
-        cartId: true,
-        productId: true,
-        variantId: true,
-        quantity: true,
-        product: { select: { vendorId: true, categoryId: true } },
-      },
-    });
+    // The lines go and `cart.cleared` is written in one transaction: the fact exists if and only if the clear does.
+    const { removedItems, result } = await this.transactions.run(
+      async (ctx) => {
+        const lines = await ctx.tx.cartItem.findMany({
+          where: { cart: { userId, checkedOut: false } },
+          select: {
+            cartId: true,
+            productId: true,
+            variantId: true,
+            quantity: true,
+            product: { select: { vendorId: true, categoryId: true } },
+          },
+        });
 
-    const result = await this.prisma.cartItem.deleteMany({
-      where: {
-        cart: {
-          userId,
-          checkedOut: false,
-        },
+        const deleted = await ctx.tx.cartItem.deleteMany({
+          where: {
+            cart: {
+              userId,
+              checkedOut: false,
+            },
+          },
+        });
+
+        if (deleted.count > 0 && lines[0]) {
+          await ctx.publish({
+            type: 'cart.cleared',
+            aggregate: { type: 'cart', id: lines[0].cartId },
+            payload: {
+              cartId: lines[0].cartId,
+              userId,
+              itemCount: deleted.count,
+            },
+          });
+        }
+        return { removedItems: lines, result: deleted };
       },
-    });
+      { name: 'cart.clear' },
+    );
 
     if (result.count > 0) {
       const tracking = this.tracking;
@@ -858,10 +864,6 @@ export class CartService {
     }
 
     await this.invalidateCartCache(userId);
-
-    // W7: tell the cart-recovery workflow the cart was cleared (no need to remind).
-    const cartId = removedItems[0]?.cartId;
-    if (cartId) this.signalCartClosed(cartId);
 
     const cart = await this.getOrCreateActiveCart(userId);
 
@@ -1219,35 +1221,6 @@ export class CartService {
   private async invalidateCartCache(userId: string): Promise<void> {
     await this.cacheService.del(this.getCacheKey(userId));
     await this.cacheService.invalidateRecommendations(userId);
-  }
-
-  /** W7: reset the abandoned-cart recovery timer when the cart changes. */
-  private signalCartActivity(cartId: string, userId: string): void {
-    const updatedAtMs = Date.now();
-    void this.temporal
-      ?.signalWithStart({
-        workflowType: 'cartRecoveryWorkflow',
-        workflowId: `cart-recovery:${cartId}`,
-        taskQueue: TASK_QUEUES.lifecycle,
-        args: [
-          {
-            cartId,
-            userId,
-            reminderDelayMs:
-              ABANDONED_CART.FIRST_REMINDER_HOURS * 60 * 60 * 1000,
-          },
-        ],
-        signal: 'cartActivity',
-        signalArgs: [{ updatedAtMs }],
-      })
-      .catch(() => undefined);
-  }
-
-  /** W7: tell the workflow the cart is done so it exits without sending a reminder. */
-  private signalCartClosed(cartId: string): void {
-    void this.temporal
-      ?.signal(`cart-recovery:${cartId}`, 'cartClosed')
-      .catch(() => undefined);
   }
 
   // ---------------------------------------------------------------------------

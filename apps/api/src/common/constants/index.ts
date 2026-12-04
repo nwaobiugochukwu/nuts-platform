@@ -20,11 +20,6 @@ export const ABANDONED_CART = {
 export const LOW_STOCK = {
   THRESHOLD: 5,
   DUPLICATE_WINDOW_HOURS: 24,
-  CRON_SCHEDULE: '0 6 * * *', // daily at 06:00
-} as const;
-
-export const VENDOR_SUMMARY = {
-  CRON_SCHEDULE: '0 8 * * 1', // every Monday at 08:00
 } as const;
 
 export const UNPAID_ORDER_EXPIRATION = {

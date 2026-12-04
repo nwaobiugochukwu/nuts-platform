@@ -84,6 +84,8 @@ export interface AbandonedCartData {
   totalAmount: number;
   currency: string;
   reminderType: 'first' | 'second';
+  /** Signed one-click link; shown in the footer of this promotional email. */
+  unsubscribeUrl?: string;
 }
 
 export interface LowStockData {
@@ -155,8 +157,8 @@ export class EmailTemplatesService {
           </table>`;
   }
 
-  private escapeHtml(text: string): string {
-    return text
+  private escapeHtml(text: string | number | null | undefined): string {
+    return String(text ?? '')
       .replace(/&/g, '&amp;')
       .replace(/</g, '&lt;')
       .replace(/>/g, '&gt;')
@@ -179,8 +181,8 @@ export class EmailTemplatesService {
       </div>
 
       <div style="padding-top:24px;color:#475569;line-height:1.7;font-size:15px">
-        <p style="margin:0 0 4px">Hello <strong style="color:#111827">${data.vendorStoreName}</strong>,</p>
-        <p style="margin:0 0 24px">A new order <strong style="color:#111827">#${data.orderNumber}</strong> has been placed by <strong style="color:#111827">${data.customerName}</strong>.</p>
+        <p style="margin:0 0 4px">Hello <strong style="color:#111827">${this.escapeHtml(data.vendorStoreName)}</strong>,</p>
+        <p style="margin:0 0 24px">A new order <strong style="color:#111827">#${this.escapeHtml(data.orderNumber)}</strong> has been placed by <strong style="color:#111827">${this.escapeHtml(data.customerName)}</strong>.</p>
 
         ${itemsHtml}
 
@@ -210,8 +212,8 @@ export class EmailTemplatesService {
       </div>
 
       <div style="padding-top:24px;color:#475569;line-height:1.7;font-size:15px">
-        <p style="margin:0 0 4px">Hello <strong style="color:#111827">${data.customerName}</strong>,</p>
-        <p style="margin:0 0 24px">Great news! Your order <strong style="color:#111827">#${data.orderNumber}</strong> is on its way.</p>
+        <p style="margin:0 0 4px">Hello <strong style="color:#111827">${this.escapeHtml(data.customerName)}</strong>,</p>
+        <p style="margin:0 0 24px">Great news! Your order <strong style="color:#111827">#${this.escapeHtml(data.orderNumber)}</strong> is on its way.</p>
 
         ${itemsHtml}
 
@@ -221,7 +223,7 @@ export class EmailTemplatesService {
         <!-- Tracking Number -->
         <div style="background:#f8fafc;border:2px dashed #e2e8f0;border-radius:12px;padding:20px;margin-top:20px;text-align:center">
           <p style="margin:0 0 6px;font-size:12px;text-transform:uppercase;letter-spacing:1px;color:#667085;font-weight:600">Tracking Number</p>
-          <p style="margin:0 0 4px;font-size:22px;font-weight:800;color:#111827;letter-spacing:1px">${data.trackingNumber}</p>
+          <p style="margin:0 0 4px;font-size:22px;font-weight:800;color:#111827;letter-spacing:1px">${this.escapeHtml(data.trackingNumber)}</p>
           <p style="margin:0;font-size:13px;color:#94a3b8">Use this number to track your package</p>
         </div>`
             : ''
@@ -230,7 +232,7 @@ export class EmailTemplatesService {
         <!-- Shipping Address -->
         <div style="background:#f8fafc;border-radius:12px;padding:16px 20px;margin-top:20px">
           <p style="margin:0 0 4px;font-size:12px;text-transform:uppercase;letter-spacing:1px;color:#667085;font-weight:600">Shipping to</p>
-          <p style="margin:0;color:#111827;font-size:15px">${data.shippingAddress}</p>
+          <p style="margin:0;color:#111827;font-size:15px">${this.escapeHtml(data.shippingAddress)}</p>
         </div>
 
         <p style="margin-top:24px;text-align:center;font-size:14px;color:#94a3b8">We'll notify you when your order is delivered.</p>
@@ -253,8 +255,8 @@ export class EmailTemplatesService {
       </div>
 
       <div style="padding-top:24px;color:#475569;line-height:1.7;font-size:15px">
-        <p style="margin:0 0 4px">Hello <strong style="color:#111827">${data.customerName}</strong>,</p>
-        <p style="margin:0 0 24px">Your order <strong style="color:#111827">#${data.orderNumber}</strong> has been delivered. We hope you love your purchase!</p>
+        <p style="margin:0 0 4px">Hello <strong style="color:#111827">${this.escapeHtml(data.customerName)}</strong>,</p>
+        <p style="margin:0 0 24px">Your order <strong style="color:#111827">#${this.escapeHtml(data.orderNumber)}</strong> has been delivered. We hope you love your purchase!</p>
 
         ${itemsHtml}
 
@@ -285,8 +287,8 @@ export class EmailTemplatesService {
       </div>
 
       <div style="padding-top:24px;color:#475569;line-height:1.7;font-size:15px">
-        <p style="margin:0 0 4px">Hello <strong style="color:#111827">${data.customerName}</strong>,</p>
-        <p style="margin:0 0 24px">Your order <strong style="color:#111827">#${data.orderNumber}</strong> has been cancelled.</p>
+        <p style="margin:0 0 4px">Hello <strong style="color:#111827">${this.escapeHtml(data.customerName)}</strong>,</p>
+        <p style="margin:0 0 24px">Your order <strong style="color:#111827">#${this.escapeHtml(data.orderNumber)}</strong> has been cancelled.</p>
 
         ${itemsHtml}
 
@@ -296,7 +298,7 @@ export class EmailTemplatesService {
         <!-- Reason -->
         <div style="background:#f8fafc;border-radius:12px;padding:16px 20px;margin-top:20px">
           <p style="margin:0 0 4px;font-size:12px;text-transform:uppercase;letter-spacing:1px;color:#667085;font-weight:600">Reason</p>
-          <p style="margin:0;color:#111827;font-size:15px">${data.reason}</p>
+          <p style="margin:0;color:#111827;font-size:15px">${this.escapeHtml(data.reason)}</p>
         </div>`
             : ''
         }
@@ -335,15 +337,15 @@ export class EmailTemplatesService {
       </div>
 
       <div style="padding-top:24px;color:#475569;line-height:1.7;font-size:15px">
-        <p style="margin:0 0 4px">Hello <strong style="color:#111827">${data.customerName}</strong>,</p>
-        <p style="margin:0 0 24px">The payment for order <strong style="color:#111827">#${data.orderNumber}</strong> could not be processed.</p>
+        <p style="margin:0 0 4px">Hello <strong style="color:#111827">${this.escapeHtml(data.customerName)}</strong>,</p>
+        <p style="margin:0 0 24px">The payment for order <strong style="color:#111827">#${this.escapeHtml(data.orderNumber)}</strong> could not be processed.</p>
 
         ${
           data.reason
             ? `
         <div style="background:#fef2f2;border-radius:12px;padding:16px 20px;margin-bottom:20px">
           <p style="margin:0 0 4px;font-size:12px;text-transform:uppercase;letter-spacing:1px;color:#dc2626;font-weight:600">Reason</p>
-          <p style="margin:0;color:#111827;font-size:15px">${data.reason}</p>
+          <p style="margin:0;color:#111827;font-size:15px">${this.escapeHtml(data.reason)}</p>
         </div>`
             : ''
         }
@@ -375,7 +377,7 @@ export class EmailTemplatesService {
       </div>
 
       <div style="padding-top:24px;color:#475569;line-height:1.7;font-size:15px;text-align:center">
-        <p style="margin:0 0 4px">Hello <strong style="color:#111827">${data.referrerName}</strong>,</p>
+        <p style="margin:0 0 4px">Hello <strong style="color:#111827">${this.escapeHtml(data.referrerName)}</strong>,</p>
         <p style="margin:0 0 24px">Someone you referred just made a purchase. You've earned a reward!</p>
 
         <div style="background:#f5f3ff;border-radius:16px;padding:28px 20px;margin-bottom:20px">
@@ -402,8 +404,8 @@ export class EmailTemplatesService {
       </div>
 
       <div style="padding-top:24px;color:#475569;line-height:1.7;font-size:15px">
-        <p style="margin:0 0 4px">Hello <strong style="color:#111827">${data.vendorStoreName}</strong>,</p>
-        <p style="margin:0 0 24px">Your earnings from order <strong style="color:#111827">#${data.orderNumber}</strong> have been credited.</p>
+        <p style="margin:0 0 4px">Hello <strong style="color:#111827">${this.escapeHtml(data.vendorStoreName)}</strong>,</p>
+        <p style="margin:0 0 24px">Your earnings from order <strong style="color:#111827">#${this.escapeHtml(data.orderNumber)}</strong> have been credited.</p>
 
         <div style="background:#ecfdf5;border-radius:16px;padding:28px 20px;margin-bottom:20px;text-align:center">
           <p style="margin:0 0 6px;font-size:14px;color:#667085">Amount Credited</p>
@@ -438,11 +440,11 @@ export class EmailTemplatesService {
         </div>
         <p style="margin:0 0 8px;font-size:12px;letter-spacing:1.5px;color:#7c3aed;text-transform:uppercase;font-weight:600">Weekly summary</p>
         <h1 style="margin:0;font-size:28px;color:#111827;font-weight:800">Your Weekly Earnings Report</h1>
-        <p style="margin:8px 0 0;font-size:14px;color:#667085">${data.weekStart} — ${data.weekEnd}</p>
+        <p style="margin:8px 0 0;font-size:14px;color:#667085">${this.escapeHtml(data.weekStart)} — ${this.escapeHtml(data.weekEnd)}</p>
       </div>
 
       <div style="padding-top:24px;color:#475569;line-height:1.7;font-size:15px">
-        <p style="margin:0 0 4px">Hello <strong style="color:#111827">${data.vendorStoreName}</strong>,</p>
+        <p style="margin:0 0 4px">Hello <strong style="color:#111827">${this.escapeHtml(data.vendorStoreName)}</strong>,</p>
         <p style="margin:0 0 24px">Here's your performance summary for this week.</p>
 
         <!-- KPI Cards -->
@@ -503,7 +505,7 @@ export class EmailTemplatesService {
 
   abandonedCartReminder(data: AbandonedCartData): string {
     const greeting = data.firstName
-      ? `Hello <strong style="color:#111827">${data.firstName}</strong>`
+      ? `Hello <strong style="color:#111827">${this.escapeHtml(data.firstName)}</strong>`
       : 'Hello';
     const message =
       data.reminderType === 'first'
@@ -532,6 +534,11 @@ export class EmailTemplatesService {
         <a href="${this.getCartUrl()}" style="display:inline-block;background:#7c3aed;color:#fff;padding:14px 36px;border-radius:8px;text-decoration:none;font-weight:600;font-size:16px">Complete Your Purchase</a>
 
         <p style="margin-top:24px;font-size:14px;color:#94a3b8">Your cart items are reserved for a limited time. Don't miss out!</p>
+        ${
+          data.unsubscribeUrl
+            ? `<p style="margin-top:16px;font-size:12px;color:#94a3b8">Don't want reminders like this? <a href="${this.escapeHtml(data.unsubscribeUrl)}" style="color:#7c3aed">Unsubscribe</a></p>`
+            : ''
+        }
       </div>
     `);
   }
@@ -553,7 +560,7 @@ export class EmailTemplatesService {
       </div>
 
       <div style="padding-top:24px;color:#475569;line-height:1.7;font-size:15px">
-        <p style="margin:0 0 4px">Hello <strong style="color:#111827">${data.vendorStoreName}</strong>,</p>
+        <p style="margin:0 0 4px">Hello <strong style="color:#111827">${this.escapeHtml(data.vendorStoreName)}</strong>,</p>
         <p style="margin:0 0 24px">Your product <strong style="color:#111827">${this.escapeHtml(itemName)}</strong> is running low on stock.</p>
 
         <div style="background:#fef2f2;border:2px solid #fecaca;border-radius:16px;padding:24px 20px;margin-bottom:20px;text-align:center">

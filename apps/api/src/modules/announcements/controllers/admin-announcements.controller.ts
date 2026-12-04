@@ -70,16 +70,20 @@ export class AdminAnnouncementsController {
   update(
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: UpdateAdminAnnouncementDto,
+    @GetUser('id') adminId: string,
   ) {
-    return this.announcements.updateDraft(id, dto);
+    return this.announcements.updateDraft(id, dto, adminId);
   }
 
   @Audit({ action: 'ANNOUNCEMENT_PUBLISH_STARTED', entity: 'Announcement' })
   @Post(':id/publish')
   @ApiOperation({ summary: 'Publish an announcement to its selected audience' })
   @Message('Announcement delivery started')
-  publish(@Param('id', ParseUUIDPipe) id: string) {
-    return this.announcements.publishNow(id);
+  publish(
+    @Param('id', ParseUUIDPipe) id: string,
+    @GetUser('id') adminId: string,
+  ) {
+    return this.announcements.publishNow(id, adminId);
   }
 
   @Audit({ action: 'ANNOUNCEMENT_SCHEDULED', entity: 'Announcement' })
@@ -89,8 +93,9 @@ export class AdminAnnouncementsController {
   schedule(
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: ScheduleAdminAnnouncementDto,
+    @GetUser('id') adminId: string,
   ) {
-    return this.announcements.schedule(id, dto);
+    return this.announcements.schedule(id, dto, adminId);
   }
 
   @Audit({ action: 'ANNOUNCEMENT_ARCHIVED', entity: 'Announcement' })
@@ -99,7 +104,10 @@ export class AdminAnnouncementsController {
     summary: 'Archive a completed, draft, or failed announcement',
   })
   @Message('Announcement archived successfully')
-  archive(@Param('id', ParseUUIDPipe) id: string) {
-    return this.announcements.archive(id);
+  archive(
+    @Param('id', ParseUUIDPipe) id: string,
+    @GetUser('id') adminId: string,
+  ) {
+    return this.announcements.archive(id, adminId);
   }
 }

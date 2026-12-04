@@ -7,7 +7,7 @@
  * The api, worker and jobs each start independently of the compiler (they only
  * run what it builds). On a fresh checkout `dist/` does not exist yet, so each
  * program waits here instead of crashing and restarting until the first build
- * finishes. Gives up after two minutes with a clear message.
+ * finishes. Gives up after five minutes (WAIT_FOR_DIST_SECONDS) with a clear message.
  */
 import { existsSync } from 'node:fs';
 
@@ -17,7 +17,8 @@ if (!target) {
   process.exit(2);
 }
 
-const deadline = Date.now() + 120_000;
+// The first build of the whole api takes a while, and three containers wait for it at once.
+const deadline = Date.now() + Number(process.env.WAIT_FOR_DIST_SECONDS ?? 300) * 1000;
 let announced = false;
 while (!existsSync(target)) {
   if (!announced) {

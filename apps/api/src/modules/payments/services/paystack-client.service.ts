@@ -40,8 +40,13 @@ export class PaystackClientService {
     private readonly circuitBreaker: CircuitBreakerService,
   ) {}
 
+  /**
+   * Asks Paystack for a transaction. A failed call returns null, unless `throwOnError` is set (the
+   * payment-verification workflow needs a transient error to throw so Temporal retries it).
+   */
   async verifyTransaction(
     reference: string,
+    options?: { throwOnError?: boolean },
   ): Promise<PaystackApiResponse<PaystackVerifyData> | null> {
     const url =
       `${PAYSTACK_TRANSACTION_VERIFY_BASE_URL}/` +
@@ -51,6 +56,7 @@ export class PaystackClientService {
       return await this.get<PaystackApiResponse<PaystackVerifyData>>(url);
     } catch (error) {
       this.logger.error('Paystack verification request failed', error);
+      if (options?.throwOnError) throw error;
 
       return null;
     }

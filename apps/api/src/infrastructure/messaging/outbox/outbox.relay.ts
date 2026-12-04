@@ -3,24 +3,37 @@
   sanitizeRequestId,
 } from '@api/common/request-context/request-context.util';
 import { Injectable, Logger } from '@nestjs/common';
-import { Cron, Interval } from '@nestjs/schedule';
+import { Interval } from '@nestjs/schedule';
 import { OutboxStatus } from '@prisma/client';
 import { PrismaService } from '../../database/prisma.service';
+import { DomainEvents } from '../events/domain-events.constants';
+import { isOpsEvent, summarizeError } from '../events/ops-event.util';
 import { RabbitMQService } from '../rabbitmq/rabbitmq.service';
+import { appendEnvelopeRow } from './outbox-append.util';
 import { isOutboxExhausted, outboxRetryDelayMs } from './outbox-backoff.util';
 import {
   getErrorCode,
   getErrorMessage,
 } from '@api/common/utils/error-details.util';
 
+/** The stalled report becomes an ops event at most this often. */
+export const STALLED_PUBLISH_INTERVAL_MS = 15 * 60 * 1000;
+
+/** Immediate follow-up passes after wake hints that arrived mid-pass, before falling back to the poll. */
+export const MAX_TRAILING_PASSES = 5;
+
 @Injectable()
 export class OutboxRelay {
   private readonly logger = new Logger(OutboxRelay.name);
   private isProcessing = false;
+  /** A wake arrived while a pass was running; one more pass is owed. */
+  private wakePending = false;
   private warnedMissingTable = false;
   private warnedBrokerUnavailable = false;
   private readonly staleClaimMs = 5 * 60 * 1000;
   private claimed = new Map<string, number>();
+  private claimedTypes = new Map<string, string>();
+  private lastStalledPublishAt = 0;
 
   constructor(
     private readonly prisma: PrismaService,
@@ -33,6 +46,9 @@ export class OutboxRelay {
    * become visible only after the surrounding database transaction commits.
    */
   public notifyNewEvent(): void {
+    // A wake mid-pass is not dropped: rows committed after that pass read the table need one more
+    // pass. Any number of wakes during one pass owe just one.
+    if (this.isProcessing) this.wakePending = true;
     void this.processOutboxEvents();
   }
 
@@ -43,6 +59,18 @@ export class OutboxRelay {
    */
   @Interval(10000)
   async processOutboxEvents(): Promise<void> {
+    if (this.isProcessing) return;
+    await this.runPass();
+    // Follow-up passes for wakes that arrived mid-pass, capped so a constant stream of wakes cannot
+    // monopolise the event loop; past the cap the poll takes over.
+    for (let i = 0; this.wakePending && i < MAX_TRAILING_PASSES; i += 1) {
+      this.wakePending = false;
+      await this.runPass();
+    }
+    this.wakePending = false;
+  }
+
+  private async runPass(): Promise<void> {
     if (this.isProcessing) return;
     if (!this.rabbitmq.isAvailable()) {
       if (!this.warnedBrokerUnavailable) {
@@ -96,6 +124,9 @@ export class OutboxRelay {
       });
       this.claimed = new Map(
         pendingEvents.map((event) => [event.id, event.attempts]),
+      );
+      this.claimedTypes = new Map(
+        pendingEvents.map((event) => [event.id, event.eventType]),
       );
 
       if (pendingEvents.length === 0) {
@@ -179,6 +210,7 @@ export class OutboxRelay {
       this.logger.error(`Error in outbox relay execution: ${errorMessage}`);
     } finally {
       this.claimed = new Map();
+      this.claimedTypes = new Map();
       this.isProcessing = false;
     }
   }
@@ -198,20 +230,39 @@ export class OutboxRelay {
       ids.map(async (id) => {
         const attemptsMade = (this.claimed.get(id) ?? 0) + 1;
         const dead = isOutboxExhausted(attemptsMade);
-        await this.prisma.outboxEvent.updateMany({
-          where: {
-            id,
-            ...(onlyProcessing ? { status: OutboxStatus.PROCESSING } : {}),
-          },
-          data: {
-            status: dead ? OutboxStatus.DEAD : OutboxStatus.FAILED,
-            attempts: { increment: 1 },
-            lastError,
-            nextAttemptAt: dead
-              ? null
-              : new Date(Date.now() + outboxRetryDelayMs(attemptsMade)),
-          },
-        });
+        const data = {
+          status: dead ? OutboxStatus.DEAD : OutboxStatus.FAILED,
+          attempts: { increment: 1 },
+          lastError,
+          nextAttemptAt: dead
+            ? null
+            : new Date(Date.now() + outboxRetryDelayMs(attemptsMade)),
+        };
+        const where = {
+          id,
+          ...(onlyProcessing ? { status: OutboxStatus.PROCESSING } : {}),
+        };
+        const eventType = this.claimedTypes.get(id);
+        if (dead && eventType && !isOpsEvent(eventType)) {
+          // The ops event is written in the same transaction as the status change, so a DEAD row
+          // is never silent. An ops event that itself dies does not publish another (no loop).
+          await this.prisma.$transaction(async (tx) => {
+            const result = await tx.outboxEvent.updateMany({ where, data });
+            if (result.count === 0) return;
+            await appendEnvelopeRow(tx, {
+              type: DomainEvents.OUTBOX_EVENT_DEAD,
+              aggregate: { type: 'outbox', id },
+              payload: {
+                outboxEventId: id,
+                eventType,
+                attempts: attemptsMade,
+                lastError: summarizeError(lastError),
+              },
+            });
+          });
+        } else {
+          await this.prisma.outboxEvent.updateMany({ where, data });
+        }
         if (dead) {
           this.logger.error(
             `Outbox event ${id} is DEAD after ${attemptsMade} attempts: ${lastError}`,
@@ -221,10 +272,23 @@ export class OutboxRelay {
     );
   }
 
-  @Cron('0 0 3 * * *', {
-    name: 'outbox-published-retention-cleanup',
-    timeZone: 'Africa/Lagos',
-  })
+  /**
+   * Events that exhausted every retry are kept for 180 days so they can be investigated and
+   * replayed, then removed: their payloads can hold personal data and would otherwise live forever.
+   */
+  private async pruneDeadEvents(): Promise<void> {
+    const cutoff = new Date(Date.now() - 180 * 24 * 60 * 60 * 1000);
+    const result = await this.prisma.outboxEvent.deleteMany({
+      where: { status: OutboxStatus.DEAD, createdAt: { lt: cutoff } },
+    });
+    if (result.count > 0) {
+      this.logger.log(
+        `Outbox retention removed ${result.count} dead event(s) older than 180 days.`,
+      );
+    }
+  }
+
+  // Run by the `outbox-published-retention-cleanup` Temporal Schedule (scheduled-jobs.constants.ts).
   async prunePublishedEvents(): Promise<void> {
     const retentionCutoff = new Date(Date.now() - 90 * 24 * 60 * 60 * 1000);
 
@@ -239,6 +303,7 @@ export class OutboxRelay {
         take: 1000,
       });
 
+      await this.pruneDeadEvents();
       if (expiredEvents.length === 0) return;
 
       const result = await this.prisma.outboxEvent.deleteMany({
@@ -258,10 +323,7 @@ export class OutboxRelay {
     }
   }
 
-  @Cron('0 */5 * * * *', {
-    name: 'outbox-stalled-event-alert',
-    timeZone: 'Africa/Lagos',
-  })
+  // Run by the `outbox-stalled-event-alert` Temporal Schedule (scheduled-jobs.constants.ts).
   async reportStalledEvents(): Promise<void> {
     try {
       const now = Date.now();
@@ -291,6 +353,7 @@ export class OutboxRelay {
         },
       });
       if (events.length > 0) {
+        this.publishStalledReport(events, now);
         this.logger.error(
           `Outbox reliability alert: sample contains ${events.length} delayed, stuck, or exhausted event(s) (maximum 20). RabbitMQ available: ${this.rabbitmq.isAvailable()}. PENDING rows with zero attempts have not been claimed by the relay. Sample: ${JSON.stringify(events)}`,
         );
@@ -300,5 +363,56 @@ export class OutboxRelay {
         `Unable to inspect outbox health: ${getErrorMessage(error)}`,
       );
     }
+  }
+
+  /**
+   * Publishes the stalled report as an ops event, at most once per interval even though the check
+   * runs every 5 minutes and DEAD rows stay in the sample until they are replayed. Best effort:
+   * the broker or database may be the thing that is unhealthy, so a failure only logs.
+   */
+  private publishStalledReport(
+    events: Array<{
+      id: string;
+      eventType: string;
+      status: OutboxStatus;
+      attempts: number;
+      createdAt: Date;
+    }>,
+    now: number,
+  ): void {
+    if (now - this.lastStalledPublishAt < STALLED_PUBLISH_INTERVAL_MS) return;
+    this.lastStalledPublishAt = now;
+    const count = (status: OutboxStatus) =>
+      events.filter((event) => event.status === status).length;
+    const oldest = Math.min(
+      ...events.map((event) => event.createdAt.getTime()),
+    );
+    this.prisma
+      .$transaction((tx) =>
+        appendEnvelopeRow(tx, {
+          type: DomainEvents.OUTBOX_EVENT_STALLED,
+          aggregate: { type: 'outbox', id: 'relay' },
+          payload: {
+            pending: count(OutboxStatus.PENDING),
+            stuck: count(OutboxStatus.PROCESSING),
+            dead: count(OutboxStatus.DEAD),
+            oldestAgeSeconds: Math.max(0, Math.round((now - oldest) / 1000)),
+            brokerAvailable: this.rabbitmq.isAvailable(),
+            sample: events.slice(0, 10).map((event) => ({
+              outboxEventId: event.id,
+              eventType: event.eventType,
+              status: event.status,
+              attempts: event.attempts,
+            })),
+          },
+        }),
+      )
+      .catch((error: unknown) => {
+        // Retry at the next check rather than waiting a whole interval.
+        this.lastStalledPublishAt = 0;
+        this.logger.warn(
+          `Could not publish the outbox stalled report: ${getErrorMessage(error)}`,
+        );
+      });
   }
 }

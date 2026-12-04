@@ -5,11 +5,9 @@ import {
   EmailTemplatesService,
 } from '@api/infrastructure/mail/email-templates.service';
 import { EmailService } from '@api/infrastructure/mail/email.service';
-import { OutboxService } from '@api/infrastructure/messaging/outbox/outbox.service';
 import { PrismaService } from '@api/infrastructure/database/prisma.service';
 import { TransactionRunnerService } from '@api/infrastructure/database/transaction-runner.service';
 import { RABBITMQ_ROUTING_KEYS } from '@api/infrastructure/messaging/rabbitmq/rabbitmq.constants';
-import { RabbitMQService } from '@api/infrastructure/messaging/rabbitmq/rabbitmq.service';
 import { NotificationsService } from './notifications.service';
 import { getErrorMessage } from '@api/common/utils/error-details.util';
 import {
@@ -19,6 +17,8 @@ import {
 import type {
   OrderCancelledPayload,
   OrderDeliveredPayload,
+  OrderExpiredPayload,
+  OrderPaidPayload,
   OrderProcessingPayload,
   OrderShippedPayload,
   PaymentConfirmedPayload,
@@ -36,8 +36,6 @@ export class OrderEventNotificationsService {
   private readonly logger = new Logger(OrderEventNotificationsService.name);
 
   constructor(
-    private readonly rabbitmq: RabbitMQService,
-    private readonly outbox: OutboxService,
     private readonly emailService: EmailService,
     private readonly emailTemplates: EmailTemplatesService,
     private readonly prisma: PrismaService,
@@ -47,10 +45,18 @@ export class OrderEventNotificationsService {
     private readonly preferencesService?: NotificationPreferencesService,
   ) {}
 
+  private emailAggregateId(data: {
+    to: string;
+    metadata?: Record<string, unknown>;
+  }): string {
+    const id = data.metadata?.orderId ?? data.metadata?.paymentId;
+    return typeof id === 'string' ? id : data.to;
+  }
+
   /**
-   * Dispatches email via RabbitMQ work queue with seamless fallback to direct
-   * circuit-breaker protected EmailService if RabbitMQ is offline or backpressured.
-   * Respects user email notification preferences and category opt-outs.
+   * Queues the email as an `email.dispatch` command in the outbox (committed before it is sent, so
+   * a broker outage cannot lose it), with a direct circuit-breaker protected send if even the
+   * outbox table is unavailable. Respects user email preferences and category opt-outs.
    */
   private async dispatchEmail(data: {
     to: string;
@@ -78,11 +84,21 @@ export class OrderEventNotificationsService {
       }
     }
 
-    const published = await this.rabbitmq.publish(
-      RABBITMQ_ROUTING_KEYS.EMAIL_DISPATCH,
-      data,
-    );
-    if (!published) {
+    try {
+      await this.transactions.run(
+        (ctx) =>
+          ctx.emit(
+            'email',
+            this.emailAggregateId(data),
+            RABBITMQ_ROUTING_KEYS.EMAIL_DISPATCH,
+            data,
+          ),
+        { name: 'email.enqueue' },
+      );
+    } catch (error) {
+      this.logger.error(
+        `Durable email enqueue to ${data.to} failed: ${getErrorMessage(error)}`,
+      );
       try {
         await this.emailService.sendEmail({
           to: data.to,
@@ -90,9 +106,9 @@ export class OrderEventNotificationsService {
           html: data.html,
           text: data.text,
         });
-      } catch (error) {
+      } catch (fallbackError) {
         this.logger.error(
-          `Fallback direct email delivery to ${data.to} failed: ${getErrorMessage(error)}`,
+          `Fallback direct email delivery to ${data.to} failed: ${getErrorMessage(fallbackError)}`,
         );
       }
     }
@@ -155,11 +171,26 @@ export class OrderEventNotificationsService {
     return undefined;
   }
 
+  /** Payment settled and the order moved to PROCESSING: the customer, vendors and admins hear about the sale. */
+  async handleOrderPaid(payload: OrderPaidPayload): Promise<void> {
+    this.logger.log({ orderId: payload.orderId }, 'Order paid event received');
+    await this.notifyOrderAccepted(payload);
+  }
+
+  /** An explicit later move to PROCESSING (not through payment settlement). */
   async handleOrderProcessing(payload: OrderProcessingPayload): Promise<void> {
     this.logger.log(
       { orderId: payload.orderId },
       'Order processing event received',
     );
+    await this.notifyOrderAccepted(payload);
+  }
+
+  private async notifyOrderAccepted(
+    payload: OrderProcessingPayload,
+  ): Promise<void> {
+    // A deleted customer has nobody to tell (these events were not published for such orders before).
+    if (!payload.userId) return;
 
     // The payment service sends the single customer confirmation with its PDF
     // receipt. Keep this event responsible for inbox and vendor updates only.
@@ -290,6 +321,7 @@ export class OrderEventNotificationsService {
   }
 
   async handleOrderShipped(payload: OrderShippedPayload): Promise<void> {
+    if (!payload.userId || !payload.userEmail) return;
     this.logger.log(
       { orderId: payload.orderId },
       'Order shipped event received',
@@ -348,16 +380,17 @@ export class OrderEventNotificationsService {
       userId: payload.userId,
       role: ROLE.USER,
       type: NotificationType.ORDER_SHIPPED,
-      title: 'Order shipped',
-      message: `Your order #${payload.orderNumber} is on the way.`,
+      title: 'Order Shipped',
+      message: `Your order #${payload.orderNumber} has shipped.`,
       priority: NotificationPriority.HIGH,
-      link: `/order/${payload.orderId}#tracking`,
+      link: `/order/${payload.orderId}`,
       metadata: { orderId: payload.orderId },
       dedupeKey: `ORDER_SHIPPED:${payload.orderId}:USER:${payload.userId}`,
     });
   }
 
   async handleOrderDelivered(payload: OrderDeliveredPayload): Promise<void> {
+    if (!payload.userId || !payload.userEmail) return;
     this.logger.log(
       { orderId: payload.orderId },
       'Order delivered event received',
@@ -414,16 +447,17 @@ export class OrderEventNotificationsService {
       userId: payload.userId,
       role: ROLE.USER,
       type: NotificationType.ORDER_DELIVERED,
-      title: 'Order delivered',
+      title: 'Order Delivered',
       message: `Your order #${payload.orderNumber} has been delivered.`,
       priority: NotificationPriority.HIGH,
-      link: `/order/${payload.orderId}#tracking`,
+      link: `/order/${payload.orderId}`,
       metadata: { orderId: payload.orderId },
       dedupeKey: `ORDER_DELIVERED:${payload.orderId}:USER:${payload.userId}`,
     });
   }
 
   async handleOrderCancelled(payload: OrderCancelledPayload): Promise<void> {
+    if (!payload.userId || !payload.userEmail) return;
     this.logger.log(
       { orderId: payload.orderId },
       'Order cancelled event received',
@@ -488,6 +522,24 @@ export class OrderEventNotificationsService {
       link: `/order/${payload.orderId}`,
       metadata: { orderId: payload.orderId },
       dedupeKey: `ORDER_CANCELLED:${payload.orderId}:USER:${payload.userId}`,
+    });
+  }
+
+  /**
+   * The system cancelled an unpaid order whose payment window ran out. The customer gets the same
+   * cancellation email and notice as before (this used to arrive as `order.cancelled`): same
+   * wording and the same dedupe key, so a later cancel event for the order cannot duplicate it.
+   */
+  async handleOrderExpired(payload: OrderExpiredPayload): Promise<void> {
+    await this.handleOrderCancelled({
+      orderId: payload.orderId,
+      orderNumber: payload.orderNumber,
+      userId: payload.userId,
+      userEmail: payload.userEmail,
+      userFirstName: payload.userFirstName,
+      reason: undefined,
+      refundProcessed: false,
+      items: payload.items,
     });
   }
 

@@ -8,9 +8,8 @@
  *
  *   tsc     TypeScript compiler in watch mode (writes dist/)
  *   api     HTTP requests, login, checkout, live notifications
- *   queue-worker     queue consumers + outbox relay
- *   scheduler        scheduled jobs
- *   workflow-worker  Temporal workflows and activities (glibc dev image)
+ *   events     queue consumers + outbox relay
+ *   workflows  Temporal workflows, activities and Temporal Schedules (glibc dev image)
  *   all     everything in one process (debugging only, not how staging runs)
  *   debug   like `all`, with the Node inspector on port 9229
  *
@@ -26,11 +25,18 @@ const common = {
   exp_backoff_restart_delay: 500,
   max_restarts: 50,
   min_uptime: '10s',
-  kill_timeout: 5000,
+  kill_timeout: 30000,
   merge_logs: true,
   time: false,
   watch: ['dist'],
-  ignore_watch: ['node_modules', '\\.map$', '\\.d\\.ts$', '\\.tsbuildinfo$'],
+  ignore_watch: [
+    'node_modules',
+    '\\.map$',
+    '\\.d\\.ts$',
+    '\\.tsbuildinfo$',
+    // Written once by the compiler container after its first build; not a code change.
+    '\\.ready$',
+  ],
   watch_delay: 1000,
   env: {
     NODE_ENV: 'development',
@@ -58,21 +64,15 @@ module.exports = {
     },
     {
       ...common,
-      name: 'queue-worker',
-      script: 'dist/bootstrap/worker.js',
-      env: { ...common.env, PROCESS_ROLE: 'queue-worker' },
+      name: 'events',
+      script: 'dist/bootstrap/events.js',
+      env: { ...common.env, PROCESS_ROLE: 'events' },
     },
     {
       ...common,
-      name: 'scheduler',
-      script: 'dist/bootstrap/worker.js',
-      env: { ...common.env, PROCESS_ROLE: 'scheduler' },
-    },
-    {
-      ...common,
-      name: 'workflow-worker',
-      script: 'dist/bootstrap/workflow-worker.js',
-      env: { ...common.env, PROCESS_ROLE: 'workflow-worker' },
+      name: 'workflows',
+      script: 'dist/bootstrap/workflows.js',
+      env: { ...common.env, PROCESS_ROLE: 'workflows' },
     },
     {
       ...common,

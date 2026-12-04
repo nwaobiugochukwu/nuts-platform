@@ -1,5 +1,5 @@
 import { BadRequestException, NotFoundException } from '@nestjs/common';
-import { FakeTransactionRunner } from '@api/infrastructure/database/fake-transaction-runner-spec';
+import { FakeTransactionRunner } from '@api/infrastructure/database/tests/fake-transaction-runner-spec';
 import {
   STOCK_ADJUSTMENT_CONSUMER,
   claimStockAdjustment,
@@ -85,7 +85,7 @@ describe('ProductsService.updateStock', () => {
     );
   });
 
-  it('adds the stock, records the change and who made it, and clears the caches', async () => {
+  it('adds the stock, records the change and who made it, and leaves the shared cache to the consumer', async () => {
     const result = await service.updateStock('p1', 5, 'admin-1', 'Recount');
 
     expect(tx.product.updateMany).toHaveBeenCalledWith({
@@ -103,7 +103,7 @@ describe('ProductsService.updateStock', () => {
       },
     });
     expect(result).toMatchObject({ id: 'p1', stock: 15, inStock: true });
-    expect(cache.delByPattern).toHaveBeenCalled();
+    expect(cache.delByPattern).not.toHaveBeenCalled();
   });
 
   it('never takes more than is there: a reduction is guarded in the same statement', async () => {

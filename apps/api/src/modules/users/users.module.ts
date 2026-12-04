@@ -1,3 +1,4 @@
+import { UserDataExportService } from './services/user-data-export.service';
 import { forwardRef, Module } from '@nestjs/common';
 import { AuthCookiesModule } from '@api/modules/auth/auth-cookies.module';
 import { AuthModule } from '@api/modules/auth/auth.module';
@@ -13,7 +14,7 @@ import { UsersService } from './services/users.service';
     forwardRef(() => ReferralsModule),
   ],
   controllers: [UsersController, AdminUsersController],
-  providers: [UsersService],
+  providers: [UsersService, UserDataExportService],
   exports: [UsersService],
 })
 export class UsersModule {}

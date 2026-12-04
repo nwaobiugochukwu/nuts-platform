@@ -1,9 +1,10 @@
-import { roleCan } from '@api/config/process-role.config';
 import { DomainEvents } from '@api/infrastructure/messaging/events/domain-events.constants';
 import { parseEnvelope } from '@api/infrastructure/messaging/events/event-envelope.util';
 import type {
   OrderCancelledPayload,
   OrderDeliveredPayload,
+  OrderExpiredPayload,
+  OrderPaidPayload,
   OrderProcessingPayload,
   OrderShippedPayload,
   PaymentConfirmedPayload,
@@ -17,10 +18,12 @@ import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import { OrderEventNotificationsService } from '../services/order-event-notifications.service';
 
 const HANDLED_TYPES = [
+  DomainEvents.ORDER_PAID,
   DomainEvents.ORDER_PROCESSING,
   DomainEvents.ORDER_SHIPPED,
   DomainEvents.ORDER_DELIVERED,
   DomainEvents.ORDER_CANCELLED,
+  DomainEvents.ORDER_EXPIRED,
   DomainEvents.PAYMENT_CONFIRMED,
   DomainEvents.PAYMENT_FAILED,
   DomainEvents.REFERRAL_REWARD_CREDITED,
@@ -42,8 +45,6 @@ export class OrderEventsConsumer implements OnModuleInit {
   ) {}
 
   async onModuleInit(): Promise<void> {
-    // Queue consumers run only in the worker role (or when one process runs everything).
-    if (!roleCan('consumers')) return;
     await this.rabbitmq.consume<unknown>(
       RABBITMQ_QUEUES.ORDER_EVENTS,
       async (raw) => {
@@ -60,6 +61,8 @@ export class OrderEventsConsumer implements OnModuleInit {
 
   private dispatch(type: string, payload: unknown): Promise<void> {
     switch (type) {
+      case DomainEvents.ORDER_PAID:
+        return this.notifications.handleOrderPaid(payload as OrderPaidPayload);
       case DomainEvents.ORDER_PROCESSING:
         return this.notifications.handleOrderProcessing(
           payload as OrderProcessingPayload,
@@ -75,6 +78,10 @@ export class OrderEventsConsumer implements OnModuleInit {
       case DomainEvents.ORDER_CANCELLED:
         return this.notifications.handleOrderCancelled(
           payload as OrderCancelledPayload,
+        );
+      case DomainEvents.ORDER_EXPIRED:
+        return this.notifications.handleOrderExpired(
+          payload as OrderExpiredPayload,
         );
       case DomainEvents.PAYMENT_CONFIRMED:
         return this.notifications.handlePaymentConfirmed(

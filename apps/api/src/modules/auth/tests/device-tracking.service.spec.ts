@@ -1,5 +1,5 @@
 import { runWithRequestId } from '@api/common/request-context/request-context.util';
-import { FakeTransactionRunner } from '@api/infrastructure/database/fake-transaction-runner-spec';
+import { FakeTransactionRunner } from '@api/infrastructure/database/tests/fake-transaction-runner-spec';
 import { describeDevice } from '../utils/device.util';
 import { DeviceTrackingService } from '../services/device-tracking.service';
 

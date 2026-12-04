@@ -1,5 +1,12 @@
 ﻿// users.controller.ts
 
+import { UserDataExportService } from '../services/user-data-export.service';
+import {
+  ModerateThrottle,
+  OtpThrottle,
+  PasswordResetThrottle,
+  StrictThrottle,
+} from '@api/common/decorators/custom-throttler.decorator';
 import {
   Body,
   Controller,
@@ -53,6 +60,7 @@ export class UsersController {
     private readonly authCookies: AuthCookieService,
     private readonly otpService: OtpService,
     private readonly referralService: ReferralService,
+    private readonly dataExport: UserDataExportService,
   ) {}
 
   /**
@@ -81,6 +89,25 @@ export class UsersController {
   })
   async getProfile(@GetUser('id') userId: string): Promise<UserResponseDto> {
     return this.usersService.findOne(userId);
+  }
+
+  /**
+   * Downloads everything held about the signed-in user as one JSON document.
+   * Limited to a few requests an hour because it reads many tables.
+   */
+  @Get('data-export')
+  @PasswordResetThrottle()
+  @Roles(ROLE.USER)
+  @ApiBearerAuth('JWT-auth')
+  @Message('Data export generated successfully')
+  @ApiOperation({
+    summary: 'Export my data',
+    description:
+      'Returns the profile, addresses, orders, reviews, wishlist, followed vendors, searches and wallet balance of the signed-in user. Credentials and session secrets are never included.',
+  })
+  @ApiUnauthorizedResponse({ description: 'Not authenticated' })
+  async exportMyData(@GetUser('id') userId: string) {
+    return this.dataExport.exportFor(userId);
   }
 
   /**
@@ -162,6 +189,7 @@ export class UsersController {
    * Generates and dispatches a 6-digit OTP to the user's email address for sensitive
    * account operations such as deactivation.
    */
+  @OtpThrottle()
   @Post('otp/request')
   @Roles(ROLE.USER)
   @ApiBearerAuth('JWT-auth')
@@ -227,6 +255,7 @@ export class UsersController {
    * Reactivation intentionally remains public because a deactivated user
    * cannot authenticate through the normal protected routes.
    */
+  @StrictThrottle()
   @Public()
   @Audit({ action: 'SELF_REACTIVATE_USER', entity: 'User' })
   @Post('reactivate')
@@ -309,6 +338,7 @@ export class UsersController {
    * We intentionally do NOT return the referrer's identity â€” just
    * a validity flag so the UI can give immediate feedback.
    */
+  @ModerateThrottle()
   @Public()
   @Get('referral/validate')
   @Post('referral/validate')

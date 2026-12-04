@@ -12,10 +12,7 @@ import { CacheService } from '@api/infrastructure/cache/cache.service';
 import { PrismaService } from '@api/infrastructure/database/prisma.service';
 import { TransactionRunnerService } from '@api/infrastructure/database/transaction-runner.service';
 import { DomainEvents } from '@api/infrastructure/messaging/events/domain-events.constants';
-import {
-  PRODUCT_REVIEWS_CACHE_PREFIX,
-  productReviewsCacheKeys,
-} from '../constants/review-cache.constants';
+import { PRODUCT_REVIEWS_CACHE_PREFIX } from '../constants/review-cache.constants';
 import {
   getErrorCode,
   getErrorMessage,
@@ -41,6 +38,15 @@ type ReviewWithUser = Prisma.ReviewGetPayload<{
     user: typeof REVIEW_USER_SELECT;
   };
 }>;
+
+/**
+ * Reviews are public, so a reviewer is shown as a first name and the initial of the last one
+ * ("Ada O."), never the full name.
+ */
+const lastInitial = (lastName?: string | null): string | null | undefined => {
+  const trimmed = lastName?.trim();
+  return trimmed ? `${trimmed[0].toUpperCase()}.` : lastName;
+};
 
 @Injectable()
 export class ReviewsService {
@@ -144,8 +150,7 @@ export class ReviewsService {
       throw error;
     }
 
-    // Only invalidate after the DB write succeeds.
-    await this.invalidateProductReviewsCache(dto.productId);
+    // The cached review list is cleared by the review-aggregate consumer once the rating summary it carries is recomputed (review.created).
 
     return this.toResponseDto(review);
   }
@@ -286,18 +291,6 @@ export class ReviewsService {
       },
       { name: 'review.delete', preset: 'short' },
     );
-
-    await this.invalidateProductReviewsCache(review.productId);
-  }
-
-  private async invalidateProductReviewsCache(
-    productId: string,
-  ): Promise<void> {
-    await Promise.all(
-      productReviewsCacheKeys(productId).map((key) =>
-        this.cacheService.del(key),
-      ),
-    );
   }
 
   private toResponseDto(review: ReviewWithUser): ReviewResponseDto {
@@ -308,7 +301,7 @@ export class ReviewsService {
       productId: review.productId,
       userId: review.userId,
       userFirstName: review.user?.firstName,
-      userLastName: review.user?.lastName,
+      userLastName: lastInitial(review.user?.lastName),
       createdAt: review.createdAt,
       updatedAt: review.updatedAt,
     };

@@ -6,7 +6,6 @@ import {
   Injectable,
   Logger,
   NotFoundException,
-  Optional,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Prisma, ROLE } from '@prisma/client';
@@ -15,6 +14,8 @@ import * as bcrypt from 'bcrypt';
 import { CacheService } from '@api/infrastructure/cache/cache.service';
 import { mapDeleteBlockedByHistory } from '@api/common/utils/prisma-error.util';
 import { PrismaService } from '@api/infrastructure/database/prisma.service';
+import { TransactionRunnerService } from '@api/infrastructure/database/transaction-runner.service';
+import { DomainEvents } from '@api/infrastructure/messaging/events/domain-events.constants';
 import {
   AuditLogService,
   type AuditChanges,
@@ -42,14 +43,11 @@ import {
   buildCursorWhere,
   getCursorPagination,
 } from '@api/common/utils/cursor-pagination.util';
-import { createPaginationMeta } from '@api/common/utils/pagination-meta.util';
+import { buildPaginationMeta } from '@api/common/utils/pagination-meta.util';
 import { getPagination } from '@api/common/utils/pagination.util';
 import { auditDetails } from '@api/modules/audit/utils/audit-details.util';
-import { WorkflowClientService } from '@api/infrastructure/workflows/workflow-client.service';
-import { TASK_QUEUES } from '@api/infrastructure/workflows/workflow.config';
 
 const USER_ACTIVE_CACHE_TTL = 45;
-const PURGE_BATCH_SIZE = 100;
 
 @Injectable()
 export class UsersService {
@@ -137,7 +135,7 @@ export class UsersService {
     private readonly config: ConfigService,
     private readonly cache: CacheService,
     private readonly auditLog: AuditLogService,
-    @Optional() private readonly temporal?: WorkflowClientService,
+    private readonly transactions: TransactionRunnerService,
   ) {}
 
   async findOne(userId: string): Promise<UserResponseDto> {
@@ -277,7 +275,7 @@ export class UsersService {
 
     return {
       data: users,
-      meta: createPaginationMeta(total, page, limit),
+      meta: buildPaginationMeta(total, page, limit),
     };
   }
 
@@ -352,13 +350,25 @@ export class UsersService {
     let updatedUser;
 
     try {
-      updatedUser = await this.prisma.user.update({
-        where: {
-          id: userId,
+      updatedUser = await this.transactions.run(
+        async (ctx) => {
+          const row = await ctx.tx.user.update({
+            where: {
+              id: userId,
+            },
+            data,
+            select: this.userSelect,
+          });
+          await ctx.publish({
+            type: DomainEvents.USER_PROFILE_UPDATED,
+            aggregate: { type: 'user', id: userId },
+            actor: { type: 'user', id: userId },
+            payload: { userId, fields: Object.keys(data) },
+          });
+          return row;
         },
-        data,
-        select: this.userSelect,
-      });
+        { name: 'user.update-profile', preset: 'short' },
+      );
     } catch (error) {
       if (
         error instanceof Prisma.PrismaClientKnownRequestError &&
@@ -520,7 +530,10 @@ export class UsersService {
     });
   }
 
-  async deactivate(userId: string): Promise<DeactivateAccountResponseDto> {
+  async deactivate(
+    userId: string,
+    options: { deletionRequested?: boolean } = {},
+  ): Promise<DeactivateAccountResponseDto> {
     const user = await this.prisma.user.findUnique({
       where: {
         id: userId,
@@ -545,29 +558,55 @@ export class UsersService {
     }
 
     const scheduledPermanentDeleteAt = this.computeScheduledDeletionDate();
+    const deactivatedAt = new Date();
 
-    const updated = await this.prisma.user.updateMany({
-      where: {
-        id: userId,
-        isActive: true,
-      },
-      data: {
-        isActive: false,
-        deactivatedAt: new Date(),
-        scheduledPermanentDeleteAt,
-        deactivatedBy: null,
-        deactivationReason: null,
-        refreshToken: null,
-        refreshTokenId: null,
-        tokenVersion: { increment: 1 },
-      },
-    });
+    // The state change and the facts commit together; the grace-period workflow and the notices follow from them.
+    await this.transactions.run(
+      async (ctx) => {
+        const updated = await ctx.tx.user.updateMany({
+          where: {
+            id: userId,
+            isActive: true,
+          },
+          data: {
+            isActive: false,
+            deactivatedAt,
+            scheduledPermanentDeleteAt,
+            deactivatedBy: null,
+            deactivationReason: null,
+            refreshToken: null,
+            refreshTokenId: null,
+            tokenVersion: { increment: 1 },
+          },
+        });
 
-    if (updated.count !== 1) {
-      throw new BadRequestException(
-        'Account state changed before deactivation could be completed',
-      );
-    }
+        if (updated.count !== 1) {
+          throw new BadRequestException(
+            'Account state changed before deactivation could be completed',
+          );
+        }
+
+        await ctx.publish({
+          type: DomainEvents.USER_DEACTIVATED,
+          aggregate: { type: 'user', id: userId },
+          actor: { type: 'user', id: userId },
+          payload: {
+            userId,
+            deactivatedAt: deactivatedAt.toISOString(),
+            graceEndsAt: scheduledPermanentDeleteAt.toISOString(),
+          },
+        });
+        if (options.deletionRequested) {
+          await ctx.publish({
+            type: DomainEvents.USER_DELETION_REQUESTED,
+            aggregate: { type: 'user', id: userId },
+            actor: { type: 'user', id: userId },
+            payload: { userId, requestedBy: 'USER' },
+          });
+        }
+      },
+      { name: 'user.deactivate', preset: 'short' },
+    );
 
     await this.invalidateActiveAccountCache(userId);
 
@@ -577,20 +616,7 @@ export class UsersService {
 
     const graceDays = this.getDeletionGraceDays();
 
-    // W8: start the grace-period deletion workflow. If the user logs back in
-    // before it fires they will send `accountReactivated` to cancel it.
-    void this.temporal
-      ?.startWorkflow({
-        workflowType: 'accountDeletionWorkflow',
-        workflowId: `account-deletion:${userId}`,
-        taskQueue: TASK_QUEUES.lifecycle,
-        args: [{ userId, gracePeriodMs: graceDays * 24 * 60 * 60 * 1000 }],
-      })
-      .catch((err: unknown) => {
-        this.logger.error(
-          `Failed to start account-deletion workflow for ${userId}: ${err instanceof Error ? err.message : String(err)}`,
-        );
-      });
+    // The grace-period deletion timer is started by the account-deletion trigger consumer from user.deactivated.
 
     return {
       message: `Account deactivated. It will be permanently deleted after ${graceDays} days unless you sign in again to reactivate.`,
@@ -631,27 +657,36 @@ export class UsersService {
       );
     }
 
-    const updatedUser = await this.prisma.user.update({
-      where: {
-        id: user.id,
+    const updatedUser = await this.transactions.run(
+      async (ctx) => {
+        const row = await ctx.tx.user.update({
+          where: {
+            id: user.id,
+          },
+          data: {
+            isActive: true,
+            deactivatedAt: null,
+            scheduledPermanentDeleteAt: null,
+            deactivatedBy: null,
+            deactivationReason: null,
+            tokenVersion: { increment: 1 },
+          },
+          select: this.userSelect,
+        });
+        await ctx.publish({
+          type: DomainEvents.USER_REACTIVATED,
+          aggregate: { type: 'user', id: user.id },
+          actor: { type: 'user', id: user.id },
+          payload: { userId: user.id, via: 'SELF' },
+        });
+        return row;
       },
-      data: {
-        isActive: true,
-        deactivatedAt: null,
-        scheduledPermanentDeleteAt: null,
-        deactivatedBy: null,
-        deactivationReason: null,
-        tokenVersion: { increment: 1 },
-      },
-      select: this.userSelect,
-    });
+      { name: 'user.reactivate', preset: 'short' },
+    );
 
     await this.invalidateActiveAccountCache(user.id);
 
-    // W8: cancel the deletion workflow started when the account was deactivated.
-    void this.temporal
-      ?.signal(`account-deletion:${user.id}`, 'accountReactivated')
-      .catch(() => undefined);
+    // The deletion workflow is cancelled by the account-deletion trigger consumer from user.reactivated.
 
     auditDetails({
       entityId: user.id,
@@ -694,10 +729,10 @@ export class UsersService {
     }
 
     try {
-      await this.prisma.user.delete({
-        where: {
-          id: userId,
-        },
+      await this.eraseAccount(userId, {
+        hadHistory: false,
+        requireDeactivated: false,
+        requestedBy: 'USER',
       });
     } catch (error) {
       // A RESTRICT foreign key still holds something that must be kept (for example a voucher
@@ -726,6 +761,16 @@ export class UsersService {
     scheduledPermanentDeleteAt: Date | null;
   }): Promise<PermanentDeleteOutcome> {
     if (!user.isActive) {
+      await this.transactions.run(
+        (ctx) =>
+          ctx.publish({
+            type: DomainEvents.USER_DELETION_REQUESTED,
+            aggregate: { type: 'user', id: user.id },
+            actor: { type: 'user', id: user.id },
+            payload: { userId: user.id, requestedBy: 'USER' },
+          }),
+        { name: 'user.deletion-requested', preset: 'short' },
+      );
       return {
         deleted: false,
         deactivation: {
@@ -738,7 +783,12 @@ export class UsersService {
       };
     }
 
-    return { deleted: false, deactivation: await this.deactivate(user.id) };
+    return {
+      deleted: false,
+      deactivation: await this.deactivate(user.id, {
+        deletionRequested: true,
+      }),
+    };
   }
 
   /** Orders, carts, payments, wallet ledger rows or money in the wallet. */
@@ -817,34 +867,51 @@ export class UsersService {
     const isIndefinite = !suspendedUntil;
     const formattedReason = formatSuspensionReason(reason, suspendedUntil);
 
-    const updated = await this.prisma.user.updateMany({
-      where: {
-        id: userId,
-        isActive: true,
-      },
-      data: {
-        isActive: false,
-        deactivatedAt: new Date(),
-        scheduledPermanentDeleteAt: null,
-        deactivatedBy: adminId,
-        deactivationReason: formattedReason,
-        refreshToken: null,
-        refreshTokenId: null,
-        tokenVersion: { increment: 1 },
-      },
-    });
+    await this.transactions.run(
+      async (ctx) => {
+        const updated = await ctx.tx.user.updateMany({
+          where: {
+            id: userId,
+            isActive: true,
+          },
+          data: {
+            isActive: false,
+            deactivatedAt: new Date(),
+            scheduledPermanentDeleteAt: null,
+            deactivatedBy: adminId,
+            deactivationReason: formattedReason,
+            refreshToken: null,
+            refreshTokenId: null,
+            tokenVersion: { increment: 1 },
+          },
+        });
 
-    if (updated.count !== 1) {
-      throw new BadRequestException(
-        'Account state changed before suspension could be completed',
-      );
-    }
+        if (updated.count !== 1) {
+          throw new BadRequestException(
+            'Account state changed before suspension could be completed',
+          );
+        }
 
-    // Revoke all active user sessions immediately
-    await this.prisma.userAuthSession.updateMany({
-      where: { userId, revokedAt: null },
-      data: { revokedAt: new Date() },
-    });
+        // Revoke all active user sessions immediately
+        await ctx.tx.userAuthSession.updateMany({
+          where: { userId, revokedAt: null },
+          data: { revokedAt: new Date() },
+        });
+
+        await ctx.publish({
+          type: DomainEvents.USER_SUSPENDED,
+          aggregate: { type: 'user', id: userId },
+          actor: { type: 'admin', id: adminId },
+          payload: {
+            userId,
+            reason,
+            adminId,
+            suspendedUntil: suspendedUntil?.toISOString() ?? null,
+          },
+        });
+      },
+      { name: 'user.admin-suspend', preset: 'short' },
+    );
 
     await this.invalidateActiveAccountCache(userId);
 
@@ -901,20 +968,31 @@ export class UsersService {
       throw new BadRequestException('Account is already active');
     }
 
-    const updatedUser = await this.prisma.user.update({
-      where: {
-        id: userId,
+    const updatedUser = await this.transactions.run(
+      async (ctx) => {
+        const row = await ctx.tx.user.update({
+          where: {
+            id: userId,
+          },
+          data: {
+            isActive: true,
+            deactivatedAt: null,
+            scheduledPermanentDeleteAt: null,
+            deactivatedBy: null,
+            deactivationReason: null,
+            tokenVersion: { increment: 1 },
+          },
+          select: this.userSelect,
+        });
+        await ctx.publish({
+          type: DomainEvents.USER_REACTIVATED,
+          aggregate: { type: 'user', id: userId },
+          payload: { userId, via: 'ADMIN' },
+        });
+        return row;
       },
-      data: {
-        isActive: true,
-        deactivatedAt: null,
-        scheduledPermanentDeleteAt: null,
-        deactivatedBy: null,
-        deactivationReason: null,
-        tokenVersion: { increment: 1 },
-      },
-      select: this.userSelect,
-    });
+      { name: 'user.admin-unsuspend', preset: 'short' },
+    );
 
     await this.invalidateActiveAccountCache(userId);
 
@@ -993,10 +1071,9 @@ export class UsersService {
     }
 
     try {
-      await this.prisma.user.delete({
-        where: {
-          id: userId,
-        },
+      await this.eraseAccount(userId, {
+        hadHistory: false,
+        requireDeactivated: false,
       });
     } catch (error) {
       mapDeleteBlockedByHistory(
@@ -1031,25 +1108,50 @@ export class UsersService {
       throw new ConflictException('Cannot delete an admin account');
     }
 
-    await this.prisma.user.update({
-      where: { id: userId },
-      data: {
-        isActive: false,
-        deactivatedAt: new Date(),
-        scheduledPermanentDeleteAt: new Date(),
-        deactivatedBy: adminId ?? 'ADMIN',
-        deactivationReason: 'Account soft-deleted by Administrator',
-        refreshToken: null,
-        refreshTokenId: null,
-        tokenVersion: { increment: 1 },
-      },
-    });
+    const now = new Date();
+    await this.transactions.run(
+      async (ctx) => {
+        await ctx.tx.user.update({
+          where: { id: userId },
+          data: {
+            isActive: false,
+            deactivatedAt: now,
+            scheduledPermanentDeleteAt: now,
+            deactivatedBy: adminId ?? 'ADMIN',
+            deactivationReason: 'Account soft-deleted by Administrator',
+            refreshToken: null,
+            refreshTokenId: null,
+            tokenVersion: { increment: 1 },
+          },
+        });
 
-    // Revoke any active sessions
-    await this.prisma.userAuthSession.updateMany({
-      where: { userId, revokedAt: null },
-      data: { revokedAt: new Date() },
-    });
+        // Revoke any active sessions
+        await ctx.tx.userAuthSession.updateMany({
+          where: { userId, revokedAt: null },
+          data: { revokedAt: now },
+        });
+
+        // The grace period is already over: the deletion follows straight away.
+        await ctx.publish({
+          type: DomainEvents.USER_DEACTIVATED,
+          aggregate: { type: 'user', id: userId },
+          actor: adminId ? { type: 'admin', id: adminId } : undefined,
+          payload: {
+            userId,
+            deactivatedAt: now.toISOString(),
+            graceEndsAt: now.toISOString(),
+            ...(adminId ? { adminId } : {}),
+          },
+        });
+        await ctx.publish({
+          type: DomainEvents.USER_DELETION_REQUESTED,
+          aggregate: { type: 'user', id: userId },
+          actor: adminId ? { type: 'admin', id: adminId } : undefined,
+          payload: { userId, requestedBy: 'ADMIN' },
+        });
+      },
+      { name: 'user.admin-soft-delete', preset: 'short' },
+    );
 
     await this.invalidateActiveAccountCache(userId);
 
@@ -1059,8 +1161,17 @@ export class UsersService {
   }
 
   /**
-   * Deletes a single deactivated account. Called by the W8 Temporal activity.
-   * Returns false if the account is already active or already deleted.
+   * Ends a deactivated account whose grace period is over. Called by the account-deletion
+   * Temporal activity.
+   *
+   * An account with orders, carts, payments or wallet history is anonymised, not hard-deleted:
+   * its personal data is cleared, its email is freed, its sessions, tokens and push subscriptions
+   * are removed, and its orders and payments are kept with a null `userId`. An account with no
+   * history at all is removed outright. `user.anonymised` and `user.deleted` are published in the
+   * same transaction.
+   *
+   * Returns false only when there is nothing to do: the account is already gone, or it was
+   * reactivated before the deadline. Every other failure is rethrown so Temporal retries.
    */
   async deleteSingleAccount(userId: string): Promise<boolean> {
     const user = await this.prisma.user.findUnique({
@@ -1068,97 +1179,135 @@ export class UsersService {
       select: { id: true, isActive: true, role: true },
     });
     if (!user || user.isActive) return false;
+    if (user.role === ROLE.ADMIN) {
+      throw new ConflictException('Cannot delete an admin account');
+    }
+
+    const hadHistory = await this.userHasHistory(userId);
     try {
-      await this.permanentRemove(userId);
-      return true;
-    } catch {
-      return false;
+      const removed = await this.eraseAccount(userId, {
+        hadHistory,
+        requireDeactivated: true,
+      });
+      if (removed) await this.invalidateActiveAccountCache(userId);
+      return removed;
+    } catch (error) {
+      // A RESTRICT foreign key (for example a voucher usage record) holds something that must be
+      // kept: anonymise in place instead of removing the row.
+      if (
+        !hadHistory &&
+        error instanceof Prisma.PrismaClientKnownRequestError &&
+        error.code === 'P2003'
+      ) {
+        const removed = await this.eraseAccount(userId, {
+          hadHistory: true,
+          requireDeactivated: true,
+        });
+        if (removed) await this.invalidateActiveAccountCache(userId);
+        return removed;
+      }
+      throw error;
     }
   }
 
-  async purgeScheduledDeletions(): Promise<number> {
-    let deleted = 0;
+  /**
+   * Anonymises an account and, when it has no history, removes the row; one transaction with
+   * `user.anonymised` and `user.deleted`. Returns false (and writes nothing) when the account is
+   * gone, or is active although `requireDeactivated` is set (it was reactivated in the meantime).
+   */
+  private async eraseAccount(
+    userId: string,
+    options: {
+      hadHistory: boolean;
+      requireDeactivated: boolean;
+      requestedBy?: 'USER' | 'ADMIN';
+    },
+  ): Promise<boolean> {
+    const { hadHistory, requireDeactivated, requestedBy } = options;
+    return this.transactions.run(
+      async (ctx) => {
+        const { tx } = ctx;
+        const now = new Date();
 
-    /*
-     * Process a bounded batch instead of loading every expired account.
-     *
-     * This prevents a large backlog from causing a huge memory allocation
-     * or a very long single cron execution.
-     */
-    while (true) {
-      const due = await this.prisma.user.findMany({
-        where: {
-          isActive: false,
-          scheduledPermanentDeleteAt: {
-            lte: new Date(),
+        // Claims the account: nothing else changes if it was reactivated or removed meanwhile.
+        const claimed = await tx.user.updateMany({
+          where: {
+            id: userId,
+            ...(requireDeactivated ? { isActive: false } : {}),
           },
-        },
-        select: {
-          id: true,
-          email: true,
-          role: true,
-          orders: {
-            select: {
-              id: true,
-            },
-            take: 1,
+          data: {
+            email: `deleted-${userId}@anonymised.invalid`,
+            password: null,
+            googleId: null,
+            avatarUrl: null,
+            firstName: null,
+            lastName: null,
+            phone: null,
+            isEmailVerified: false,
+            isActive: false,
+            deactivatedBy: null,
+            deactivationReason: null,
+            scheduledPermanentDeleteAt: null,
+            refreshToken: null,
+            refreshTokenId: null,
+            tokenVersion: { increment: 1 },
           },
-          carts: {
-            select: {
-              id: true,
-            },
-            take: 1,
-          },
-          payments: {
-            select: {
-              id: true,
-            },
-            take: 1,
-          },
-        },
-        orderBy: {
-          scheduledPermanentDeleteAt: 'asc',
-        },
-        take: PURGE_BATCH_SIZE,
-      });
+        });
+        if (claimed.count !== 1) return false;
 
-      if (due.length === 0) {
-        break;
-      }
+        await tx.userAuthSession.updateMany({
+          where: { userId, revokedAt: null },
+          data: { revokedAt: now },
+        });
+        await tx.pushSubscription.deleteMany({ where: { userId } });
+        await tx.shippingAddress.deleteMany({ where: { userId } });
+        await tx.userKnownDevice.deleteMany({ where: { userId } });
 
-      for (const user of due) {
-        try {
-          await this.permanentRemove(
-            user.id,
-            undefined,
-            undefined,
-            undefined,
-            user,
-          );
-
-          deleted++;
-        } catch (error) {
-          /*
-           * One problematic account must not prevent the remaining
-           * accounts in the batch from being processed.
-           */
-          this.logger.error(
-            `Failed to purge scheduled deletion for user ${user.email} (${user.id})`,
-            error instanceof Error ? error.stack : error,
-          );
+        if (hadHistory) {
+          // Orders and payments are kept for the record, no longer tied to a person
+          // (Order.userId and Payment.userId are nullable in the schema; the cast only
+          // covers a Prisma client generated before that migration).
+          await tx.order.updateMany({
+            where: { userId },
+            data: { userId: null } as never,
+          });
+          await tx.payment.updateMany({
+            where: { userId },
+            data: { userId: null } as never,
+          });
+          await tx.cart.deleteMany({ where: { userId } });
         }
-      }
 
-      /*
-       * If every record in this batch failed, stop instead of repeatedly
-       * selecting the same failing records forever during this cron run.
-       */
-      if (deleted === 0) {
-        break;
-      }
-    }
+        if (requestedBy) {
+          await ctx.publish({
+            type: DomainEvents.USER_DELETION_REQUESTED,
+            aggregate: { type: 'user', id: userId },
+            actor: {
+              type: requestedBy === 'ADMIN' ? 'admin' : 'user',
+              id: userId,
+            },
+            payload: { userId, requestedBy },
+          });
+        }
+        await ctx.publish({
+          type: DomainEvents.USER_ANONYMISED,
+          aggregate: { type: 'user', id: userId },
+          actor: { type: 'system' },
+          payload: { userId, hadHistory },
+        });
 
-    return deleted;
+        if (!hadHistory) await tx.user.delete({ where: { id: userId } });
+
+        await ctx.publish({
+          type: DomainEvents.USER_DELETED,
+          aggregate: { type: 'user', id: userId },
+          actor: { type: 'system' },
+          payload: { userId, rowRemoved: !hadHistory },
+        });
+        return true;
+      },
+      { name: 'user.erase-account', preset: 'short' },
+    );
   }
 
   async assertActiveAccount(userId: string): Promise<void> {

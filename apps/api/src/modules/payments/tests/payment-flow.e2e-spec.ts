@@ -853,12 +853,9 @@ describe('Payment Flow End-to-End (e2e)', () => {
       const published = dbState.outboxEvents
         .map((event) => event.eventType)
         .filter(
-          (type) => type === 'order.processing' || type === 'payment.confirmed',
+          (type) => type === 'order.paid' || type === 'payment.confirmed',
         );
-      expect(published.sort()).toEqual([
-        'order.processing',
-        'payment.confirmed',
-      ]);
+      expect(published.sort()).toEqual(['order.paid', 'payment.confirmed']);
     });
 
     /**

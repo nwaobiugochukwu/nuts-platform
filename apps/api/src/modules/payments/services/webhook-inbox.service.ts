@@ -5,12 +5,13 @@ import { PrismaService } from '@api/infrastructure/database/prisma.service';
 import { TransactionRunnerService } from '@api/infrastructure/database/transaction-runner.service';
 import { DomainEvents } from '@api/infrastructure/messaging/events/domain-events.constants';
 import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
-import { Cron } from '@nestjs/schedule';
 import type Redis from 'ioredis';
 
 const RECEIVED = 'RECEIVED';
 const PROCESSED = 'PROCESSED';
 const RETENTION_DAYS = 30;
+/** Failed webhooks are kept longer for investigation, then removed: the body can hold personal data. */
+const FAILED_RETENTION_DAYS = 90;
 
 export interface ReceivedWebhook {
   inboxId: string;
@@ -91,35 +92,78 @@ export class WebhookInboxService {
     return this.prisma.webhookInbox.findUnique({ where: { id: inboxId } });
   }
 
+  /** Marks the webhook processed and publishes `payment.webhook_processed` in the same transaction. */
   async markProcessed(inboxId: string): Promise<void> {
-    await this.prisma.webhookInbox.updateMany({
-      where: { id: inboxId },
-      data: { status: PROCESSED, processedAt: new Date(), lastError: null },
-    });
+    await this.transactions.run(
+      async (ctx) => {
+        const moved = await ctx.tx.webhookInbox.updateMany({
+          where: { id: inboxId, status: { not: PROCESSED } },
+          data: { status: PROCESSED, processedAt: new Date(), lastError: null },
+        });
+        if (moved.count !== 1) return;
+        const row = await ctx.tx.webhookInbox.findUniqueOrThrow({
+          where: { id: inboxId },
+          select: { provider: true, eventType: true },
+        });
+        await ctx.publish({
+          type: DomainEvents.PAYMENT_WEBHOOK_PROCESSED,
+          aggregate: { type: 'webhook', id: inboxId },
+          actor: { type: 'system' },
+          payload: {
+            inboxId,
+            provider: row.provider,
+            eventType: row.eventType,
+          },
+        });
+      },
+      { name: 'webhook.processed', preset: 'short' },
+    );
   }
 
-  /** Records a failed attempt (the queue retries it; this is for whoever looks into it). */
+  /**
+   * Records a failed attempt (the queue retries it; this is for whoever looks into it) and
+   * publishes `payment.webhook_failed` with the attempt count in the same transaction. Never
+   * throws: the caller is already handling the original error.
+   */
   async markAttemptFailed(inboxId: string, error: unknown): Promise<void> {
-    await this.prisma.webhookInbox
-      .updateMany({
-        where: { id: inboxId, status: RECEIVED },
-        data: {
-          attempts: { increment: 1 },
-          lastError: String(
-            error instanceof Error ? error.message : error,
-          ).slice(0, 1000),
+    const reason = String(error instanceof Error ? error.message : error).slice(
+      0,
+      1000,
+    );
+    try {
+      await this.transactions.run(
+        async (ctx) => {
+          const moved = await ctx.tx.webhookInbox.updateMany({
+            where: { id: inboxId, status: RECEIVED },
+            data: { attempts: { increment: 1 }, lastError: reason },
+          });
+          if (moved.count !== 1) return;
+          const row = await ctx.tx.webhookInbox.findUniqueOrThrow({
+            where: { id: inboxId },
+            select: { provider: true, eventType: true, attempts: true },
+          });
+          await ctx.publish({
+            type: DomainEvents.PAYMENT_WEBHOOK_FAILED,
+            aggregate: { type: 'webhook', id: inboxId },
+            actor: { type: 'system' },
+            payload: {
+              inboxId,
+              provider: row.provider,
+              eventType: row.eventType,
+              attempts: row.attempts,
+              reason,
+            },
+          });
         },
-      })
-      .catch((e: unknown) => {
-        this.logger.warn(`Could not record webhook failure: ${String(e)}`);
-      });
+        { name: 'webhook.failed', preset: 'short' },
+      );
+    } catch (e: unknown) {
+      this.logger.warn(`Could not record webhook failure: ${String(e)}`);
+    }
   }
 
   /** Processed webhooks hold customer details; keep them 30 days, for support and replays. */
-  @Cron('0 55 3 * * *', {
-    name: 'webhook-inbox-retention',
-    timeZone: 'Africa/Lagos',
-  })
+  // Run by the `webhook-inbox-retention` Temporal Schedule (scheduled-jobs.constants.ts).
   async pruneProcessed(): Promise<void> {
     const run = async () => {
       const cutoff = new Date(Date.now() - RETENTION_DAYS * 24 * 60 * 60_000);
@@ -129,6 +173,19 @@ export class WebhookInboxService {
       if (result.count > 0) {
         this.logger.log(
           `Removed ${result.count} processed webhook(s) older than ${RETENTION_DAYS} days.`,
+        );
+      }
+      const failed = await this.prisma.webhookInbox.deleteMany({
+        where: {
+          status: 'FAILED',
+          receivedAt: {
+            lt: new Date(Date.now() - FAILED_RETENTION_DAYS * 24 * 60 * 60_000),
+          },
+        },
+      });
+      if (failed.count > 0) {
+        this.logger.log(
+          `Removed ${failed.count} failed webhook(s) older than ${FAILED_RETENTION_DAYS} days.`,
         );
       }
     };

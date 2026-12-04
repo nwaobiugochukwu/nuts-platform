@@ -5,6 +5,7 @@ import {
   sleep,
   condition,
 } from '@temporalio/workflow';
+import { reportFailureAndRethrow } from './workflow-failure.util';
 
 /** The activities this workflow calls; implemented in modules/cart/activities. */
 export interface CartRecoveryActivityContract {
@@ -63,22 +64,26 @@ export async function cartRecoveryWorkflow(
   while (!closed) {
     const sleepMs = lastActivityMs + input.reminderDelayMs - Date.now();
     if (sleepMs > 0) {
+      // Wake early only when a cartActivity signal moved the last-activity time since this sleep began.
+      const seenActivityMs = lastActivityMs;
       const timedOut = await Promise.race([
         sleep(sleepMs).then(() => true),
-        condition(
-          () =>
-            closed ||
-            Date.now() < lastActivityMs + input.reminderDelayMs - 1000,
-        ).then(() => false),
+        condition(() => closed || lastActivityMs !== seenActivityMs).then(
+          () => false,
+        ),
       ]);
       if (!timedOut) continue;
     }
     if (closed) return;
 
-    const abandoned = await isCartAbandoned(input.cartId);
-    if (!abandoned) return;
+    try {
+      const abandoned = await isCartAbandoned(input.cartId);
+      if (!abandoned) return;
 
-    await sendAbandonedCartReminder(input.cartId, input.userId);
+      await sendAbandonedCartReminder(input.cartId, input.userId);
+    } catch (error) {
+      await reportFailureAndRethrow(error);
+    }
     return;
   }
 }

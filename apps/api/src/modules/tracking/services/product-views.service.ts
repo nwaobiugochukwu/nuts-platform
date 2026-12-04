@@ -91,7 +91,11 @@ export class ProductViewsService {
         effectiveVisitorId,
         resolvedSessionId,
       )
-      .catch(() => undefined);
+      .catch((err: unknown) =>
+        this.logger.warn(
+          `Recommendation cache invalidation failed: ${err instanceof Error ? err.message : String(err)}`,
+        ),
+      );
     if (!this.redis || this.redis.status !== 'ready') {
       // Keep recommendation signals usable during a Redis outage instead of
       // acknowledging a view that was never stored.

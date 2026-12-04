@@ -4,6 +4,7 @@
   Get,
   HttpCode,
   HttpStatus,
+  Logger,
   Post,
 } from '@nestjs/common';
 import {
@@ -16,6 +17,8 @@ import {
 import { ROLE } from '@prisma/client';
 import { CacheService } from '@api/infrastructure/cache/cache.service';
 import { Message } from '@api/common/decorators/message.decorator';
+import { GetUser } from '@api/common/decorators/get-user.decorator';
+import { OutboxService } from '@api/infrastructure/messaging/outbox/outbox.service';
 import { Roles } from '@api/common/decorators/role.decorator';
 import { ApiResponseDto } from '@api/common/dto/api-response.dto';
 
@@ -31,7 +34,12 @@ export interface CacheStatsResult {
 @Controller('admin/cache')
 @Roles(ROLE.ADMIN)
 export class AdminCacheController {
-  constructor(private readonly cacheService: CacheService) {}
+  private readonly logger = new Logger(AdminCacheController.name);
+
+  constructor(
+    private readonly cacheService: CacheService,
+    private readonly outbox: OutboxService,
+  ) {}
 
   @Get('stats')
   @HttpCode(HttpStatus.OK)
@@ -113,8 +121,24 @@ export class AdminCacheController {
     status: 200,
     type: ApiResponseDto<{ message: string; removedKeys: number }>,
   })
-  async invalidateAll(): Promise<{ message: string; removedKeys: number }> {
+  async invalidateAll(
+    @GetUser('id') adminId?: string,
+  ): Promise<{ message: string; removedKeys: number }> {
     const removedKeys = await this.cacheService.invalidateAllCaches();
+    // The flush is done and cannot be rolled back, so there is no transaction to commit the fact with: it is one
+    // outbox row. If even that fails the admin is not told the flush failed; the failure is logged.
+    try {
+      await this.outbox.publishStandalone({
+        type: 'cache.flushed',
+        aggregate: { type: 'cache', id: 'all' },
+        actor: adminId ? { type: 'admin', id: adminId } : { type: 'system' },
+        payload: { scope: 'all', keysDeleted: removedKeys },
+      });
+    } catch (error) {
+      this.logger.warn(
+        `Failed to publish cache.flushed: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
     return {
       message: 'All platform caches invalidated successfully',
       removedKeys,

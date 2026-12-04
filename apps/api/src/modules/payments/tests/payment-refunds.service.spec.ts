@@ -5,22 +5,20 @@ import {
   PaymentStatus,
   Prisma,
 } from '@prisma/client';
-import { FakeTransactionRunner } from '@api/infrastructure/database/fake-transaction-runner-spec';
+import { FakeTransactionRunner } from '@api/infrastructure/database/tests/fake-transaction-runner-spec';
 import { PaymentRefundsService } from '../services/payment-refunds.service';
 
 jest.mock('@api/modules/discounts/utils/discount-funding.util', () => ({
-  loadCreditedVendorEarnings: jest
-    .fn()
-    .mockResolvedValue(new Map([['vendor-1', new Prisma.Decimal(4000)]])),
   releaseDiscountUsage: jest.fn().mockResolvedValue(undefined),
 }));
+
+import * as funding from '@api/modules/discounts/utils/discount-funding.util';
 
 const D = (n: number) => new Prisma.Decimal(n);
 
 describe('PaymentRefundsService', () => {
   let prisma: any;
   let runner: FakeTransactionRunner;
-  let wallet: { debitVendorPending: jest.Mock };
   let paystack: {
     post: jest.Mock;
     get: jest.Mock;
@@ -96,7 +94,6 @@ describe('PaymentRefundsService', () => {
         .mockResolvedValue([{ id: 'p1', oldStock: 3, newStock: 5 }]),
     };
     runner = new FakeTransactionRunner(prisma);
-    wallet = { debitVendorPending: jest.fn().mockResolvedValue(undefined) };
     paystack = {
       post: jest.fn(),
       get: jest.fn(),
@@ -105,7 +102,6 @@ describe('PaymentRefundsService', () => {
     service = new PaymentRefundsService(
       prisma,
       runner as never,
-      wallet as never,
       paystack as never,
     );
     jest
@@ -199,14 +195,62 @@ describe('PaymentRefundsService', () => {
       expect(result).toMatchObject({ id: 'pay_1' });
     });
 
+    it('publishes payment.refund_requested and order.refund_pending in the claim transaction', async () => {
+      prisma.payment.findUnique.mockResolvedValue(payment());
+      prisma.paymentRefund.create.mockResolvedValue(attempt());
+      prisma.payment.findUniqueOrThrow.mockResolvedValue(
+        payment({ status: PaymentStatus.REFUND_PENDING }),
+      );
+      prisma.paymentRefund.findUniqueOrThrow.mockResolvedValue({
+        id: 'refund_1',
+        status: PaymentRefundStatus.REQUESTED,
+      });
+
+      await service.refund('pay_1', 'admin_1');
+
+      expect(runner.runs).toEqual(['payment.refund.request']);
+      expect(runner.published).toEqual([
+        expect.objectContaining({
+          type: 'payment.refund_requested',
+          aggregate: { type: 'payment', id: 'pay_1' },
+          actor: { type: 'admin', id: 'admin_1' },
+          payload: {
+            refundId: 'refund_1',
+            paymentId: 'pay_1',
+            orderId: 'order_1',
+            orderNumber: 'N-1',
+            userId: 'user_1',
+            amount: '5000',
+            currency: 'ngn',
+            providerReference: 'nuts_refund_abc',
+            requestedByAdminId: 'admin_1',
+          },
+        }),
+        expect.objectContaining({
+          type: 'order.refund_pending',
+          aggregate: { type: 'order', id: 'order_1' },
+          payload: {
+            orderId: 'order_1',
+            orderNumber: 'N-1',
+            paymentId: 'pay_1',
+            refundId: 'refund_1',
+            previousStatus: OrderStatus.PROCESSING,
+          },
+        }),
+      ]);
+    });
+
     it('says the payment changed when another request claimed it first', async () => {
       prisma.payment.findUnique.mockResolvedValue(payment());
       prisma.payment.updateMany.mockResolvedValue({ count: 0 });
+
+      runner.discardOnRollback = true;
 
       await expect(service.refund('pay_1', 'admin_1')).rejects.toThrow(
         /payment changed/,
       );
       expect(prisma.paymentRefund.create).not.toHaveBeenCalled();
+      expect(runner.published).toHaveLength(0);
     });
 
     it('does not claim twice: a refund already in flight is submitted again, not created again', async () => {
@@ -233,6 +277,8 @@ describe('PaymentRefundsService', () => {
 
       expect(prisma.paymentRefund.create).not.toHaveBeenCalled();
       expect(paystack.post).not.toHaveBeenCalled();
+      // Nothing new happened, so nothing is announced again.
+      expect(runner.published).toHaveLength(0);
     });
   });
 
@@ -271,42 +317,59 @@ describe('PaymentRefundsService', () => {
         where: { id: 'order_1', status: OrderStatus.REFUND_PENDING },
         data: { status: OrderStatus.REFUNDED },
       });
-      // Stock goes back once, and the order remembers it.
-      expect(prisma.stockHistory.createMany).toHaveBeenCalledTimes(1);
-      expect(prisma.order.update).toHaveBeenCalledWith({
-        where: { id: 'order_1' },
-        data: { stockRestored: true },
-      });
-      // What was credited to the vendor is taken back, in the same transaction.
-      expect(wallet.debitVendorPending).toHaveBeenCalledWith(
-        'vendor-1',
-        D(4000),
-        'order_1',
-        prisma,
-      );
+      // Stock and the discount usage go back in the stock-release and voucher-release consumers
+      // (they react to order.refunded), not in this transaction.
+      expect(prisma.stockHistory.createMany).not.toHaveBeenCalled();
+      expect(prisma.order.update).not.toHaveBeenCalled();
+      expect(funding.releaseDiscountUsage).not.toHaveBeenCalled();
+      // The vendor reversal is the wallet-ledger consumer's job (it reacts to payment.refunded).
+      expect(prisma.vendorWallet).toBeUndefined();
+      expect(prisma.walletTransaction).toBeUndefined();
       expect(runner.runs).toEqual(['payment.refund.apply-status']);
       expect(runner.audited[0]).toMatchObject({
         action: 'PAYMENT_REFUNDED',
         entityId: 'pay_1',
       });
-      expect(runner.emitted[0]).toMatchObject({
-        aggregateType: 'payment_refund',
-        aggregateId: 'refund_1',
-        payload: expect.objectContaining({
-          userId: 'user_1',
-          dedupeKey: 'PAYMENT_REFUNDED:refund_1:USER:user_1',
+      // The customer's notice is the refund-events consumer's job: here only the facts are published.
+      expect(runner.emitted).toEqual([]);
+      expect(runner.published).toEqual([
+        expect.objectContaining({
+          type: 'payment.refunded',
+          aggregate: { type: 'payment', id: 'pay_1' },
+          payload: {
+            refundId: 'refund_1',
+            paymentId: 'pay_1',
+            orderId: 'order_1',
+            orderNumber: 'N-1',
+            userId: 'user_1',
+            amount: '5000',
+            currency: 'ngn',
+            providerReference: 'nuts_refund_abc',
+            providerRefundId: '77',
+          },
         }),
-      });
+        expect.objectContaining({
+          type: 'order.refunded',
+          aggregate: { type: 'order', id: 'order_1' },
+          payload: {
+            orderId: 'order_1',
+            orderNumber: 'N-1',
+            paymentId: 'pay_1',
+            refundId: 'refund_1',
+          },
+        }),
+      ]);
     });
 
-    it('does not restore stock a second time when the order already has it back', async () => {
-      const done = attempt();
-      done.payment.order.stockRestored = true;
-      prisma.paymentRefund.findUnique.mockResolvedValue(done);
+    it('a rollback publishes nothing', async () => {
+      runner.discardOnRollback = true;
+      prisma.order.updateMany.mockResolvedValue({ count: 0 });
 
-      await service.handleWebhook(processed());
+      await expect(service.handleWebhook(processed() as never)).rejects.toThrow(
+        /Could not complete local state transition/,
+      );
 
-      expect(prisma.stockHistory.createMany).not.toHaveBeenCalled();
+      expect(runner.published).toHaveLength(0);
     });
 
     it('does nothing when a redelivery finds the refund already settled', async () => {
@@ -317,7 +380,6 @@ describe('PaymentRefundsService', () => {
       await service.handleWebhook(processed());
 
       expect(prisma.payment.updateMany).not.toHaveBeenCalled();
-      expect(wallet.debitVendorPending).not.toHaveBeenCalled();
     });
 
     it('does nothing when another worker claimed the settlement first', async () => {
@@ -330,11 +392,13 @@ describe('PaymentRefundsService', () => {
     });
 
     it('rolls back (throws) when the payment or order is not in the refund-pending state', async () => {
+      runner.discardOnRollback = true;
       prisma.payment.updateMany.mockResolvedValue({ count: 0 });
 
       await expect(service.handleWebhook(processed() as never)).rejects.toThrow(
         /Could not complete local state transition/,
       );
+      expect(runner.published).toHaveLength(0);
     });
 
     it('rejects an amount that is not the attempt’s amount', async () => {
@@ -381,8 +445,191 @@ describe('PaymentRefundsService', () => {
       expect(runner.audited[0]).toMatchObject({
         action: 'PAYMENT_REFUND_FAILED',
       });
-      expect(wallet.debitVendorPending).not.toHaveBeenCalled();
       expect(prisma.stockHistory.createMany).not.toHaveBeenCalled();
+      expect(runner.published).toEqual([
+        expect.objectContaining({
+          type: 'payment.refund_failed',
+          aggregate: { type: 'payment', id: 'pay_1' },
+          payload: {
+            refundId: 'refund_1',
+            paymentId: 'pay_1',
+            orderId: 'order_1',
+            orderNumber: 'N-1',
+            amount: '5000',
+            currency: 'ngn',
+            providerReference: 'nuts_refund_abc',
+            providerStatus: 'failed',
+            requestedByAdminId: 'admin_1',
+          },
+        }),
+      ]);
+    });
+
+    it('a rollback publishes nothing', async () => {
+      runner.discardOnRollback = true;
+      prisma.paymentRefund.findUnique.mockResolvedValue(attempt());
+      prisma.order.updateMany.mockResolvedValue({ count: 0 });
+
+      await expect(
+        service.handleWebhook({
+          event: 'refund.failed',
+          data: { refund_reference: 'nuts_refund_abc', status: 'failed' },
+        }),
+      ).rejects.toThrow(/Could not restore payment\/order state/);
+
+      expect(runner.published).toHaveLength(0);
+    });
+  });
+
+  describe('while the provider is still working', () => {
+    it('publishes payment.refund_processing when the provider accepts the refund', async () => {
+      prisma.paymentRefund.findUnique.mockResolvedValue(attempt());
+
+      await service.handleWebhook({
+        event: 'refund.pending',
+        data: { refund_reference: 'nuts_refund_abc', status: 'pending' },
+      });
+
+      expect(runner.published).toEqual([
+        expect.objectContaining({
+          type: 'payment.refund_processing',
+          aggregate: { type: 'payment', id: 'pay_1' },
+          payload: {
+            refundId: 'refund_1',
+            paymentId: 'pay_1',
+            orderId: 'order_1',
+            providerReference: 'nuts_refund_abc',
+            status: PaymentRefundStatus.PENDING,
+          },
+        }),
+      ]);
+    });
+
+    it('publishes nothing when the status did not change', async () => {
+      prisma.paymentRefund.findUnique.mockResolvedValue(
+        attempt({ status: PaymentRefundStatus.PROCESSING }),
+      );
+
+      await service.handleWebhook({
+        event: 'refund.processing',
+        data: { refund_reference: 'nuts_refund_abc', status: 'processing' },
+      });
+
+      expect(runner.published).toHaveLength(0);
+    });
+
+    it('publishes payment.reconciliation_needed when Paystack flags the refund as needs-attention', async () => {
+      prisma.paymentRefund.findUnique.mockResolvedValue(
+        attempt({ status: PaymentRefundStatus.PENDING, attempts: 3 }),
+      );
+
+      await service.handleWebhook({
+        event: 'refund.needs-attention',
+        data: {
+          refund_reference: 'nuts_refund_abc',
+          status: 'needs-attention',
+        },
+      });
+
+      expect(runner.published).toEqual([
+        expect.objectContaining({
+          type: 'payment.reconciliation_needed',
+          aggregate: { type: 'payment', id: 'pay_1' },
+          payload: expect.objectContaining({
+            kind: 'refund',
+            paymentId: 'pay_1',
+            orderId: 'order_1',
+            refundId: 'refund_1',
+            attempts: 3,
+          }),
+        }),
+      ]);
+    });
+  });
+
+  describe('giving up on automatic reconciliation (the poll limit)', () => {
+    it('moves the refund to NEEDS_ATTENTION with the reason, and publishes payment.reconciliation_needed in the same transaction', async () => {
+      prisma.paymentRefund.findUnique.mockResolvedValue(
+        attempt({ status: PaymentRefundStatus.PENDING, attempts: 25 }),
+      );
+
+      await expect(service.markNeedsAttention('refund_1')).resolves.toBe(true);
+
+      expect(runner.runs).toEqual(['payment.refund.needs-attention']);
+      expect(prisma.paymentRefund.update).toHaveBeenCalledWith({
+        where: { id: 'refund_1' },
+        data: {
+          status: PaymentRefundStatus.NEEDS_ATTENTION,
+          lastError: expect.stringContaining('attempt limit'),
+        },
+      });
+      expect(runner.audited[0]).toMatchObject({
+        action: 'PAYMENT_REFUND_STATUS_CHANGED',
+        payload: expect.objectContaining({
+          fromStatus: PaymentRefundStatus.PENDING,
+          toStatus: PaymentRefundStatus.NEEDS_ATTENTION,
+        }),
+      });
+      expect(runner.published).toEqual([
+        expect.objectContaining({
+          type: 'payment.reconciliation_needed',
+          aggregate: { type: 'payment', id: 'pay_1' },
+          payload: {
+            kind: 'refund',
+            paymentId: 'pay_1',
+            orderId: 'order_1',
+            refundId: 'refund_1',
+            attempts: 25,
+            reason: expect.stringContaining('attempt limit'),
+          },
+        }),
+      ]);
+    });
+
+    it('still announces it when the provider had already flagged the refund, without a second audit entry', async () => {
+      prisma.paymentRefund.findUnique.mockResolvedValue(
+        attempt({ status: PaymentRefundStatus.NEEDS_ATTENTION, attempts: 25 }),
+      );
+
+      await expect(service.markNeedsAttention('refund_1')).resolves.toBe(true);
+
+      expect(runner.audited).toHaveLength(0);
+      expect(runner.published).toHaveLength(1);
+    });
+
+    it.each([PaymentRefundStatus.PROCESSED, PaymentRefundStatus.FAILED])(
+      'leaves a refund that is already %s alone',
+      async (status) => {
+        prisma.paymentRefund.findUnique.mockResolvedValue(attempt({ status }));
+
+        await expect(service.markNeedsAttention('refund_1')).resolves.toBe(
+          false,
+        );
+
+        expect(prisma.paymentRefund.update).not.toHaveBeenCalled();
+        expect(runner.published).toHaveLength(0);
+      },
+    );
+
+    it('ignores a refund that does not exist', async () => {
+      prisma.paymentRefund.findUnique.mockResolvedValue(null);
+
+      await expect(service.markNeedsAttention('nope')).resolves.toBe(false);
+      expect(runner.published).toHaveLength(0);
+    });
+
+    it('a rollback publishes nothing', async () => {
+      runner.discardOnRollback = true;
+      prisma.paymentRefund.findUnique.mockResolvedValue(
+        attempt({ status: PaymentRefundStatus.PENDING, attempts: 25 }),
+      );
+      prisma.paymentRefund.update.mockRejectedValue(new Error('db down'));
+
+      await expect(service.markNeedsAttention('refund_1')).rejects.toThrow(
+        'db down',
+      );
+
+      expect(runner.published).toHaveLength(0);
     });
   });
 });

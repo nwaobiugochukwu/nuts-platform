@@ -5,7 +5,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
-import { FakeTransactionRunner } from '@api/infrastructure/database/fake-transaction-runner-spec';
+import { FakeTransactionRunner } from '@api/infrastructure/database/tests/fake-transaction-runner-spec';
 import { ReviewsService } from '../services/reviews.service';
 
 describe('ReviewsService', () => {
@@ -83,11 +83,19 @@ describe('ReviewsService', () => {
       expect(result).toMatchObject({ id: 'r-1', rating: 4 });
     });
 
-    it('still clears the cached review list at once, so the reviewer sees their own review', async () => {
+    it('shows the reviewer as a first name and a last initial, never the full name', async () => {
+      const result = await service.create('u-1', dto);
+
+      expect(result).toMatchObject({
+        userFirstName: 'Ada',
+        userLastName: 'O.',
+      });
+    });
+
+    it('leaves the cached review list to the review-aggregate consumer, which clears it once the rating summary is recomputed', async () => {
       await service.create('u-1', dto);
 
-      expect(cache.del).toHaveBeenCalledWith('product:reviews:p-1');
-      expect(cache.del).toHaveBeenCalledWith('product:reviews:p-1:v2');
+      expect(cache.del).not.toHaveBeenCalled();
     });
 
     it('turns a duplicate review into a conflict and publishes nothing', async () => {

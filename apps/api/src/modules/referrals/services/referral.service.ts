@@ -164,7 +164,7 @@ export class ReferralService {
     }
 
     await this.createReferralRelationship(
-      this.prisma,
+      undefined,
       newUserId,
       codeRecord.id,
       codeRecord.userId,
@@ -193,8 +193,12 @@ export class ReferralService {
     );
   }
 
+  /**
+   * Records the relationship and announces `referral.code_applied` in the same transaction. With
+   * `parent` (registration) it joins the caller's transaction; without one it opens its own.
+   */
   private async createReferralRelationship(
-    db: Prisma.TransactionClient | PrismaService,
+    parent: Prisma.TransactionClient | undefined,
     newUserId: string,
     referralCodeId: string,
     referrerUserId: string,
@@ -203,27 +207,44 @@ export class ReferralService {
       throw new BadRequestException('Cannot refer yourself');
     }
 
-    try {
-      await db.referral.create({
-        data: {
-          referralCodeId,
-          referrerId: referrerUserId,
-          referredUserId: newUserId,
-          rewardGranted: false,
-        },
-      });
-    } catch (error) {
-      if (
-        error instanceof Prisma.PrismaClientKnownRequestError &&
-        error.code === 'P2002'
-      ) {
-        throw new BadRequestException(
-          'This user already has a referral relationship',
-        );
-      }
+    await this.transactions.run(
+      async (ctx) => {
+        let referral: { id: string };
+        try {
+          referral = await ctx.tx.referral.create({
+            data: {
+              referralCodeId,
+              referrerId: referrerUserId,
+              referredUserId: newUserId,
+              rewardGranted: false,
+            },
+            select: { id: true },
+          });
+        } catch (error) {
+          if (
+            error instanceof Prisma.PrismaClientKnownRequestError &&
+            error.code === 'P2002'
+          ) {
+            throw new BadRequestException(
+              'This user already has a referral relationship',
+            );
+          }
 
-      throw error;
-    }
+          throw error;
+        }
+
+        await ctx.publish({
+          type: 'referral.code_applied',
+          aggregate: { type: 'referral', id: referral.id },
+          payload: {
+            referralId: referral.id,
+            referrerId: referrerUserId,
+            referredUserId: newUserId,
+          },
+        });
+      },
+      { name: 'referral.apply', ...(parent ? { parent } : {}) },
+    );
   }
 
   // ---------------------------------------------------------------------------

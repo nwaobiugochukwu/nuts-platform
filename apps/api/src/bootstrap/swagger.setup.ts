@@ -112,23 +112,6 @@ Successful responses use the application's JSON envelope: \`{ success, message, 
     serverUrls.add(baseUrl.replace(/\/$/, ''));
   }
 
-  const renderExternalUrlEnv =
-    config.get<string>('RENDER_EXTERNAL_URL') ||
-    process.env.RENDER_EXTERNAL_URL;
-
-  if (renderExternalUrlEnv) {
-    const formattedRenderUrl = renderExternalUrlEnv.startsWith('http')
-      ? renderExternalUrlEnv
-      : `https://${renderExternalUrlEnv}`;
-    if (!serverUrls.has(formattedRenderUrl.replace(/\/$/, ''))) {
-      swaggerBuilder.addServer(
-        formattedRenderUrl,
-        'Render Staging Environment',
-      );
-      serverUrls.add(formattedRenderUrl.replace(/\/$/, ''));
-    }
-  }
-
   const localhostUrl = `http://localhost:${port}`;
   if (!serverUrls.has(localhostUrl)) {
     swaggerBuilder.addServer(localhostUrl, 'Local Development Server');

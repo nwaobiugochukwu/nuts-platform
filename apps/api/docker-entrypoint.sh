@@ -22,7 +22,7 @@ fi
 export TS_NODE_PROJECT=./tsconfig.runtime.json
 
 # PM2_APP selects which program this container runs: all (the default: everything
-# in one process, exactly as before the split), api, queue-worker, scheduler or workflow-worker. Split
+# in one process, exactly as before the split), api, events or workflows. Split
 # environments set it explicitly on each service. NOTE: under PM2 the role comes
 # from PM2_APP; PROCESS_ROLE is set by the PM2 file and is ignored here.
 # PM2_ENABLED=false is the rollback switch: run one plain Node process (the role

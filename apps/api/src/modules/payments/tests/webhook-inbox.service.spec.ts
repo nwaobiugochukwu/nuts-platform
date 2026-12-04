@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
-import { fakeCronRedis } from '@api/infrastructure/cache/cron-lock-harness-spec';
-import { FakeTransactionRunner } from '@api/infrastructure/database/fake-transaction-runner-spec';
+import { fakeCronRedis } from '@api/infrastructure/cache/tests/cron-lock-harness-spec';
+import { FakeTransactionRunner } from '@api/infrastructure/database/tests/fake-transaction-runner-spec';
 import { WebhookInboxService } from '../services/webhook-inbox.service';
 
 describe('WebhookInboxService', () => {
@@ -10,6 +10,7 @@ describe('WebhookInboxService', () => {
     webhookInbox: {
       createMany: jest.Mock;
       findUniqueOrThrow: jest.Mock;
+      updateMany: jest.Mock;
     };
   };
   let prisma: { webhookInbox: Record<string, jest.Mock> };
@@ -21,6 +22,7 @@ describe('WebhookInboxService', () => {
       webhookInbox: {
         createMany: jest.fn().mockResolvedValue({ count: 1 }),
         findUniqueOrThrow: jest.fn().mockResolvedValue({ id: 'existing-id' }),
+        updateMany: jest.fn().mockResolvedValue({ count: 1 }),
       },
     };
     prisma = {
@@ -102,31 +104,102 @@ describe('WebhookInboxService', () => {
     });
   });
 
-  it('marks a webhook processed and clears its error', async () => {
-    await service.markProcessed('in-1');
+  describe('markProcessed', () => {
+    const row = { provider: 'paystack', eventType: 'charge.success' };
 
-    expect(prisma.webhookInbox.updateMany).toHaveBeenCalledWith({
-      where: { id: 'in-1' },
-      data: expect.objectContaining({
-        status: 'PROCESSED',
-        lastError: null,
-        processedAt: expect.any(Date),
-      }),
+    it('marks the webhook processed and clears its error, and publishes payment.webhook_processed in the same transaction', async () => {
+      tx.webhookInbox.findUniqueOrThrow.mockResolvedValue(row);
+
+      await service.markProcessed('in-1');
+
+      expect(runner.runs).toEqual(['webhook.processed']);
+      expect(tx.webhookInbox.updateMany).toHaveBeenCalledWith({
+        where: { id: 'in-1', status: { not: 'PROCESSED' } },
+        data: expect.objectContaining({
+          status: 'PROCESSED',
+          lastError: null,
+          processedAt: expect.any(Date),
+        }),
+      });
+      expect(runner.published).toEqual([
+        expect.objectContaining({
+          type: 'payment.webhook_processed',
+          aggregate: { type: 'webhook', id: 'in-1' },
+          payload: {
+            inboxId: 'in-1',
+            provider: 'paystack',
+            eventType: 'charge.success',
+          },
+        }),
+      ]);
+    });
+
+    it('publishes nothing when it was already processed', async () => {
+      tx.webhookInbox.updateMany.mockResolvedValue({ count: 0 });
+
+      await service.markProcessed('in-1');
+
+      expect(runner.published).toHaveLength(0);
+    });
+
+    it('a rollback publishes nothing', async () => {
+      runner.discardOnRollback = true;
+      tx.webhookInbox.findUniqueOrThrow.mockRejectedValue(new Error('gone'));
+
+      await expect(service.markProcessed('in-1')).rejects.toThrow('gone');
+
+      expect(runner.published).toHaveLength(0);
     });
   });
 
-  it('counts a failed attempt and keeps the reason, without failing the retry', async () => {
-    await service.markAttemptFailed('in-1', new Error('db down'));
+  describe('markAttemptFailed', () => {
+    it('counts a failed attempt, keeps the reason, and publishes payment.webhook_failed with the attempt count in the same transaction', async () => {
+      tx.webhookInbox.findUniqueOrThrow.mockResolvedValue({
+        provider: 'paystack',
+        eventType: 'charge.success',
+        attempts: 2,
+      });
 
-    expect(prisma.webhookInbox.updateMany).toHaveBeenCalledWith({
-      where: { id: 'in-1', status: 'RECEIVED' },
-      data: { attempts: { increment: 1 }, lastError: 'db down' },
+      await service.markAttemptFailed('in-1', new Error('db down'));
+
+      expect(runner.runs).toEqual(['webhook.failed']);
+      expect(tx.webhookInbox.updateMany).toHaveBeenCalledWith({
+        where: { id: 'in-1', status: 'RECEIVED' },
+        data: { attempts: { increment: 1 }, lastError: 'db down' },
+      });
+      expect(runner.published).toEqual([
+        expect.objectContaining({
+          type: 'payment.webhook_failed',
+          aggregate: { type: 'webhook', id: 'in-1' },
+          payload: {
+            inboxId: 'in-1',
+            provider: 'paystack',
+            eventType: 'charge.success',
+            attempts: 2,
+            reason: 'db down',
+          },
+        }),
+      ]);
     });
 
-    prisma.webhookInbox.updateMany.mockRejectedValue(new Error('still down'));
-    await expect(
-      service.markAttemptFailed('in-1', 'x'),
-    ).resolves.toBeUndefined();
+    it('publishes nothing when the webhook is no longer waiting', async () => {
+      tx.webhookInbox.updateMany.mockResolvedValue({ count: 0 });
+
+      await service.markAttemptFailed('in-1', new Error('db down'));
+
+      expect(runner.published).toHaveLength(0);
+    });
+
+    it('never fails the caller, and a rollback publishes nothing', async () => {
+      runner.discardOnRollback = true;
+      tx.webhookInbox.findUniqueOrThrow.mockRejectedValue(new Error('gone'));
+
+      await expect(
+        service.markAttemptFailed('in-1', 'x'),
+      ).resolves.toBeUndefined();
+
+      expect(runner.published).toHaveLength(0);
+    });
   });
 
   it('removes only processed webhooks older than 30 days, and only on the instance that wins the lock', async () => {
@@ -139,6 +212,12 @@ describe('WebhookInboxService', () => {
     expect(where.status).toBe('PROCESSED');
     expect(where.processedAt.lt.getTime()).toBeLessThan(
       Date.now() - 29 * 24 * 60 * 60_000,
+    );
+
+    const failedWhere = prisma.webhookInbox.deleteMany.mock.calls[1][0].where;
+    expect(failedWhere.status).toBe('FAILED');
+    expect(failedWhere.receivedAt.lt.getTime()).toBeLessThan(
+      Date.now() - 89 * 24 * 60 * 60_000,
     );
 
     prisma.webhookInbox.deleteMany.mockClear();

@@ -12,7 +12,11 @@ import {
   CacheService,
 } from '@api/infrastructure/cache/cache.service';
 import { PrismaService } from '@api/infrastructure/database/prisma.service';
-import { TransactionRunnerService } from '@api/infrastructure/database/transaction-runner.service';
+import {
+  TransactionRunnerService,
+  type TransactionContext,
+} from '@api/infrastructure/database/transaction-runner.service';
+import { DomainEvents } from '@api/infrastructure/messaging/events/domain-events.constants';
 import { mapDeleteBlockedByHistory } from '@api/common/utils/prisma-error.util';
 
 import {
@@ -22,6 +26,7 @@ import {
 import { UpdateVariantStockDto } from '../dto/update-variant-stock.dto';
 import { UpdateVariantDto } from '../dto/update-variant.dto';
 import { claimStockAdjustment } from '../utils/stock-adjustment-claim.util';
+import { publishStockChange } from '../utils/stock-events.util';
 
 @Injectable()
 export class ProductVariantsService {
@@ -325,17 +330,27 @@ export class ProductVariantsService {
     const optionsKey = this.buildOptionsKey(normalizedOptions);
 
     try {
-      const variant = await this.prisma.productVariant.create({
-        data: {
-          productId,
-          options: normalizedOptions as unknown as Prisma.InputJsonValue,
-          optionsKey,
-          stock: dto.stock,
-          images: dto.images ?? [],
+      const variant = await this.transactions.run(
+        async (ctx) => {
+          const row = await ctx.tx.productVariant.create({
+            data: {
+              productId,
+              options: normalizedOptions as unknown as Prisma.InputJsonValue,
+              optionsKey,
+              stock: dto.stock,
+              images: dto.images ?? [],
+            },
+          });
+          await this.publishVariantFact(
+            ctx,
+            DomainEvents.PRODUCT_VARIANT_ADDED,
+            productId,
+            row.id,
+          );
+          return row;
         },
-      });
-
-      await this.invalidateVariantCaches(variant.id, productId);
+        { name: 'product-variant.create', preset: 'short' },
+      );
 
       return this.toVariantResponse(
         {
@@ -395,14 +410,24 @@ export class ProductVariantsService {
     }
 
     try {
-      const updated = await this.prisma.productVariant.update({
-        where: {
-          id,
+      const updated = await this.transactions.run(
+        async (ctx) => {
+          const row = await ctx.tx.productVariant.update({
+            where: {
+              id,
+            },
+            data,
+          });
+          await this.publishVariantFact(
+            ctx,
+            DomainEvents.PRODUCT_VARIANT_CHANGED,
+            existing.productId,
+            id,
+          );
+          return row;
         },
-        data,
-      });
-
-      await this.invalidateVariantCaches(id, existing.productId);
+        { name: 'product-variant.update', preset: 'short' },
+      );
 
       return this.toVariantResponse(
         {
@@ -463,8 +488,9 @@ export class ProductVariantsService {
       throw new NotFoundException('Product variant not found');
     }
 
-    const { updated, replayed } = await this.transactions.run(
-      async ({ tx }) => {
+    const { updated } = await this.transactions.run(
+      async (ctx) => {
+        const tx = ctx.tx;
         // A repeat of an adjustment already applied (same request id) changes nothing and answers
         // with the stock as it is now.
         if (!(await claimStockAdjustment(tx, dto.requestId))) {
@@ -557,14 +583,21 @@ export class ProductVariantsService {
           },
         });
 
+        // Written with the change: stock.adjusted and (by the single low-stock rule) low stock, out of stock or restocked.
+        await publishStockChange(ctx, {
+          productId: updatedVariant.productId,
+          variantId: updatedVariant.id,
+          oldStock: oldStockQuantity,
+          newStock: updatedVariant.stock,
+          lowStockThreshold: variant.product.lowStockThreshold,
+          reason: dto.description?.trim() || 'manual',
+          actor: author ? { type: 'user', id: author } : undefined,
+        });
+
         return { updated: updatedVariant, replayed: false };
       },
       { name: 'product-variant.update-stock' },
     );
-
-    if (!replayed) {
-      await this.invalidateVariantCaches(updated.id, updated.productId);
-    }
 
     return {
       id: updated.id,
@@ -598,18 +631,27 @@ export class ProductVariantsService {
       throw new NotFoundException('Product variant not found');
     }
 
-    await this.prisma.productVariant.update({
-      where: {
-        id,
+    await this.transactions.run(
+      async (ctx) => {
+        await ctx.tx.productVariant.update({
+          where: {
+            id,
+          },
+          data: {
+            isDeleted: true,
+            isActive: false,
+            deletedAt: new Date(),
+          },
+        });
+        await this.publishVariantFact(
+          ctx,
+          DomainEvents.PRODUCT_VARIANT_REMOVED,
+          existing.productId,
+          id,
+        );
       },
-      data: {
-        isDeleted: true,
-        isActive: false,
-        deletedAt: new Date(),
-      },
-    });
-
-    await this.invalidateVariantCaches(id, existing.productId);
+      { name: 'product-variant.soft-delete', preset: 'short' },
+    );
 
     return {
       message: 'Product variant deleted successfully',
@@ -622,18 +664,28 @@ export class ProductVariantsService {
 
   async reactivateVariant(id: string) {
     try {
-      const variant = await this.prisma.productVariant.update({
-        where: {
-          id,
+      const variant = await this.transactions.run(
+        async (ctx) => {
+          const row = await ctx.tx.productVariant.update({
+            where: {
+              id,
+            },
+            data: {
+              isDeleted: false,
+              isActive: true,
+              deletedAt: null,
+            },
+          });
+          await this.publishVariantFact(
+            ctx,
+            DomainEvents.PRODUCT_VARIANT_CHANGED,
+            row.productId,
+            id,
+          );
+          return row;
         },
-        data: {
-          isDeleted: false,
-          isActive: true,
-          deletedAt: null,
-        },
-      });
-
-      await this.invalidateVariantCaches(id, variant.productId);
+        { name: 'product-variant.reactivate', preset: 'short' },
+      );
 
       return this.toVariantResponse(variant);
     } catch (error) {
@@ -670,19 +722,29 @@ export class ProductVariantsService {
       throw new NotFoundException('Product variant not found');
     }
 
-    const updated = await this.prisma.productVariant.update({
-      where: { id },
-      data: {
-        isActive: false,
+    const updated = await this.transactions.run(
+      async (ctx) => {
+        const row = await ctx.tx.productVariant.update({
+          where: { id },
+          data: {
+            isActive: false,
+          },
+          include: {
+            product: {
+              select: this.productSelect,
+            },
+          },
+        });
+        await this.publishVariantFact(
+          ctx,
+          DomainEvents.PRODUCT_VARIANT_CHANGED,
+          row.productId,
+          id,
+        );
+        return row;
       },
-      include: {
-        product: {
-          select: this.productSelect,
-        },
-      },
-    });
-
-    await this.invalidateVariantCaches(id, existing.productId);
+      { name: 'product-variant.deactivate', preset: 'short' },
+    );
 
     return this.toVariantResponse(updated, updated.product.lowStockThreshold);
   }
@@ -701,16 +763,17 @@ export class ProductVariantsService {
       throw new NotFoundException('Product variant not found');
     }
 
-    await this.deleteVariantWithoutHistory(id);
-
-    await this.invalidateVariantCaches(id, variant.productId);
+    await this.deleteVariantWithoutHistory(id, variant.productId);
   }
 
   /**
    * Hard-deletes a variant that has never been ordered. Order lines keep a RESTRICT foreign key
    * to the variant, so one with history is refused with a 409 that points to the soft delete.
    */
-  private async deleteVariantWithoutHistory(id: string): Promise<void> {
+  private async deleteVariantWithoutHistory(
+    id: string,
+    productId: string,
+  ): Promise<void> {
     const orderLines = await this.prisma.orderItem.count({
       where: { variantId: id },
     });
@@ -721,9 +784,20 @@ export class ProductVariantsService {
     }
 
     try {
-      await this.prisma.productVariant.delete({
-        where: { id },
-      });
+      await this.transactions.run(
+        async (ctx) => {
+          await ctx.tx.productVariant.delete({
+            where: { id },
+          });
+          await this.publishVariantFact(
+            ctx,
+            DomainEvents.PRODUCT_VARIANT_REMOVED,
+            productId,
+            id,
+          );
+        },
+        { name: 'product-variant.delete', preset: 'short' },
+      );
     } catch (error) {
       mapDeleteBlockedByHistory(
         error,
@@ -794,19 +868,29 @@ export class ProductVariantsService {
       );
     }
 
-    const updated = await this.prisma.productVariant.update({
-      where: { id },
-      data: {
-        isActive: false,
+    const updated = await this.transactions.run(
+      async (ctx) => {
+        const row = await ctx.tx.productVariant.update({
+          where: { id },
+          data: {
+            isActive: false,
+          },
+          include: {
+            product: {
+              select: this.productSelect,
+            },
+          },
+        });
+        await this.publishVariantFact(
+          ctx,
+          DomainEvents.PRODUCT_VARIANT_CHANGED,
+          row.productId,
+          id,
+        );
+        return row;
       },
-      include: {
-        product: {
-          select: this.productSelect,
-        },
-      },
-    });
-
-    await this.invalidateVariantCaches(id, variant.productId);
+      { name: 'product-variant.deactivate', preset: 'short' },
+    );
 
     return this.toVariantResponse(updated, updated.product.lowStockThreshold);
   }
@@ -828,21 +912,31 @@ export class ProductVariantsService {
       );
     }
 
-    const updated = await this.prisma.productVariant.update({
-      where: { id },
-      data: {
-        isDeleted: false,
-        isActive: true,
-        deletedAt: null,
+    const updated = await this.transactions.run(
+      async (ctx) => {
+        const row = await ctx.tx.productVariant.update({
+          where: { id },
+          data: {
+            isDeleted: false,
+            isActive: true,
+            deletedAt: null,
+          },
+          include: {
+            product: {
+              select: this.productSelect,
+            },
+          },
+        });
+        await this.publishVariantFact(
+          ctx,
+          DomainEvents.PRODUCT_VARIANT_CHANGED,
+          row.productId,
+          id,
+        );
+        return row;
       },
-      include: {
-        product: {
-          select: this.productSelect,
-        },
-      },
-    });
-
-    await this.invalidateVariantCaches(id, variant.productId);
+      { name: 'product-variant.reactivate', preset: 'short' },
+    );
 
     return this.toVariantResponse(updated, updated.product.lowStockThreshold);
   }
@@ -864,9 +958,7 @@ export class ProductVariantsService {
       );
     }
 
-    await this.deleteVariantWithoutHistory(id);
-
-    await this.invalidateVariantCaches(id, variant.productId);
+    await this.deleteVariantWithoutHistory(id, variant.productId);
   }
 
   async updateStockForVendor(
@@ -897,6 +989,24 @@ export class ProductVariantsService {
   // ---------------------------------------------------------------------------
   // HELPERS
   // ---------------------------------------------------------------------------
+
+  /** Publishes a variant fact in the caller's transaction. */
+  private publishVariantFact(
+    ctx: TransactionContext,
+    type:
+      | typeof DomainEvents.PRODUCT_VARIANT_ADDED
+      | typeof DomainEvents.PRODUCT_VARIANT_CHANGED
+      | typeof DomainEvents.PRODUCT_VARIANT_REMOVED,
+    productId: string,
+    variantId: string,
+  ): Promise<void> {
+    return ctx.publish({
+      type,
+      aggregate: { type: 'product', id: productId },
+      actor: { type: 'system' },
+      payload: { productId, variantId },
+    });
+  }
 
   /**
    * Normalizes option names and values so logically identical
@@ -1060,28 +1170,6 @@ export class ProductVariantsService {
         typeof option.name === 'string' &&
         typeof option.value === 'string',
     );
-  }
-
-  /**
-   * Targeted invalidation.
-   *
-   * We deliberately do not delete every variant cache in Redis.
-   */
-  private async invalidateVariantCaches(
-    variantId: string,
-    productId: string,
-  ): Promise<void> {
-    await Promise.all([
-      this.cacheService.del(
-        this.cacheService.buildKey(CacheKeys.VARIANT_DETAILS, variantId),
-      ),
-
-      this.cacheService.del(
-        this.cacheService.buildKey(CacheKeys.VARIANT_PRODUCT, productId),
-      ),
-
-      this.cacheService.invalidateProductCache(productId),
-    ]);
   }
 
   /**

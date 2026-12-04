@@ -123,6 +123,34 @@ describe('BotDetectionMiddleware', () => {
     });
   });
 
+  describe('Layer 1: names match as whole tokens, so real visitors are not blocked', () => {
+    it.each([
+      // Real browsers and apps, including ones whose names contain a letter run that used to be a
+      // blocked word ("ics", "seek", "pump", "disco", "extract").
+      'Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Mobile/15E148 Safari/604.1',
+      'Mozilla/5.0 (Linux; Android 14; SM-S918B) AppleWebKit/537.36 (KHTML, like Gecko) SamsungBrowser/24.0 Chrome/117.0.0.0 Mobile Safari/537.36',
+      'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:125.0) Gecko/20100101 Firefox/125.0',
+      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36 Edg/124.0.0.0',
+      'Mozilla/5.0 (Windows NT 6.1; rv:52.0) Gecko/20100101 K-Meleon/76.0',
+      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36 Graphics/2 Dominos/1 Seekers/3 Pumpkin/9 Extracted/1',
+    ])('lets "%s" through', (goodUa) => {
+      req.headers!['user-agent'] = goodUa;
+
+      middleware.use(req as Request, res as Response, next);
+
+      expect(status).not.toHaveBeenCalled();
+      expect(next).toHaveBeenCalled();
+    });
+
+    it('still blocks a tool name that sits among other tokens', () => {
+      req.headers!['user-agent'] = 'Mozilla/5.0 (compatible; sqlmap/1.7)';
+
+      middleware.use(req as Request, res as Response, next);
+
+      expect(status).toHaveBeenCalledWith(403);
+    });
+  });
+
   describe('Layer 2: Heuristic Scoring Engine', () => {
     it('allows a legitimate modern browser request through to next()', () => {
       middleware.use(req as Request, res as Response, next);

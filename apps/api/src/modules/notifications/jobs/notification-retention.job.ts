@@ -1,6 +1,5 @@
 ﻿import { Inject, Injectable, Logger } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
-import { Cron, CronExpression } from '@nestjs/schedule';
 import type Redis from 'ioredis';
 import { PrismaService } from '@api/infrastructure/database/prisma.service';
 import { REDIS_CLIENT } from '@api/infrastructure/cache/redis.constants';
@@ -33,10 +32,7 @@ export class NotificationRetentionJob {
       throw new Error('Notification retention lock ownership was lost.');
     }
   }
-  @Cron(CronExpression.EVERY_DAY_AT_MIDNIGHT, {
-    name: 'notification-retention-cleanup',
-    timeZone: 'Africa/Lagos',
-  })
+  /** Run by the `notification-retention` Temporal Schedule (scheduled-jobs.constants.ts). */
   async handleRetentionCleanup(): Promise<void> {
     // Acquire distributed lock to ensure only one pod executes the cron
     try {

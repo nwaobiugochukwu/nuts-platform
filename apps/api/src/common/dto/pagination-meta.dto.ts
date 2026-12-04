@@ -33,19 +33,4 @@ export class PaginationMetaDto {
     example: false,
   })
   hasPreviousPage!: boolean;
-
-  /**
-   * Factory method to create pagination metadata from count and page parameters
-   */
-  static create(total: number, page: number, limit: number): PaginationMetaDto {
-    const totalPages = Math.ceil(total / limit);
-    const dto = new PaginationMetaDto();
-    dto.page = page;
-    dto.limit = limit;
-    dto.totalItems = total;
-    dto.totalPages = totalPages;
-    dto.hasNextPage = page < totalPages;
-    dto.hasPreviousPage = page > 1;
-    return dto;
-  }
 }

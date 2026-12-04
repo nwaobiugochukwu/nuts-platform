@@ -15,6 +15,7 @@ import {
   ApiTags,
 } from '@nestjs/swagger';
 import { PrismaService } from '@api/infrastructure/database/prisma.service';
+import { TransactionRunnerService } from '@api/infrastructure/database/transaction-runner.service';
 import { AuthenticatedUser } from '@api/modules/auth/types/authenticated-user.types';
 import { GetUser } from '@api/common/decorators/get-user.decorator';
 import { Message } from '@api/common/decorators/message.decorator';
@@ -36,6 +37,7 @@ export class PushSubscriptionsController {
     private readonly webPushService: WebPushService,
     private readonly prisma: PrismaService,
     private readonly preferences: NotificationPreferencesService,
+    private readonly transactions: TransactionRunnerService,
   ) {}
 
   @Public()
@@ -115,24 +117,39 @@ export class PushSubscriptionsController {
       }
     }
 
-    const subscription = await this.prisma.pushSubscription.upsert({
-      where: { endpoint: dto.endpoint },
-      create: {
-        userId: user.id,
-        role: user.role,
-        endpoint: dto.endpoint,
-        p256dh: dto.keys.p256dh,
-        auth: dto.keys.auth,
-        userAgent: dto.userAgent,
+    // The saved device and `push.subscription_added` (a new device, or one that changed hands) commit together.
+    const subscription = await this.transactions.run(
+      async (ctx) => {
+        const saved = await ctx.tx.pushSubscription.upsert({
+          where: { endpoint: dto.endpoint },
+          create: {
+            userId: user.id,
+            role: user.role,
+            endpoint: dto.endpoint,
+            p256dh: dto.keys.p256dh,
+            auth: dto.keys.auth,
+            userAgent: dto.userAgent,
+          },
+          update: {
+            userId: user.id,
+            role: user.role,
+            p256dh: dto.keys.p256dh,
+            auth: dto.keys.auth,
+            userAgent: dto.userAgent,
+          },
+        });
+        if (!alreadyOwned) {
+          await ctx.publish({
+            type: 'push.subscription_added',
+            aggregate: { type: 'push_subscription', id: saved.id },
+            actor: { type: 'user', id: user.id },
+            payload: { userId: user.id, subscriptionId: saved.id },
+          });
+        }
+        return saved;
       },
-      update: {
-        userId: user.id,
-        role: user.role,
-        p256dh: dto.keys.p256dh,
-        auth: dto.keys.auth,
-        userAgent: dto.userAgent,
-      },
-    });
+      { name: 'push.subscribe' },
+    );
 
     return {
       id: subscription.id,
@@ -154,13 +171,31 @@ export class PushSubscriptionsController {
     @GetUser() user: AuthenticatedUser,
     @Body() dto: UnsubscribePushDto,
   ) {
-    await this.prisma.pushSubscription.deleteMany({
-      where: {
-        endpoint: dto.endpoint,
-        userId: user.id,
-        role: user.role,
+    await this.transactions.run(
+      async (ctx) => {
+        const where = {
+          endpoint: dto.endpoint,
+          userId: user.id,
+          role: user.role,
+        };
+        const owned = await ctx.tx.pushSubscription.findMany({
+          where,
+          select: { id: true },
+        });
+        if (owned.length === 0) return;
+        const removed = await ctx.tx.pushSubscription.deleteMany({ where });
+        if (removed.count === 0) return;
+        for (const sub of owned) {
+          await ctx.publish({
+            type: 'push.subscription_removed',
+            aggregate: { type: 'push_subscription', id: sub.id },
+            actor: { type: 'user', id: user.id },
+            payload: { userId: user.id, subscriptionId: sub.id },
+          });
+        }
       },
-    });
+      { name: 'push.unsubscribe' },
+    );
 
     return { success: true };
   }

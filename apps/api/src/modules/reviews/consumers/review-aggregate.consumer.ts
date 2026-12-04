@@ -1,4 +1,3 @@
-import { roleCan } from '@api/config/process-role.config';
 import { DomainEvents } from '@api/infrastructure/messaging/events/domain-events.constants';
 import { parseEnvelope } from '@api/infrastructure/messaging/events/event-envelope.util';
 import { PermanentConsumerError } from '@api/infrastructure/messaging/rabbitmq/consumer-retry.util';
@@ -27,8 +26,6 @@ export class ReviewAggregateConsumer implements OnModuleInit {
   ) {}
 
   async onModuleInit(): Promise<void> {
-    // Queue consumers run only in the worker role (or when one process runs everything).
-    if (!roleCan('consumers')) return;
     await this.rabbitmq.consume<unknown>(
       RABBITMQ_QUEUES.REVIEW_AGGREGATES,
       async (raw) => {

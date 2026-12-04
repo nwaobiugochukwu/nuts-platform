@@ -1,4 +1,5 @@
-﻿import 'reflect-metadata';
+﻿import { registerGracefulShutdown } from './bootstrap/utils/graceful-shutdown.util';
+import 'reflect-metadata';
 import './bootstrap/instrument';
 
 import { ValidationPipe } from '@nestjs/common';
@@ -10,6 +11,8 @@ import express, { NextFunction, Request, Response } from 'express';
 import helmet from 'helmet';
 import { Logger } from 'nestjs-pino';
 import { AppModule } from './app.module';
+import { AllModule } from './bootstrap/all.module';
+import { currentProcessRole } from './config/process-role.config';
 import { BotDetectionMiddleware } from './modules/security/middleware/bot-detection.middleware';
 import { CsrfMiddleware } from './modules/security/middleware/csrf.middleware';
 import { SecurityHeadersMiddleware } from './modules/security/middleware/security-headers.middleware';
@@ -18,14 +21,14 @@ import { ResponseInterceptor } from './common/interceptors/response.interceptor'
 import { NormalizeInputPipe } from './common/pipes/normalize-input.pipe';
 import { SanitizeHtmlPipe } from './common/pipes/sanitize-html.pipe';
 import { setupSwagger } from './bootstrap/swagger.setup';
-import { currentProcessRole } from './config/process-role.config';
-import { stopCronsUnlessSchedulerRole } from './config/role-runtime.util';
 import { MetricsService } from './infrastructure/observability/metrics/metrics.service';
 import { startMetricsServer } from './infrastructure/observability/metrics/metrics-server.util';
 import { createHttpMetricsMiddleware } from './infrastructure/observability/metrics/http-metrics.middleware';
 
 async function bootstrap() {
-  const app = await NestFactory.create(AppModule, {
+  // `all` is the single-process debug role: the api plus every events consumer.
+  const root = currentProcessRole() === 'all' ? AllModule : AppModule;
+  const app = await NestFactory.create(root, {
     bufferLogs: true,
     rawBody: true,
     bodyParser: false,
@@ -44,7 +47,7 @@ async function bootstrap() {
     .getInstance() as import('express').Express;
   expressApp.set('trust proxy', 'loopback, linklocal, uniquelocal');
 
-  // Cloud platform health and liveness probe (e.g. Render HEAD / and GET /)
+  // Liveness probe on the root path (a bare HEAD / or GET / from a load balancer or monitor)
   expressApp.get('/', (_req, res) => {
     res.status(200).json({
       status: 'ok',
@@ -204,15 +207,11 @@ async function bootstrap() {
   // OpenAPI 3.0 / Swagger (strictly enabled in staging and development; prohibited in production)
   setupSwagger(app, config);
 
-  app.enableShutdownHooks();
+  // HTTP drains first, then the app closes (see graceful-shutdown.util.ts).
+  registerGracefulShutdown(app);
   const port = config.get<number>('PORT') || 3001;
   await app.listen(port, '0.0.0.0');
   startMetricsServer(app.get(MetricsService));
-  const role = currentProcessRole();
-  const stoppedCrons = stopCronsUnlessSchedulerRole(app);
-  if (stoppedCrons > 0) {
-    logger.log(`Role "${role}": stopped ${stoppedCrons} cron job(s).`);
-  }
   logger.log(
     `Application running on port ${port} (0.0.0.0) [${config.get('NODE_ENV')}]`,
   );

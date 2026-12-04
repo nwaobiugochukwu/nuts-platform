@@ -1,14 +1,12 @@
 ﻿import { Inject, Injectable, Logger } from '@nestjs/common';
-import { Cron } from '@nestjs/schedule';
 import { NotificationPriority, NotificationType, ROLE } from '@prisma/client';
 import Redis from 'ioredis';
 import { EmailTemplatesService } from '@api/infrastructure/mail/email-templates.service';
 import { PrismaService } from '@api/infrastructure/database/prisma.service';
-import { RABBITMQ_QUEUES } from '@api/infrastructure/messaging/rabbitmq/rabbitmq.constants';
-import { RabbitMQService } from '@api/infrastructure/messaging/rabbitmq/rabbitmq.service';
+import { TransactionRunnerService } from '@api/infrastructure/database/transaction-runner.service';
+import { RABBITMQ_ROUTING_KEYS } from '@api/infrastructure/messaging/rabbitmq/rabbitmq.constants';
 import { REDIS_CLIENT } from '@api/infrastructure/cache/redis.constants';
 import { runWithCronLock } from '@api/infrastructure/cache/cron-lock.util';
-import { VENDOR_SUMMARY } from '@api/common/constants';
 import { generateJobId } from '@api/common/utils';
 
 interface VendorWeeklySummaryRow {
@@ -36,15 +34,12 @@ export class VendorSummaryJob {
 
   constructor(
     private readonly prisma: PrismaService,
-    private readonly rabbitmq: RabbitMQService,
+    private readonly transactions: TransactionRunnerService,
     private readonly emailTemplates: EmailTemplatesService,
     @Inject(REDIS_CLIENT) private readonly redis: Redis,
   ) {}
 
-  @Cron(VENDOR_SUMMARY.CRON_SCHEDULE, {
-    name: 'vendor-weekly-summary',
-    timeZone: 'Africa/Lagos',
-  })
+  /** Run by the `vendor-weekly-summary` Temporal Schedule (scheduled-jobs.constants.ts). */
   async handleWeeklySummary(): Promise<void> {
     // One instance at a time: the "already sent" check below is read-then-write,
     // so two instances running together would both send.
@@ -224,24 +219,50 @@ export class VendorSummaryJob {
           currency: 'NGN',
         });
 
-        await this.rabbitmq.publish(RABBITMQ_QUEUES.EMAILS, {
-          to: vendor.email,
-          subject: 'Your Weekly Earnings Summary - NUTS',
-          html,
-          type: 'vendor_weekly_summary',
-          metadata: { vendorId: vendor.id, weekStart: weekStartStr },
-        });
+        // One transaction: the email and the notice are queued as commands in the outbox and
+        // `vendor.weekly_summary_ready` is announced, all or nothing.
+        await this.transactions.run(
+          async (ctx) => {
+            await ctx.emit(
+              'vendor',
+              vendor.id,
+              RABBITMQ_ROUTING_KEYS.EMAIL_DISPATCH,
+              {
+                to: vendor.email,
+                subject: 'Your Weekly Earnings Summary - NUTS',
+                html,
+                type: 'vendor_weekly_summary',
+                metadata: { vendorId: vendor.id, weekStart: weekStartStr },
+              },
+            );
 
-        await this.rabbitmq.publish(RABBITMQ_QUEUES.NOTIFICATIONS, {
-          userId: vendor.id,
-          role: ROLE.VENDOR,
-          type: NotificationType.SYSTEM_ANNOUNCEMENT,
-          title: 'Weekly Performance Report Ready',
-          message: `You achieved NGN ${summary.revenue} across ${summary.ordersCount} orders this week!`,
-          priority: NotificationPriority.MEDIUM,
-          link: '/vendor/analytics',
-          metadata: { vendorId: vendor.id, weekStart: weekStartStr },
-        });
+            await ctx.emit(
+              'vendor',
+              vendor.id,
+              RABBITMQ_ROUTING_KEYS.NOTIFICATION_DISPATCH,
+              {
+                userId: vendor.id,
+                role: ROLE.VENDOR,
+                type: NotificationType.SYSTEM_ANNOUNCEMENT,
+                title: 'Weekly Performance Report Ready',
+                message: `You achieved NGN ${summary.revenue} across ${summary.ordersCount} orders this week!`,
+                priority: NotificationPriority.MEDIUM,
+                link: '/vendor/analytics',
+                metadata: { vendorId: vendor.id, weekStart: weekStartStr },
+              },
+            );
+
+            await ctx.publish({
+              type: 'vendor.weekly_summary_ready',
+              aggregate: { type: 'vendor', id: vendor.id },
+              payload: {
+                vendorId: vendor.id,
+                period: { start: weekStartStr, end: weekEndStr },
+              },
+            });
+          },
+          { name: 'vendor-summary.weekly' },
+        );
 
         // Cache deduplication for 7 days
         await this.redis.set(dedupKey, 'sent', 'EX', 7 * 24 * 60 * 60);

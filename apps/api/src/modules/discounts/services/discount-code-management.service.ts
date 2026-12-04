@@ -2,7 +2,6 @@ import {
   BadRequestException,
   ConflictException,
   Injectable,
-  Logger,
   NotFoundException,
   Optional,
 } from '@nestjs/common';
@@ -15,9 +14,12 @@ import {
 } from '@prisma/client';
 
 import { PrismaService } from '@api/infrastructure/database/prisma.service';
+import {
+  TransactionContext,
+  TransactionRunnerService,
+} from '@api/infrastructure/database/transaction-runner.service';
 import { randomBytes } from 'node:crypto';
 import { AuditLogService } from '@api/modules/audit/services/audit-log.service';
-import { CacheService } from '@api/infrastructure/cache/cache.service';
 import {
   DISCOUNT_CODE_PATTERN,
   VENDOR_MAX_DISCOUNT_PERCENT,
@@ -45,12 +47,10 @@ import {
  */
 @Injectable()
 export class DiscountCodeManagementService {
-  private readonly logger = new Logger(DiscountCodeManagementService.name);
-
   constructor(
     private readonly prisma: PrismaService,
+    private readonly transactions: TransactionRunnerService,
     @Optional() private readonly auditLog?: AuditLogService,
-    @Optional() private readonly cacheService?: CacheService,
   ) {}
 
   /** A code must be a sane, enumerable-safe token. */
@@ -218,18 +218,29 @@ export class DiscountCodeManagementService {
     }
   }
 
-  private async purgeDiscountCache(): Promise<void> {
-    if (!this.cacheService) return;
-    try {
-      await Promise.all([
-        this.cacheService.del('discounts:platform-promos:v3'),
-        this.cacheService.delByPattern('discounts:*'),
-      ]);
-    } catch (err) {
-      this.logger.warn(
-        `Failed to purge discount cache: ${err instanceof Error ? err.message : String(err)}`,
-      );
-    }
+  /** Appends one of the discount lifecycle facts in the transaction that changed the code. */
+  private publishDiscountEvent(
+    ctx: TransactionContext,
+    type:
+      | 'discount.created'
+      | 'discount.updated'
+      | 'discount.activated'
+      | 'discount.deactivated'
+      | 'discount.deleted',
+    row: Pick<DiscountCode, 'id' | 'code' | 'scope' | 'vendorId'>,
+    changedFields?: string[],
+  ): Promise<void> {
+    return ctx.publish({
+      type,
+      aggregate: { type: 'discount', id: row.id },
+      payload: {
+        discountId: row.id,
+        code: row.code,
+        scope: row.scope,
+        ...(row.vendorId ? { vendorId: row.vendorId } : {}),
+        ...(changedFields ? { changedFields } : {}),
+      },
+    });
   }
 
   // ============================================================
@@ -325,69 +336,76 @@ export class DiscountCodeManagementService {
 
     let created: DiscountCode;
     try {
-      created = await this.prisma.discountCode.create({
-        data: {
-          code,
+      created = await this.transactions.run(
+        async (ctx) => {
+          const row = await ctx.tx.discountCode.create({
+            data: {
+              code,
 
-          description: dto.description?.trim() || null,
+              description: dto.description?.trim() || null,
 
-          type: dto.type,
+              type: dto.type,
 
-          value: new Prisma.Decimal(dto.value),
+              value: new Prisma.Decimal(dto.value),
 
-          maxDiscountAmount:
-            dto.maxDiscountAmount !== undefined &&
-            dto.maxDiscountAmount !== null
-              ? new Prisma.Decimal(dto.maxDiscountAmount)
-              : null,
+              maxDiscountAmount:
+                dto.maxDiscountAmount !== undefined &&
+                dto.maxDiscountAmount !== null
+                  ? new Prisma.Decimal(dto.maxDiscountAmount)
+                  : null,
 
-          minOrderAmount:
-            dto.minOrderAmount !== undefined
-              ? new Prisma.Decimal(dto.minOrderAmount)
-              : new Prisma.Decimal(0),
+              minOrderAmount:
+                dto.minOrderAmount !== undefined
+                  ? new Prisma.Decimal(dto.minOrderAmount)
+                  : new Prisma.Decimal(0),
 
-          usageLimit: dto.usageLimit ?? null,
+              usageLimit: dto.usageLimit ?? null,
 
-          // New discount codes have not been redeemed yet.
-          usageCount: 0,
+              // New discount codes have not been redeemed yet.
+              usageCount: 0,
 
-          perUserUsageLimit: dto.perUserUsageLimit ?? null,
+              perUserUsageLimit: dto.perUserUsageLimit ?? null,
 
-          isActive: dto.isActive ?? true,
+              isActive: dto.isActive ?? true,
 
-          startsAt: dto.startsAt ? new Date(dto.startsAt) : null,
+              startsAt: dto.startsAt ? new Date(dto.startsAt) : null,
 
-          expiresAt: dto.expiresAt ? new Date(dto.expiresAt) : null,
+              expiresAt: dto.expiresAt ? new Date(dto.expiresAt) : null,
 
-          vendorId: vendorId ?? null,
+              vendorId: vendorId ?? null,
 
-          applicableProductIds,
-          applicableCategoryIds,
+              applicableProductIds,
+              applicableCategoryIds,
 
-          /**
-           * Empty product & category lists mean the vendor's or platform's discount
-           * applies to all products within its scope.
-           */
-          // Vendors cannot opt into platform-wide behaviour; for them
-          // "platformwide" just means "all of my own products".
-          platformwide:
-            vendorId !== undefined
-              ? applicableProductIds.length === 0 &&
-                applicableCategoryIds.length === 0
-              : (dto.platformwide ??
-                (applicableProductIds.length === 0 &&
-                  applicableCategoryIds.length === 0)),
+              /**
+               * Empty product & category lists mean the vendor's or platform's discount
+               * applies to all products within its scope.
+               */
+              // Vendors cannot opt into platform-wide behaviour; for them
+              // "platformwide" just means "all of my own products".
+              platformwide:
+                vendorId !== undefined
+                  ? applicableProductIds.length === 0 &&
+                    applicableCategoryIds.length === 0
+                  : (dto.platformwide ??
+                    (applicableProductIds.length === 0 &&
+                      applicableCategoryIds.length === 0)),
 
-          firstOrderOnly: dto.firstOrderOnly ?? false,
+              firstOrderOnly: dto.firstOrderOnly ?? false,
 
-          stackable: dto.stackable ?? false,
+              stackable: dto.stackable ?? false,
 
-          autoApply: isAuto,
-          minQuantity: dto.minQuantity ?? null,
+              autoApply: isAuto,
+              minQuantity: dto.minQuantity ?? null,
 
-          scope,
+              scope,
+            },
+          });
+          await this.publishDiscountEvent(ctx, 'discount.created', row);
+          return row;
         },
-      });
+        { name: 'discount.create' },
+      );
     } catch (error) {
       // Two concurrent creates can both pass the pre-check above; the unique
       // index is the real guard, so translate its violation into a clean 409.
@@ -399,7 +417,6 @@ export class DiscountCodeManagementService {
       throw error;
     }
 
-    await this.purgeDiscountCache();
     return created;
   }
 
@@ -536,38 +553,64 @@ export class DiscountCodeManagementService {
 
     let updated: DiscountCode;
     try {
-      updated = await this.prisma.discountCode.update({
-        where: {
-          id: discountCodeId,
-        },
+      updated = await this.transactions.run(
+        async (ctx) => {
+          const row = await ctx.tx.discountCode.update({
+            where: {
+              id: discountCodeId,
+            },
 
-        data: {
-          ...(normalizedCode !== undefined && { code: normalizedCode }),
-          ...(dto.description !== undefined && {
-            description: dto.description?.trim() || null,
-          }),
-          type: nextType,
-          value: nextValue,
-          maxDiscountAmount: nextMax,
-          minOrderAmount: nextMin,
-          usageLimit: nextUsageLimit ?? null,
-          perUserUsageLimit: nextPerUserUsageLimit ?? null,
-          ...(dto.isActive !== undefined && { isActive: dto.isActive }),
-          startsAt: nextStartsAt,
-          expiresAt: nextExpiresAt,
-          applicableProductIds: nextProductIds,
-          applicableCategoryIds: nextCategoryIds,
-          platformwide: nextPlatformwide,
-          ...(dto.firstOrderOnly !== undefined && {
-            firstOrderOnly: dto.firstOrderOnly,
-          }),
-          ...(dto.stackable !== undefined && { stackable: dto.stackable }),
-          ...(dto.autoApply !== undefined && { autoApply: dto.autoApply }),
-          ...(dto.minQuantity !== undefined && {
-            minQuantity: dto.minQuantity,
-          }),
+            data: {
+              ...(normalizedCode !== undefined && { code: normalizedCode }),
+              ...(dto.description !== undefined && {
+                description: dto.description?.trim() || null,
+              }),
+              type: nextType,
+              value: nextValue,
+              maxDiscountAmount: nextMax,
+              minOrderAmount: nextMin,
+              usageLimit: nextUsageLimit ?? null,
+              perUserUsageLimit: nextPerUserUsageLimit ?? null,
+              ...(dto.isActive !== undefined && { isActive: dto.isActive }),
+              startsAt: nextStartsAt,
+              expiresAt: nextExpiresAt,
+              applicableProductIds: nextProductIds,
+              applicableCategoryIds: nextCategoryIds,
+              platformwide: nextPlatformwide,
+              ...(dto.firstOrderOnly !== undefined && {
+                firstOrderOnly: dto.firstOrderOnly,
+              }),
+              ...(dto.stackable !== undefined && { stackable: dto.stackable }),
+              ...(dto.autoApply !== undefined && { autoApply: dto.autoApply }),
+              ...(dto.minQuantity !== undefined && {
+                minQuantity: dto.minQuantity,
+              }),
+            },
+          });
+          const changedFields = Object.keys(dto).filter(
+            (key) => (dto as Record<string, unknown>)[key] !== undefined,
+          );
+          await this.publishDiscountEvent(
+            ctx,
+            'discount.updated',
+            row,
+            changedFields,
+          );
+          // Switching a code on or off through an update is also announced as its own fact.
+          if (
+            dto.isActive !== undefined &&
+            dto.isActive !== existing.isActive
+          ) {
+            await this.publishDiscountEvent(
+              ctx,
+              dto.isActive ? 'discount.activated' : 'discount.deactivated',
+              row,
+            );
+          }
+          return row;
         },
-      });
+        { name: 'discount.update' },
+      );
     } catch (error) {
       if (this.isUniqueViolation(error)) {
         throw new ConflictException(
@@ -577,7 +620,6 @@ export class DiscountCodeManagementService {
       throw error;
     }
 
-    await this.purgeDiscountCache();
     return updated;
   }
 
@@ -601,17 +643,23 @@ export class DiscountCodeManagementService {
         deletedAt: null,
         ...(isAdmin ? {} : { vendorId }),
       },
-      select: { id: true },
+      select: { id: true, code: true, scope: true, vendorId: true },
     });
 
     if (!discount) {
       throw new NotFoundException('Discount code not found.');
     }
 
-    await this.prisma.discountCode.update({
-      where: { id },
-      data: { isActive: false },
-    });
+    await this.transactions.run(
+      async (ctx) => {
+        await ctx.tx.discountCode.update({
+          where: { id },
+          data: { isActive: false },
+        });
+        await this.publishDiscountEvent(ctx, 'discount.deactivated', discount);
+      },
+      { name: 'discount.deactivate' },
+    );
     await this.auditLog?.log({
       action: 'DISCOUNT_CODE_DEACTIVATED',
       entity: 'DISCOUNT_CODE',
@@ -619,7 +667,6 @@ export class DiscountCodeManagementService {
       payload: { vendorId, isAdmin },
     });
 
-    await this.purgeDiscountCache();
     return null;
   }
 
@@ -639,17 +686,23 @@ export class DiscountCodeManagementService {
         deletedAt: null,
         ...(isAdmin ? {} : { vendorId }),
       },
-      select: { id: true },
+      select: { id: true, code: true, scope: true, vendorId: true },
     });
 
     if (!discount) {
       throw new NotFoundException('Discount code not found.');
     }
 
-    await this.prisma.discountCode.update({
-      where: { id },
-      data: { isActive: true },
-    });
+    await this.transactions.run(
+      async (ctx) => {
+        await ctx.tx.discountCode.update({
+          where: { id },
+          data: { isActive: true },
+        });
+        await this.publishDiscountEvent(ctx, 'discount.activated', discount);
+      },
+      { name: 'discount.reactivate' },
+    );
     await this.auditLog?.log({
       action: 'DISCOUNT_CODE_REACTIVATED',
       entity: 'DISCOUNT_CODE',
@@ -657,7 +710,6 @@ export class DiscountCodeManagementService {
       payload: { vendorId, isAdmin },
     });
 
-    await this.purgeDiscountCache();
     return null;
   }
 
@@ -677,6 +729,9 @@ export class DiscountCodeManagementService {
       },
       select: {
         id: true,
+        code: true,
+        scope: true,
+        vendorId: true,
         usageCount: true,
       },
     });
@@ -691,15 +746,21 @@ export class DiscountCodeManagementService {
       );
     }
 
-    await this.prisma.discountCode.update({
-      where: {
-        id: discountCodeId,
+    await this.transactions.run(
+      async (ctx) => {
+        await ctx.tx.discountCode.update({
+          where: {
+            id: discountCodeId,
+          },
+          data: {
+            isActive: false,
+            deletedAt: new Date(),
+          },
+        });
+        await this.publishDiscountEvent(ctx, 'discount.deleted', discount);
       },
-      data: {
-        isActive: false,
-        deletedAt: new Date(),
-      },
-    });
+      { name: 'discount.delete' },
+    );
     await this.auditLog?.log({
       action: 'DISCOUNT_CODE_DELETED',
       entity: 'DISCOUNT_CODE',
@@ -707,7 +768,6 @@ export class DiscountCodeManagementService {
       payload: { vendorId, isAdmin },
     });
 
-    await this.purgeDiscountCache();
     return null;
   }
 

@@ -1,3 +1,4 @@
+import { FakeTransactionRunner } from '@api/infrastructure/database/tests/fake-transaction-runner-spec';
 import { BadRequestException } from '@nestjs/common';
 import { DiscountCodeScope, DiscountCodeType, Prisma } from '@prisma/client';
 
@@ -59,7 +60,10 @@ function makeService(codes: Array<ReturnType<typeof code>>) {
     discountCodeUserUsage: { findUnique: jest.fn().mockResolvedValue(null) },
     order: { count: jest.fn().mockResolvedValue(0) },
   };
-  return new DiscountCodeService(prisma as never);
+  return new DiscountCodeService(
+    prisma as never,
+    new FakeTransactionRunner() as never,
+  );
 }
 
 describe('allocateAcrossLines', () => {

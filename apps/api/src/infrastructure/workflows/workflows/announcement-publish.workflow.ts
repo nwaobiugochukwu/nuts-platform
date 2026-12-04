@@ -1,8 +1,11 @@
-import { proxyActivities, sleep } from '@temporalio/workflow';
+import { isCancellation, proxyActivities, sleep } from '@temporalio/workflow';
+import { reportFailureAndRethrow } from './workflow-failure.util';
 
 /** The activities this workflow calls; implemented in modules/announcements/activities. */
 export interface AnnouncementPublishActivityContract {
   publishAnnouncement(announcementId: string): Promise<void>;
+  /** Marks the announcement FAILED and publishes `announcement.failed`; called when publishing gave up. */
+  markAnnouncementFailed(announcementId: string, reason: string): Promise<void>;
 }
 
 export interface AnnouncementPublishInput {
@@ -11,7 +14,7 @@ export interface AnnouncementPublishInput {
   scheduledAtMs: number;
 }
 
-const { publishAnnouncement } =
+const { publishAnnouncement, markAnnouncementFailed } =
   proxyActivities<AnnouncementPublishActivityContract>({
     // Delivery fans out to every user/vendor in batches; allow up to 15 minutes.
     startToCloseTimeout: '15 minutes',
@@ -40,5 +43,21 @@ export async function announcementPublishWorkflow(
   if (delayMs > 0) {
     await sleep(delayMs);
   }
-  await publishAnnouncement(input.announcementId);
+  try {
+    await publishAnnouncement(input.announcementId);
+  } catch (error) {
+    if (!isCancellation(error)) {
+      try {
+        await markAnnouncementFailed(
+          input.announcementId,
+          error instanceof Error
+            ? ((error as { cause?: Error }).cause?.message ?? error.message)
+            : 'Publishing failed',
+        );
+      } catch {
+        // Best effort: the original error is rethrown below.
+      }
+    }
+    await reportFailureAndRethrow(error);
+  }
 }

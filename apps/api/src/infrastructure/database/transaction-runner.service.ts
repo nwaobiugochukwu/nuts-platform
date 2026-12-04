@@ -11,7 +11,8 @@ import {
   buildAuditEvent,
   type BuildAuditEventInput,
 } from '@api/infrastructure/messaging/events/audit-event.util';
-import type { PublishEventInput } from '@api/infrastructure/messaging/events/event-envelope.types';
+import type { DomainEvent } from '@api/infrastructure/messaging/events/domain-events.constants';
+import type { TypedEventInput } from '@api/infrastructure/messaging/events/event-catalog.types';
 
 export type TransactionPreset = 'default' | 'short' | 'critical';
 
@@ -58,7 +59,7 @@ export interface TransactionContext {
    * Publishes a domain event in the standard envelope, in this transaction: it exists if and only
    * if the change does, and is never sent for a change that rolled back. Prefer this over `emit`.
    */
-  publish<T extends object>(input: PublishEventInput<T>): Promise<void>;
+  publish<K extends DomainEvent>(input: TypedEventInput<K>): Promise<void>;
   /**
    * Records a critical audit event in this transaction (outbox), so it exists
    * if and only if the change does. Use for money, permissions and sign-in;

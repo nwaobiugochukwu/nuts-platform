@@ -4,11 +4,13 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { StaffService } from '../services/staff.service';
+import { FakeTransactionRunner } from '@api/infrastructure/database/tests/fake-transaction-runner-spec';
 import { captureAudit } from '@api/modules/audit/audit-testing-spec';
 
 describe('StaffService', () => {
   let service: StaffService;
   let mockPrisma: any;
+  let runner: FakeTransactionRunner;
 
   const baseAdmin = {
     id: 'admin-1',
@@ -33,7 +35,8 @@ describe('StaffService', () => {
       auditLog: { findMany: jest.fn().mockResolvedValue([]) },
     };
 
-    service = new StaffService(mockPrisma);
+    runner = new FakeTransactionRunner(mockPrisma);
+    service = new StaffService(mockPrisma, runner as never);
   });
 
   describe('getStaffList()', () => {
@@ -76,9 +79,47 @@ describe('StaffService', () => {
         }),
       );
       expect(res.email).toBe('staff2@nuts.dev');
+      expect(runner.published).toEqual([
+        {
+          type: 'staff.created',
+          aggregate: { type: 'staff', id: 'new-admin-2' },
+          actor: { type: 'system' },
+          payload: { staffId: 'new-admin-2', role: 'ADMIN' },
+        },
+      ]);
       expect(details).toMatchObject({
         payload: { email: 'staff2@nuts.dev', role: 'ADMIN' },
       });
+    });
+
+    it('records who created the staff member', async () => {
+      mockPrisma.admin.findUnique.mockResolvedValue(null);
+      mockPrisma.admin.create.mockResolvedValue({ ...baseAdmin, id: 'n-3' });
+
+      await service.createStaff(
+        { email: 'staff3@nuts.dev', password: 'SuperPassword123!' },
+        'admin-1',
+      );
+
+      expect(runner.published[0].payload).toEqual({
+        staffId: 'n-3',
+        role: 'ADMIN',
+        createdBy: 'admin-1',
+      });
+    });
+
+    it('a create that fails publishes nothing', async () => {
+      mockPrisma.admin.findUnique.mockResolvedValue(null);
+      mockPrisma.admin.create.mockRejectedValue(new Error('db down'));
+      runner.discardOnRollback = true;
+
+      await expect(
+        service.createStaff({
+          email: 'staff3@nuts.dev',
+          password: 'SuperPassword123!',
+        }),
+      ).rejects.toThrow('db down');
+      expect(runner.published).toEqual([]);
     });
 
     it('throws ConflictException if admin email already exists', async () => {
@@ -131,6 +172,31 @@ describe('StaffService', () => {
         }),
       );
       expect(updated.isActive).toBe(false);
+      expect(runner.published).toEqual([
+        {
+          type: 'staff.status_changed',
+          aggregate: { type: 'staff', id: 'admin-target' },
+          actor: { type: 'admin', id: 'admin-1' },
+          payload: {
+            staffId: 'admin-target',
+            active: false,
+            changedBy: 'admin-1',
+          },
+        },
+      ]);
+    });
+
+    it('publishes nothing when the status does not change', async () => {
+      mockPrisma.admin.findUnique.mockResolvedValue(baseAdmin);
+      mockPrisma.admin.update.mockResolvedValue(baseAdmin);
+
+      await service.updateStaffStatus(
+        'admin-target',
+        { isActive: true },
+        'admin-1',
+      );
+
+      expect(runner.published).toEqual([]);
     });
   });
 });

@@ -44,7 +44,7 @@ describe('ReferralService', () => {
     };
     service = new ReferralService(
       prisma,
-      new TransactionRunnerService(prisma, {} as never),
+      new TransactionRunnerService(prisma, outbox as never),
       outbox as never,
     );
     jest
@@ -135,32 +135,47 @@ describe('ReferralService', () => {
   });
 
   describe('applyReferralAtSignup', () => {
+    const published = () =>
+      outbox.appendEnvelope.mock.calls.map(([, input]) => input);
+
     it('rejects an invalid code', async () => {
       prisma.referralCode.findUnique.mockResolvedValue(null);
 
       await expect(
         service.applyReferralAtSignup('new-user', 'bad'),
       ).rejects.toThrow('Referral code is invalid');
-      expect(prisma.referral.create).not.toHaveBeenCalled();
+      expect(tx.referral.create).not.toHaveBeenCalled();
     });
 
-    it('records the relationship with the reward not yet granted', async () => {
+    it('records the relationship with the reward not yet granted, and announces it in the same transaction', async () => {
       prisma.referralCode.findUnique.mockResolvedValue({
         id: 'code-1',
         userId: 'referrer-1',
       });
-      prisma.referral.create.mockResolvedValue({});
+      tx.referral.create.mockResolvedValue({ id: 'ref-1' });
 
       await service.applyReferralAtSignup('new-user', ' ab12 ');
 
-      expect(prisma.referral.create).toHaveBeenCalledWith({
+      expect(tx.referral.create).toHaveBeenCalledWith({
         data: {
           referralCodeId: 'code-1',
           referrerId: 'referrer-1',
           referredUserId: 'new-user',
           rewardGranted: false,
         },
+        select: { id: true },
       });
+      expect(published()).toEqual([
+        expect.objectContaining({
+          type: 'referral.code_applied',
+          aggregate: { type: 'referral', id: 'ref-1' },
+          payload: {
+            referralId: 'ref-1',
+            referrerId: 'referrer-1',
+            referredUserId: 'new-user',
+          },
+        }),
+      ]);
     });
 
     it('refuses a self-referral', async () => {
@@ -172,19 +187,21 @@ describe('ReferralService', () => {
       await expect(
         service.applyReferralAtSignup('same', 'AB12'),
       ).rejects.toThrow('Cannot refer yourself');
-      expect(prisma.referral.create).not.toHaveBeenCalled();
+      expect(tx.referral.create).not.toHaveBeenCalled();
+      expect(published()).toEqual([]);
     });
 
-    it('turns a duplicate relationship into a clear error', async () => {
+    it('turns a duplicate relationship into a clear error and announces nothing', async () => {
       prisma.referralCode.findUnique.mockResolvedValue({
         id: 'code-1',
         userId: 'referrer-1',
       });
-      prisma.referral.create.mockRejectedValue(known('P2002'));
+      tx.referral.create.mockRejectedValue(known('P2002'));
 
       await expect(
         service.applyReferralAtSignup('new-user', 'AB12'),
       ).rejects.toThrow('This user already has a referral relationship');
+      expect(published()).toEqual([]);
     });
 
     it('rethrows any other database error', async () => {
@@ -192,7 +209,7 @@ describe('ReferralService', () => {
         id: 'code-1',
         userId: 'referrer-1',
       });
-      prisma.referral.create.mockRejectedValue(new Error('timeout'));
+      tx.referral.create.mockRejectedValue(new Error('timeout'));
 
       await expect(
         service.applyReferralAtSignup('new-user', 'AB12'),
@@ -201,13 +218,19 @@ describe('ReferralService', () => {
   });
 
   describe('applyReferralAtSignupById', () => {
-    it('writes through the caller transaction, not the shared client', async () => {
-      tx.referral.create.mockResolvedValue({});
+    it('writes through the caller transaction and announces inside it, not the shared client', async () => {
+      tx.referral.create.mockResolvedValue({ id: 'ref-2' });
 
       await service.applyReferralAtSignupById(tx, 'new-user', 'code-1', 'r1');
 
       expect(tx.referral.create).toHaveBeenCalledTimes(1);
       expect(prisma.referral.create).not.toHaveBeenCalled();
+      expect(prisma.$transaction).not.toHaveBeenCalled();
+      expect(outbox.appendEnvelope).toHaveBeenCalledWith(
+        tx,
+        expect.objectContaining({ type: 'referral.code_applied' }),
+        expect.anything(),
+      );
     });
   });
 

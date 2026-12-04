@@ -5,6 +5,7 @@ import {
   sleep,
   condition,
 } from '@temporalio/workflow';
+import { reportFailureAndRethrow } from './workflow-failure.util';
 
 /** The activities this workflow calls; implemented in modules/users/activities. */
 export interface AccountDeletionActivityContract {
@@ -57,8 +58,12 @@ export async function accountDeletionWorkflow(
 
   if (reactivated) return;
 
-  const stillDeactivated = await isAccountDeactivated(input.userId);
-  if (!stillDeactivated) return;
+  try {
+    const stillDeactivated = await isAccountDeactivated(input.userId);
+    if (!stillDeactivated) return;
 
-  await deleteUserAccount(input.userId);
+    await deleteUserAccount(input.userId);
+  } catch (error) {
+    await reportFailureAndRethrow(error);
+  }
 }

@@ -1,14 +1,13 @@
 /**
- * Temporal connection settings, read from the environment.
+ * Temporal connection settings, read from the environment. Temporal is required: the trigger
+ * consumers start, signal and cancel every workflow, and the workflow worker runs them.
  *
- *   TEMPORAL_ENABLED    "true" to connect (default false: starting a workflow is a logged no-op)
  *   TEMPORAL_ADDRESS    host:port of the frontend (default localhost:7233; Cloud: <ns>.<acct>.tmprl.cloud:7233)
  *   TEMPORAL_NAMESPACE  nuts-dev | nuts-staging | nuts-prod (default "default")
  *   TEMPORAL_API_KEY    Temporal Cloud API key (enables TLS)
  *   TEMPORAL_TLS        "true" to force TLS without an API key
  */
 export interface WorkflowConfig {
-  enabled: boolean;
   address: string;
   namespace: string;
   apiKey?: string;
@@ -20,7 +19,6 @@ export function readWorkflowConfig(
 ): WorkflowConfig {
   const apiKey = env.TEMPORAL_API_KEY?.trim() || undefined;
   return {
-    enabled: env.TEMPORAL_ENABLED?.trim().toLowerCase() === 'true',
     address: env.TEMPORAL_ADDRESS?.trim() || 'localhost:7233',
     namespace: env.TEMPORAL_NAMESPACE?.trim() || 'default',
     apiKey,

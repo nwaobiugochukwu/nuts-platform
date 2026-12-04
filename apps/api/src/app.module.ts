@@ -1,12 +1,10 @@
 import { CacheWarmupModule } from '@api/bootstrap/cache-warmup/cache-warmup.module';
+import { RuntimeCoreModule } from '@api/bootstrap/runtime-core.module';
 import { MiddlewareConsumer, Module, NestModule } from '@nestjs/common';
 import { SentryModule } from '@sentry/nestjs/setup';
-import { ConfigModule } from '@nestjs/config';
 import { APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
-import { ScheduleModule } from '@nestjs/schedule';
 import { ThrottlerModule } from '@nestjs/throttler';
 import { AppThrottlerGuard } from './common/guards/app-throttler.guard';
-import { LoggerModule } from 'nestjs-pino';
 
 // ── Framework & Core ──────────────────────────────────────
 import { AuditModule } from './modules/audit/audit.module';
@@ -28,12 +26,11 @@ import { TransactionModule } from './infrastructure/database/transaction.module'
 import { MetricsModule } from './infrastructure/observability/metrics/metrics.module';
 import { WorkflowModule } from './infrastructure/workflows/workflow.module';
 import { HeartbeatModule } from './infrastructure/observability/health/heartbeat.module';
+import { HeartbeatWatchdogModule } from './infrastructure/observability/health/heartbeat-watchdog.module';
 import { RequestContextMiddleware } from './common/request-context/request-context.middleware';
 import { ResilienceModule } from './infrastructure/resilience/resilience.module';
 import { MailModule } from './infrastructure/mail/mail.module';
 import { CloudinaryModule } from './infrastructure/storage/cloudinary.module';
-import { validateEnv } from './config/env.validation';
-import { pinoLoggerConfig } from './config/logger.config';
 
 // ── Direct Feature Slices (Screaming Architecture) ────────
 import { AuthModule } from './modules/auth/auth.module';
@@ -50,6 +47,7 @@ import { ReviewsModule } from './modules/reviews/reviews.module';
 import { WishlistsModule } from './modules/wishlists/wishlists.module';
 import { ReferralsModule } from './modules/referrals/referrals.module';
 import { NotificationsModule } from './modules/notifications/notifications.module';
+import { NotificationsStreamModule } from './modules/notifications/notifications-stream.module';
 import { AnalyticsModule } from './modules/analytics/analytics.module';
 import { TrackingModule } from './modules/tracking/tracking.module';
 import { SearchModule } from './modules/search/search.module';
@@ -64,21 +62,7 @@ import { RecommendationsModule } from './modules/recommendations/recommendations
 @Module({
   imports: [
     SentryModule.forRoot(),
-    ConfigModule.forRoot({
-      isGlobal: true,
-      envFilePath: [
-        `.env.${process.env.NODE_ENV}.local`,
-        process.env.NODE_ENV !== 'test' ? '.env.local' : null,
-        `.env.${process.env.NODE_ENV}`,
-        '.env',
-        `apps/api/.env.${process.env.NODE_ENV}.local`,
-        `apps/api/.env.${process.env.NODE_ENV}`,
-        'apps/api/.env',
-      ].filter(Boolean) as string[],
-      validate: validateEnv,
-    }),
-    LoggerModule.forRoot(pinoLoggerConfig()),
-    ScheduleModule.forRoot(),
+    RuntimeCoreModule.forRoot(),
     ThrottlerModule.forRootAsync({
       inject: ['REDIS_CLIENT'],
       useFactory: (redis: import('ioredis').default) => ({
@@ -105,6 +89,7 @@ import { RecommendationsModule } from './modules/recommendations/recommendations
     MetricsModule,
     WorkflowModule,
     HeartbeatModule,
+    HeartbeatWatchdogModule,
     ResilienceModule,
     MailModule,
     CloudinaryModule,
@@ -123,6 +108,7 @@ import { RecommendationsModule } from './modules/recommendations/recommendations
     WishlistsModule,
     ReferralsModule,
     NotificationsModule,
+    NotificationsStreamModule,
     AnalyticsModule,
     TrackingModule,
     SearchModule,

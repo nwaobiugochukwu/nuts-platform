@@ -10,7 +10,7 @@ export async function restoreOrderStock(
     quantity: number;
   }>,
   description: string,
-): Promise<void> {
+): Promise<Prisma.StockHistoryCreateManyInput[]> {
   const rows: Prisma.StockHistoryCreateManyInput[] = [];
 
   const sorted = [...orderItems].sort((a, b) =>
@@ -106,4 +106,7 @@ export async function restoreOrderStock(
       data: rows,
     });
   }
+
+  // What was written, so the caller can publish the matching facts in the same transaction.
+  return rows;
 }

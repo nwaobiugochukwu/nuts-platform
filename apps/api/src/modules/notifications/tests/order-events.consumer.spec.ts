@@ -2,8 +2,7 @@ import { buildEnvelope } from '../../../infrastructure/messaging/events/event-en
 import {
   fakeProcessed,
   fakeRabbit,
-  withRole,
-} from '../../../infrastructure/messaging/rabbitmq/consumer-harness-spec';
+} from '../../../infrastructure/messaging/rabbitmq/tests/consumer-harness-spec';
 import { RABBITMQ_QUEUES } from '../../../infrastructure/messaging/rabbitmq/rabbitmq.constants';
 import { OrderEventsConsumer } from '../consumers/order-events.consumer';
 
@@ -14,10 +13,12 @@ describe('OrderEventsConsumer', () => {
   let consumer: OrderEventsConsumer;
 
   const handlers = {
+    'order.paid': 'handleOrderPaid',
     'order.processing': 'handleOrderProcessing',
     'order.shipped': 'handleOrderShipped',
     'order.delivered': 'handleOrderDelivered',
     'order.cancelled': 'handleOrderCancelled',
+    'order.expired': 'handleOrderExpired',
     'payment.confirmed': 'handlePaymentConfirmed',
     'payment.failed': 'handlePaymentFailed',
     'referral.reward_credited': 'handleReferralReward',
@@ -107,7 +108,7 @@ describe('OrderEventsConsumer', () => {
 
   it.each([
     ['not an envelope (an old flat payload)', { orderId: 'o-1', eventId: 'e' }],
-    ['an event type this queue does not handle', event('order.paid')],
+    ['an event type this queue does not handle', event('order.confirmed')],
     [
       'an unsupported payload version',
       event('order.shipped', {}, { version: 2 }),
@@ -129,20 +130,4 @@ describe('OrderEventsConsumer', () => {
 
     await expect(handle(event('order.shipped'))).rejects.toThrow('smtp down');
   });
-
-  it.each(['api', 'scheduler'])(
-    'does not consume in the %s program',
-    async (role) => {
-      await withRole(role, () => consumer.onModuleInit());
-      expect(harness.consume).not.toHaveBeenCalled();
-    },
-  );
-
-  it.each(['queue-worker', 'all', undefined])(
-    'consumes in the %s program',
-    async (role) => {
-      await withRole(role, () => consumer.onModuleInit());
-      expect(harness.consume).toHaveBeenCalledTimes(1);
-    },
-  );
 });

@@ -1,3 +1,4 @@
+import { FakeTransactionRunner } from '@api/infrastructure/database/tests/fake-transaction-runner-spec';
 import { DiscountCodeScope, DiscountCodeType, Prisma } from '@prisma/client';
 
 import { DiscountCodeService } from '../services/discount-code.service';
@@ -98,7 +99,10 @@ describe('discounts inside the checkout transaction', () => {
       firstOrderOnly: true,
     });
     const tx = transactionClient([code]);
-    const service = new DiscountCodeService(poisonedClient() as never);
+    const service = new DiscountCodeService(
+      poisonedClient() as never,
+      new FakeTransactionRunner() as never,
+    );
 
     const result = await service.resolveVoucherStack(['SAVE10'], 'u1', lines, {
       strict: true,
@@ -118,6 +122,7 @@ describe('discounts inside the checkout transaction', () => {
     const cache = missingCache();
     const service = new DiscountCodeService(
       poisonedClient() as never,
+      new FakeTransactionRunner() as never,
       cache as never,
     );
 
@@ -144,6 +149,7 @@ describe('discounts inside the checkout transaction', () => {
     const tx = transactionClient([code, auto]);
     const service = new DiscountCodeService(
       poisonedClient() as never,
+      new FakeTransactionRunner() as never,
       missingCache() as never,
     );
 
@@ -159,7 +165,10 @@ describe('discounts inside the checkout transaction', () => {
   it('still uses the normal client for a cart preview, where there is no transaction', async () => {
     const code = offer({ code: 'SAVE10' });
     const prisma = transactionClient([code]);
-    const service = new DiscountCodeService(prisma as never);
+    const service = new DiscountCodeService(
+      prisma as never,
+      new FakeTransactionRunner() as never,
+    );
 
     await service.resolveVoucherStack(['SAVE10'], 'u1', lines, {
       strict: true,
@@ -169,7 +178,10 @@ describe('discounts inside the checkout transaction', () => {
   });
 
   it('proves the guard itself works: reading through the normal client fails the test', async () => {
-    const service = new DiscountCodeService(poisonedClient() as never);
+    const service = new DiscountCodeService(
+      poisonedClient() as never,
+      new FakeTransactionRunner() as never,
+    );
 
     await expect(
       service.resolveVoucherStack(['SAVE10'], 'u1', lines, { strict: true }),

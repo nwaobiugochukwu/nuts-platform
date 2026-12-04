@@ -363,9 +363,10 @@ describe('RefreshSessionService user sessions', () => {
       }),
     };
 
+    const outbox = { appendEnvelope: jest.fn().mockResolvedValue('e-1') };
     const reuseService = new RefreshSessionService(
       prisma as never,
-      new TransactionRunnerService(prisma as never, {} as never),
+      new TransactionRunnerService(prisma as never, outbox as never),
       jwtService as never,
       configService as never,
       undefined,
@@ -380,6 +381,22 @@ describe('RefreshSessionService user sessions', () => {
         sessionId: 'device-session-1',
       }),
     ).rejects.toThrow('Security violation: refresh token reuse detected');
+
+    // The fact is appended in the same transaction as the revocation.
+    expect(outbox.appendEnvelope).toHaveBeenCalledWith(
+      prisma,
+      expect.objectContaining({
+        type: 'security.token_reuse_detected',
+        aggregate: { type: 'security', id: user.id },
+        payload: {
+          userId: user.id,
+          role: 'USER',
+          scope: 'SESSION',
+          sessionId: 'device-session-1',
+        },
+      }),
+      expect.anything(),
+    );
 
     // Confirms session family revocation was executed
     expect(prisma.userAuthSession.updateMany).toHaveBeenCalledWith(

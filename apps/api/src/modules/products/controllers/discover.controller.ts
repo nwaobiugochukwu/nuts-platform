@@ -1,4 +1,4 @@
-import { Controller, Get, Query } from '@nestjs/common';
+import { Controller, Get, Header, Query } from '@nestjs/common';
 import {
   ApiBadRequestResponse,
   ApiExtraModels,
@@ -27,6 +27,8 @@ export class DiscoverController {
 
   @RelaxedThrottle()
   @Get()
+  // The same for every shopper, so browsers may reuse it briefly.
+  @Header('Cache-Control', 'public, max-age=30, stale-while-revalidate=120')
   @ApiOperation({
     summary: 'Browse the personalized-ready product discovery feed',
     description:

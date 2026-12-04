@@ -41,9 +41,4 @@ export class FirstOrderEligibilityService {
     });
     return count > 0;
   }
-
-  /** Call after an order is created so first-order promos disappear at once. */
-  async invalidate(userId: string): Promise<void> {
-    await this.cacheService?.del(`user:has-prior-orders:${userId}`);
-  }
 }

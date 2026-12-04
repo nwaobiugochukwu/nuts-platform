@@ -1,9 +1,17 @@
 import { recordDbQuery } from '@api/common/request-context/request-context.util';
-import { Injectable, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+import {
+  Injectable,
+  Logger,
+  OnModuleDestroy,
+  OnModuleInit,
+} from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { PrismaPg } from '@prisma/adapter-pg';
 import { Prisma, PrismaClient } from '@prisma/client';
 import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
+
+/** Pool callbacks fire before the injected logger exists, so they use the plain Nest logger. */
+const poolLogger = new Logger('PrismaPool');
 
 @Injectable()
 export class PrismaService
@@ -116,36 +124,67 @@ export class PrismaService
      */
     const connectionTimeoutMs = getNumber('DB_POOL_TIMEOUT', 30, 1) * 1_000;
 
-    const adapter = new PrismaPg({
-      connectionString,
+    /**
+     * Server-side limits, set on every pooled connection so one bad query cannot hold a
+     * connection (and its locks) indefinitely and starve the pool:
+     * - statement_timeout: a single statement is cancelled after this long.
+     * - lock_timeout: waiting for a row/table lock fails fast instead of queueing behind a long
+     *   transaction.
+     * - idle_in_transaction_session_timeout: a transaction left open (a crashed handler, a
+     *   forgotten await) is rolled back and its connection freed.
+     * Set any of these to 0 to disable it.
+     */
+    const statementTimeoutMs = getNumber('DB_STATEMENT_TIMEOUT_MS', 30_000);
+    const lockTimeoutMs = getNumber('DB_LOCK_TIMEOUT_MS', 10_000);
+    const idleInTransactionTimeoutMs = getNumber(
+      'DB_IDLE_IN_TRANSACTION_TIMEOUT_MS',
+      60_000,
+    );
 
-      /**
-       * Maximum number of PostgreSQL connections owned by this application
-       * process.
-       */
-      max: poolMax,
+    const adapter = new PrismaPg(
+      {
+        connectionString,
+        statement_timeout: statementTimeoutMs,
+        lock_timeout: lockTimeoutMs,
+        idle_in_transaction_session_timeout: idleInTransactionTimeoutMs,
 
-      /**
-       * Release unused pooled connections after this period.
-       */
-      idleTimeoutMillis: idleTimeoutMs,
+        /**
+         * Maximum number of PostgreSQL connections owned by this application
+         * process.
+         */
+        max: poolMax,
 
-      /**
-       * Fail fast when PostgreSQL cannot provide a connection.
-       */
-      connectionTimeoutMillis: connectionTimeoutMs,
+        /**
+         * Release unused pooled connections after this period.
+         */
+        idleTimeoutMillis: idleTimeoutMs,
 
-      /**
-       * TCP keepalive is different from SELECT 1:
-       *
-       * - TCP keepalive helps detect dead network connections.
-       * - It does NOT intentionally execute SQL.
-       *
-       * This is safe to keep enabled because it does not deliberately keep
-       * database compute awake with application-level queries.
-       */
-      keepAlive: true,
-    });
+        /**
+         * Fail fast when PostgreSQL cannot provide a connection.
+         */
+        connectionTimeoutMillis: connectionTimeoutMs,
+
+        /**
+         * TCP keepalive is different from SELECT 1:
+         *
+         * - TCP keepalive helps detect dead network connections.
+         * - It does NOT intentionally execute SQL.
+         *
+         * This is safe to keep enabled because it does not deliberately keep
+         * database compute awake with application-level queries.
+         */
+        keepAlive: true,
+      },
+      {
+        // An error on an idle pooled connection (the database restarted, the network dropped)
+        // is emitted by the pool; unhandled, it would crash the process. Log it; the pool
+        // discards the dead connection and opens a new one on demand.
+        onPoolError: (err) =>
+          poolLogger.error({ err: err.message }, 'PostgreSQL pool error'),
+        onConnectionError: (err) =>
+          poolLogger.error({ err: err.message }, 'PostgreSQL connection error'),
+      },
+    );
 
     super({
       adapter,
@@ -223,31 +262,6 @@ export class PrismaService
      * slow query alerts during server boot.
      */
     await this.$queryRaw`SELECT 1`;
-
-    /**
-     * Self-healing production schema synchronization:
-     * Idempotently ensure crucial columns and partial performance indexes exist
-     * in the active database even if pending migrations have not been applied manually.
-     */
-    try {
-      await this.$executeRawUnsafe(
-        'ALTER TABLE "notifications" ADD COLUMN IF NOT EXISTS "dedupeKey" TEXT;',
-      );
-      await this.$executeRawUnsafe(
-        'CREATE UNIQUE INDEX IF NOT EXISTS "notifications_dedupeKey_key" ON "notifications"("dedupeKey");',
-      );
-      await this.$executeRawUnsafe(
-        'CREATE INDEX IF NOT EXISTS "notifications_userId_role_isRead_createdAt_idx" ON "notifications"("userId", "role", "isRead", "createdAt");',
-      );
-      await this.$executeRawUnsafe(
-        'CREATE INDEX IF NOT EXISTS "outbox_events_pending_process_idx" ON "outbox_events" ("createdAt" ASC) WHERE "status" IN (\'PENDING\', \'FAILED\') AND "attempts" < 5;',
-      );
-    } catch (schemaSyncErr) {
-      this.logger.warn(
-        { err: schemaSyncErr },
-        'Self-healing schema verification skipped or encountered permission notice',
-      );
-    }
 
     /**
      * Prisma query events contain the SQL statement, duration and parameters.

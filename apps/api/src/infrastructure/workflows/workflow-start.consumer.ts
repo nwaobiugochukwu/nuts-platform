@@ -1,7 +1,6 @@
 import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import { RabbitMQService } from '../messaging/rabbitmq/rabbitmq.service';
 import { RABBITMQ_QUEUES } from '../messaging/rabbitmq/rabbitmq.constants';
-import { roleCan } from '../../config/process-role.config';
 import {
   WorkflowClientService,
   type StartWorkflowInput,
@@ -22,8 +21,6 @@ export class WorkflowStartConsumer implements OnModuleInit {
   ) {}
 
   async onModuleInit(): Promise<void> {
-    // Queue consumers run only in the worker role (or when one process runs everything).
-    if (!roleCan('consumers') || !this.temporal.enabled) return;
     await this.rabbitmq.consume<StartWorkflowInput>(
       RABBITMQ_QUEUES.WORKFLOWS,
       async (message) => {

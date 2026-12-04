@@ -2,8 +2,7 @@ import { buildEnvelope } from '@api/infrastructure/messaging/events/event-envelo
 import {
   fakeProcessed,
   fakeRabbit,
-  withRole,
-} from '@api/infrastructure/messaging/rabbitmq/consumer-harness-spec';
+} from '@api/infrastructure/messaging/rabbitmq/tests/consumer-harness-spec';
 import { RABBITMQ_QUEUES } from '@api/infrastructure/messaging/rabbitmq/rabbitmq.constants';
 import { PaymentWebhookConsumer } from '../consumers/payment-webhook.consumer';
 
@@ -131,16 +130,8 @@ describe('PaymentWebhookConsumer', () => {
     });
   });
 
-  it.each(['api', 'scheduler'])(
-    'does not consume in the %s program',
-    async (role) => {
-      await withRole(role, () => consumer.onModuleInit());
-      expect(harness.consume).not.toHaveBeenCalled();
-    },
-  );
-
   it('consumes in the worker program', async () => {
-    await withRole('queue-worker', () => consumer.onModuleInit());
+    await consumer.onModuleInit();
     expect(harness.consume).toHaveBeenCalledTimes(1);
   });
 });

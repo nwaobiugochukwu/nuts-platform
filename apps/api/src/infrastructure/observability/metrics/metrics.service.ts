@@ -11,7 +11,11 @@ import { PrismaService } from '../../database/prisma.service';
 import { onConsumerOutcome } from '../../messaging/rabbitmq/consumer-outcome.util';
 import { CircuitBreakerService } from '../../resilience/circuit-breaker.service';
 import { RabbitMQService } from '../../messaging/rabbitmq/rabbitmq.service';
-import { HeartbeatService, stateFromAge } from '../health/heartbeat.service';
+import {
+  BACKGROUND_TARGETS,
+  HeartbeatService,
+  stateFromAge,
+} from '../health/heartbeat.service';
 import { currentProcessRole } from '../../../config/process-role.config';
 
 /** Request and transaction latency buckets, in seconds. */
@@ -34,6 +38,7 @@ export class MetricsService implements OnModuleDestroy {
   private readonly txDuration: Histogram<'name' | 'outcome'>;
   private readonly txRetries: Counter<'name'>;
   private readonly consumerMessages: Counter<'queue' | 'outcome'>;
+  private readonly consumerWait: Histogram<'queue'>;
   private readonly consumerDuration: Histogram<'queue'>;
   private readonly stopConsumerOutcomes: () => void;
 
@@ -80,8 +85,18 @@ export class MetricsService implements OnModuleDestroy {
       buckets: [0.01, 0.05, 0.1, 0.5, 1, 2, 5, 10, 30],
       registers: [this.registry],
     });
+    this.consumerWait = new Histogram({
+      name: 'nuts_consumer_queue_wait_seconds',
+      help: 'Time a message waited in its queue before a consumer started it (a growing value means consumers are behind)',
+      labelNames: ['queue'],
+      buckets: [0.05, 0.25, 1, 5, 15, 60, 300, 900, 3600],
+      registers: [this.registry],
+    });
     this.stopConsumerOutcomes = onConsumerOutcome(
-      ({ queue, outcome, durationSeconds }) => {
+      ({ queue, outcome, durationSeconds, waitSeconds }) => {
+        if (waitSeconds !== undefined) {
+          this.consumerWait.observe({ queue }, waitSeconds);
+        }
         this.consumerMessages.inc({ queue, outcome });
         if (durationSeconds !== undefined) {
           this.consumerDuration.observe({ queue }, durationSeconds);
@@ -214,12 +229,12 @@ export class MetricsService implements OnModuleDestroy {
 
     const background = new Gauge({
       name: 'nuts_background_up',
-      help: '1 when the queue-worker or scheduler program has a fresh heartbeat; 0 when it is stale or missing',
+      help: '1 when the events or workflows program has a fresh heartbeat; 0 when it is stale or missing',
       labelNames: ['target'],
       registers,
       collect: async () => {
         if (!this.heartbeat) return;
-        for (const target of ['queue-worker', 'scheduler'] as const) {
+        for (const target of BACKGROUND_TARGETS) {
           const age = await this.heartbeat.age(target);
           background.set({ target }, stateFromAge(age) === 'up' ? 1 : 0);
         }

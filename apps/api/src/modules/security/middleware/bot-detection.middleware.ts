@@ -55,8 +55,9 @@ const BOT_THRESHOLD = 40;
 // ─── Blocklists ──────────────────────────────────────────────────────────────
 
 /**
- * Exact substring patterns matched case-insensitively against the User-Agent
- * string. If ANY of these match, the request is immediately rejected.
+ * Names of scanners, scrapers and scripted HTTP clients, matched case-insensitively against the
+ * User-Agent as whole tokens (see KNOWN_BAD_UA_PATTERN). If ANY matches, the request is rejected.
+ * Only list a name that cannot appear in a real browser's User-Agent.
  */
 const KNOWN_BAD_UA_SUBSTRINGS: readonly string[] = [
   'sqlmap',
@@ -91,34 +92,17 @@ const KNOWN_BAD_UA_SUBSTRINGS: readonly string[] = [
   'wget/',
   'curl/',
   'axios/', // raw axios without a proper UA set by the caller
-  'got/',
   'node-fetch/',
   'node-superagent',
-  'java/1.',
-  'php/',
-  'ruby',
-  'perl/',
   'clshttp',
-  'harvest',
-  'extract',
   'datacha0s',
   'emailsiphon',
   'emailwolf',
   'backdoorbot',
   'blackwidow',
-  'blowfish',
-  'bullseye',
-  'bunnys',
   'cegbfeieh',
-  'cosmos',
-  'crescent',
-  'cyberdog',
-  'die morgen',
-  'digitale',
   'digimarc',
-  'disco',
   'dittospyder',
-  'domino',
   'download ninja',
   'ecatch',
   'emailcollector',
@@ -126,40 +110,25 @@ const KNOWN_BAD_UA_SUBSTRINGS: readonly string[] = [
   'erocrawler',
   'ezsurf',
   'flaming attackbot',
-  'flunky',
-  'foobot',
   'getright',
   'getsite',
   'go!zilla',
-  'gotit',
   'grabber',
   'grafula',
   'hloader',
-  'humanlinks',
-  'ics',
   'infonavirobot',
   'intelliagent',
   'internet ninja',
   'intraformant',
-  'jakarta',
   'joc web spider',
-  'k-meleon',
-  'killer',
-  'kirill',
   'larbin',
-  'lex1',
   'link pumper',
   'linkscan',
   'linksweeper',
   'lnspiderguy',
   'loader.to',
-  'lockstep',
-  'looksmart',
   'lwp::simple',
-  'man wanderer',
   'milbot',
-  'mirago',
-  'mister pix',
   'msproxy',
   'netants',
   'netcombinator',
@@ -171,66 +140,44 @@ const KNOWN_BAD_UA_SUBSTRINGS: readonly string[] = [
   'nicebot',
   'nimblecrawler',
   'npbot',
-  'occam',
-  'octopus',
   'offline explorer',
   'offline navigator',
   'openfind',
-  'paparazzi',
   'patwebbot',
-  'pegasos',
   'perman surfer',
   'picscout',
   'pimonster',
-  'pockey',
   'privoxy',
   'prowebwalker',
-  'pump',
-  'quester',
   'realdownload',
   'repomonkey',
   'ripper',
   'robozilla',
   'runnbot',
   'scan4mail',
-  'screech',
   'searchpreview',
-  'seek',
   'siphon',
-  'sitecheck',
   'sitesnagger',
   'sitevigil',
   'sitezip32',
   'skygrid',
   'slysearch',
   'smartdownload',
-  'snake',
   'snapbot',
   'spankbot',
-  'spanner',
-  'spegla',
   'spider monkey',
   'spiderorbit',
   'spiderzilla',
-  'spinne',
   'spyder',
   'sqworm',
-  'steeler',
-  'sucker',
-  'suke',
-  'sunrise xp',
   'superbot',
   'surfbot',
   'surfwallet',
   'swebapps',
-  'szukacz',
-  't-rex',
   'twitterbot', // block scraping via twitter cards
   'urlchecker',
   'urldispatcher',
   'urlscout',
-  'validator',
-  'vegas',
   'void-bot',
   'voideye',
   'vspider',
@@ -256,20 +203,25 @@ const KNOWN_BAD_UA_SUBSTRINGS: readonly string[] = [
   'webwhacker',
   'webzip',
   'weirdbot',
-  'wellsearch',
   'wget',
-  'whowhere',
-  'widerbrowse',
   'wininet',
-  'wotbox',
   'wscript',
   'wwwoffle',
-  'xaldon',
   'xenu',
-  'xget',
   'xml-rpc',
-  'zeus ',
 ];
+
+/**
+ * The list above as one pattern that matches a name only as a whole token: not preceded or (when it
+ * ends in a letter or digit) followed by a letter or digit. A plain substring match blocked real
+ * visitors whenever a tool name happened to sit inside a longer word.
+ */
+const KNOWN_BAD_UA_PATTERN = new RegExp(
+  `(?<![a-z0-9])(?:${KNOWN_BAD_UA_SUBSTRINGS.map((token) => {
+    const escaped = token.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    return /[a-z0-9]$/.test(token) ? `${escaped}(?![a-z0-9])` : escaped;
+  }).join('|')})`,
+);
 
 /**
  * Partial regex patterns matched against the User-Agent for headless / automation
@@ -490,7 +442,7 @@ export class BotDetectionMiddleware implements NestMiddleware {
   // ── Helpers ─────────────────────────────────────────────────────────────────
 
   private isKnownBadUA(ua: string): boolean {
-    return KNOWN_BAD_UA_SUBSTRINGS.some((s) => ua.includes(s));
+    return KNOWN_BAD_UA_PATTERN.test(ua);
   }
 
   private reject(

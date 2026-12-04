@@ -1,8 +1,5 @@
 import { RABBITMQ_QUEUES } from '@api/infrastructure/messaging/rabbitmq/rabbitmq.constants';
-import {
-  fakeRabbit,
-  withRole,
-} from '@api/infrastructure/messaging/rabbitmq/consumer-harness-spec';
+import { fakeRabbit } from '@api/infrastructure/messaging/rabbitmq/tests/consumer-harness-spec';
 import { AuditConsumer } from '../consumers/audit.consumer';
 
 describe('AuditConsumer', () => {
@@ -98,10 +95,5 @@ describe('AuditConsumer', () => {
     await jest.advanceTimersByTimeAsync(300);
 
     await assertion;
-  });
-
-  it('does not consume in the api program', async () => {
-    await withRole('api', () => consumer.onModuleInit());
-    expect(harness.consume).not.toHaveBeenCalled();
   });
 });

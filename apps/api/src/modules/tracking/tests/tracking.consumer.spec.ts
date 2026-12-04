@@ -1,9 +1,6 @@
 import { Prisma } from '@prisma/client';
 import { buildEnvelope } from '../../../infrastructure/messaging/events/event-envelope.util';
-import {
-  fakeRabbit,
-  withRole,
-} from '../../../infrastructure/messaging/rabbitmq/consumer-harness-spec';
+import { fakeRabbit } from '../../../infrastructure/messaging/rabbitmq/tests/consumer-harness-spec';
 import { RABBITMQ_QUEUES } from '../../../infrastructure/messaging/rabbitmq/rabbitmq.constants';
 import { TrackingStoreService } from '../services/tracking-store.service';
 import { TrackingConsumer } from '../consumers/tracking.consumer';
@@ -334,14 +331,8 @@ describe('TrackingConsumer', () => {
   });
 
   describe('which processes consume', () => {
-    it('does not consume in the API process (consumers run only in the worker)', async () => {
-      await withRole('api', () => consumer.onModuleInit());
-
-      expect(harness.consumers).toHaveLength(0);
-    });
-
     it('consumes the analytics queue in the worker', async () => {
-      await withRole('queue-worker', () => consumer.onModuleInit());
+      await consumer.onModuleInit();
 
       expect(harness.consumers).toHaveLength(1);
     });

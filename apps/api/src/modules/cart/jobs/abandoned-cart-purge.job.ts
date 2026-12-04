@@ -1,5 +1,4 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
-import { Cron, CronExpression } from '@nestjs/schedule';
 import type Redis from 'ioredis';
 import { PrismaService } from '@api/infrastructure/database/prisma.service';
 import { REDIS_CLIENT } from '@api/infrastructure/cache/redis.module';
@@ -22,7 +21,7 @@ export class AbandonedCartPurgeJob {
     @Inject(REDIS_CLIENT) private readonly redis: Redis,
   ) {}
 
-  @Cron(CronExpression.EVERY_DAY_AT_MIDNIGHT)
+  /** Run by the `abandoned-cart-purge` Temporal Schedule (scheduled-jobs.constants.ts). */
   async purgeAbandonedCarts(): Promise<void> {
     try {
       await runWithCronLock(
