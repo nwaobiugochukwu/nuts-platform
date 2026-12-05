@@ -107,12 +107,12 @@ Every request gets an id (`X-Request-Id`). It is carried through the outbox into
 
 ## Why RabbitMQ shows so many queues
 
-On 5 December 2026 the development broker held **130 queues**: 34 main queues and 96 retry queues. That is how the design works, not a sign of a problem.
+On 5 December 2026 the development broker held **130 queues**: 34 main queues and 96 retry queues. The same day the retries were moved to **three shared queues**, so it now holds **37 queues**: 34 main and 3 retry. One queue per consumer is how the design works, not a sign of a problem.
 
 - **One queue per consumer** (33 of the 34 main queues, one consumer each, 32 running at that moment). Every event goes to an exchange and each consumer binds its own queue to the events it wants ([ADR 0007](../architecture/adr/0007-event-backbone-envelope-naming-and-queues.md)). That gives each consumer its own copy of every event, its own backlog, its own retries and its own dead letters, so a slow or failing consumer (say, the email provider) cannot hold up another (stock, wallets) and a backlog is visible by name.
 - **The 34th is the dead-letter queue** (`q.nuts.dlq`). It has no consumer on purpose: people inspect it with the dead-letter tool ([Dead letters and failed events](runbooks/dead-letters.md)).
-- **96 retry queues** are three delay steps (10 seconds, 1 minute, 10 minutes) for each of the 32 consumer queues. A failed message waits in one and returns to its own queue when the delay ends. They are empty almost all the time.
-- **The cost is small:** all 130 queues, 32 consumers and the connections took about 80 MB of RAM and a few percent of one CPU, with no message waiting. Brokers in production teams commonly run dozens to hundreds of queues for the same reason; the number to watch is not how many exist but whether any has a backlog or has lost its consumer.
+- **3 shared retry queues** (`q.nuts.retry.10s`, `.1m`, `.10m`), one per delay step, serve every consumer. A failed message is published to the delay's exchange (`nuts.retry.10s` and so on) with its own queue's name as the routing key; when the delay ends the broker dead-letters it through the default exchange with that same key, which puts it back on the queue it came from. They are empty almost all the time. (Before 5 December each consumer had three of its own: 96 queues.)
+- **The cost is small:** with 130 queues, 32 consumers and the connections the broker took about 80 MB of RAM and a few percent of one CPU, with no message waiting. Brokers in production teams commonly run dozens to hundreds of queues for the same reason; the number to watch is not how many exist but whether any has a backlog or has lost its consumer.
 
 The dashboard therefore shows **the total consumers running** and **the queues that lost their consumer** (should be 0), and plots only the **8 busiest queues** for "messages waiting", instead of one line for each of the 33.
 
@@ -121,7 +121,7 @@ The dashboard therefore shows **the total consumers running** and **the queues t
 | Option | Why not now |
 |---|---|
 | Merge queues (for example the three email queues, or the six `wf-` trigger queues) | It would show fewer lines in Grafana but it joins their failures and backlogs, which is the thing the separate queues buy. Group them in the dashboard instead if the count bothers you |
-| Share one retry queue per delay step (3 queues instead of 96) | It should work by publishing to a topic exchange whose routing key is the target queue and letting expiry dead-letter the message back through the default exchange, but it needs a careful test and saves only empty queues. Worth doing if the queue count ever matters |
+| Share one retry queue per delay step (3 queues instead of 96) | **Done 5 December 2026**, tested live: a probe message published through `nuts.retry.10s` returned to its own queue after 10.1 s |
 | The delayed-message plugin | Adds a broker plugin to install and keep up to date |
 
 ## Dashboard

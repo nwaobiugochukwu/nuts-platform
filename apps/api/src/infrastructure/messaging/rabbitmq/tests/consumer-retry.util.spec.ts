@@ -6,7 +6,9 @@ import {
   classifyFailure,
   decideFailure,
   retryDelaysFor,
-  retryQueueName,
+  retryExchangeName,
+  sharedRetryQueueName,
+  legacyRetryQueueName,
 } from '../consumer-retry.util';
 
 const named = (name: string) => Object.assign(new Error('x'), { name });
@@ -84,15 +86,17 @@ describe('decideFailure', () => {
 });
 
 describe('retry queue names', () => {
-  it('names a queue by its delay', () => {
-    expect(retryQueueName('q.nuts.emails', 10_000)).toBe(
-      'q.nuts.emails.retry.10s',
-    );
-    expect(retryQueueName('q.nuts.emails', 60_000)).toBe(
+  it('names the shared queue and its exchange by delay, one pair for every consumer', () => {
+    expect(sharedRetryQueueName(10_000)).toBe('q.nuts.retry.10s');
+    expect(sharedRetryQueueName(60_000)).toBe('q.nuts.retry.1m');
+    expect(sharedRetryQueueName(600_000)).toBe('q.nuts.retry.10m');
+    expect(retryExchangeName(10_000)).toBe('nuts.retry.10s');
+    expect(retryExchangeName(600_000)).toBe('nuts.retry.10m');
+  });
+
+  it('still names the old per-consumer queues, so they can be removed', () => {
+    expect(legacyRetryQueueName('q.nuts.emails', 60_000)).toBe(
       'q.nuts.emails.retry.1m',
-    );
-    expect(retryQueueName('q.nuts.emails', 600_000)).toBe(
-      'q.nuts.emails.retry.10m',
     );
   });
 

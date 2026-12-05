@@ -74,17 +74,6 @@ describe('RabbitMQService request ids', () => {
       prefetch: jest.fn().mockResolvedValue(undefined),
       consume: jest.fn().mockResolvedValue({ consumerTag: 'tag-1' }),
       cancel: jest.fn().mockResolvedValue(undefined),
-      sendToQueue: jest.fn(
-        (
-          _queue: string,
-          _content: Buffer,
-          _options: unknown,
-          cb: (err?: Error) => void,
-        ) => {
-          cb();
-          return true;
-        },
-      ),
     };
     const service = new RabbitMQService({ get: jest.fn() } as never);
     Object.assign(service as unknown as Record<string, unknown>, {
@@ -165,8 +154,14 @@ describe('RabbitMQService failure handling', () => {
       prefetch: jest.fn().mockResolvedValue(undefined),
       consume: jest.fn().mockResolvedValue({ consumerTag: 'tag-1' }),
       cancel: jest.fn().mockResolvedValue(undefined),
-      sendToQueue: jest.fn(
-        (_q: string, _c: Buffer, _o: unknown, cb: (err?: Error) => void) => {
+      publish: jest.fn(
+        (
+          _e: string,
+          _k: string,
+          _c: Buffer,
+          _o: unknown,
+          cb: (err?: Error) => void,
+        ) => {
           cb();
           return true;
         },
@@ -204,8 +199,9 @@ describe('RabbitMQService failure handling', () => {
 
       expect(seen?.aborted).toBe(true);
       expect(String(seen?.reason)).toMatch(/did not finish within/);
-      expect(channel.sendToQueue).toHaveBeenCalledWith(
-        'q.nuts.emails.retry.10s',
+      expect(channel.publish).toHaveBeenCalledWith(
+        'nuts.retry.10s',
+        'q.nuts.emails',
         expect.any(Buffer),
         expect.anything(),
         expect.any(Function),
@@ -233,8 +229,9 @@ describe('RabbitMQService failure handling', () => {
 
     await deliver(message());
 
-    expect(channel.sendToQueue).toHaveBeenCalledWith(
-      'q.nuts.emails.retry.10s',
+    expect(channel.publish).toHaveBeenCalledWith(
+      'nuts.retry.10s',
+      'q.nuts.emails',
       expect.any(Buffer),
       expect.objectContaining({
         persistent: true,
@@ -254,9 +251,8 @@ describe('RabbitMQService failure handling', () => {
 
     await deliver(message({ 'x-nuts-attempt': 2 }));
 
-    expect(channel.sendToQueue.mock.calls[0][0]).toBe(
-      'q.nuts.emails.retry.10m',
-    );
+    expect(channel.publish.mock.calls[0][0]).toBe('nuts.retry.10m');
+    expect(channel.publish.mock.calls[0][1]).toBe('q.nuts.emails');
   });
 
   it('dead-letters a message after its last retry', async () => {
@@ -266,7 +262,7 @@ describe('RabbitMQService failure handling', () => {
 
     await deliver(message({ 'x-nuts-attempt': 3 }));
 
-    expect(channel.sendToQueue).not.toHaveBeenCalled();
+    expect(channel.publish).not.toHaveBeenCalled();
     expect(channel.nack).toHaveBeenCalledWith(expect.anything(), false, false);
   });
 
@@ -278,7 +274,7 @@ describe('RabbitMQService failure handling', () => {
       properties: { headers: {} },
     });
 
-    expect(channel.sendToQueue).not.toHaveBeenCalled();
+    expect(channel.publish).not.toHaveBeenCalled();
     expect(channel.nack).toHaveBeenCalledWith(expect.anything(), false, false);
   });
 
@@ -354,13 +350,11 @@ describe('RabbitMQService failure handling', () => {
 
     await deliver(message({ 'x-nuts-attempt': 3 }));
 
-    expect(channel.sendToQueue.mock.calls[0][0]).toBe('q.nuts.emails.retry.1m');
-    expect((channel.sendToQueue.mock.calls[0] as unknown[][])[2]).toMatchObject(
-      { headers: expect.anything() },
-    );
+    expect(channel.publish.mock.calls[0][0]).toBe('nuts.retry.1m');
+    expect(channel.publish.mock.calls[0][1]).toBe('q.nuts.emails');
     expect(
       (
-        (channel.sendToQueue.mock.calls[0] as unknown[])[2] as {
+        (channel.publish.mock.calls[0] as unknown[])[3] as {
           headers: unknown;
         }
       ).headers,
@@ -377,8 +371,14 @@ describe('RabbitMQService failure handling', () => {
     const { channel, deliver } = setup(() =>
       Promise.reject(new Error('db down')),
     );
-    channel.sendToQueue.mockImplementation(
-      (_q: string, _c: Buffer, _o: unknown, cb: (err?: Error) => void) => {
+    channel.publish.mockImplementation(
+      (
+        _e: string,
+        _k: string,
+        _c: Buffer,
+        _o: unknown,
+        cb: (err?: Error) => void,
+      ) => {
         cb(new Error('nack'));
         return true;
       },

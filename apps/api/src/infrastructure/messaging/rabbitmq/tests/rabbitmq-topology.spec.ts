@@ -53,23 +53,48 @@ describe('RabbitMQ topology', () => {
       keys.map((key) => `${queue}|${RABBITMQ_EXCHANGES.TOPIC}|${key}`),
     );
     for (const binding of expected) expect(bound).toContain(binding);
-    // the dead-letter queue is the only other binding
-    expect(bound).toHaveLength(expected.length + 1);
+    // the other bindings are the dead-letter queue and the three shared retry queues
+    expect(bound).toHaveLength(expected.length + 1 + 3);
     await service.onModuleDestroy();
   });
 
-  it('declares a retry queue for each delay on every work queue, and none for the dead-letter queue', async () => {
+  it('declares three shared retry queues, each fed by its own fanout exchange, and one per consumer no more', async () => {
     const service = await connect();
 
     const declared = channel.assertQueue.mock.calls.map(([name]) => name);
-    for (const queue of Object.keys(QUEUE_BINDINGS)) {
-      for (const label of ['10s', '1m', '10m']) {
-        expect(declared).toContain(`${queue}.retry.${label}`);
-      }
+    for (const label of ['10s', '1m', '10m']) {
+      expect(declared).toContain(`q.nuts.retry.${label}`);
+      expect(channel.assertExchange).toHaveBeenCalledWith(
+        `nuts.retry.${label}`,
+        'fanout',
+        expect.anything(),
+      );
+      expect(channel.bindQueue).toHaveBeenCalledWith(
+        `q.nuts.retry.${label}`,
+        `nuts.retry.${label}`,
+        '',
+      );
     }
-    expect(declared.some((n: string) => n.startsWith('q.nuts.dlq.'))).toBe(
-      false,
+    expect(declared.filter((n: string) => n.includes('.retry.'))).toHaveLength(
+      3,
     );
+    await service.onModuleDestroy();
+  });
+
+  it('gives the shared queues a delay and no dead-letter routing key, so a message returns to the queue named by its routing key', async () => {
+    const service = await connect();
+
+    const args = (name: string) =>
+      (
+        channel.assertQueue.mock.calls.find(([n]) => n === name) as unknown as [
+          string,
+          { arguments: Record<string, unknown> },
+        ]
+      )[1].arguments;
+    expect(args('q.nuts.retry.1m')).toEqual({
+      'x-message-ttl': 60_000,
+      'x-dead-letter-exchange': '',
+    });
     await service.onModuleDestroy();
   });
 });

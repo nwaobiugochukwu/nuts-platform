@@ -80,14 +80,31 @@ export function decideFailure(
   };
 }
 
-/** Name of the retry queue for a work queue and a delay, for example `q.nuts.emails.retry.10s`. */
-export function retryQueueName(queue: string, delayMs: number): string {
-  const label =
-    delayMs % 60_000 === 0 ? `${delayMs / 60_000}m` : `${delayMs / 1000}s`;
-  return `${queue}.retry.${label}`;
+function delayLabel(delayMs: number): string {
+  return delayMs % 60_000 === 0 ? `${delayMs / 60_000}m` : `${delayMs / 1000}s`;
 }
 
-/** The retry delays a work queue needs a queue for (the circuit wait reuses the 1-minute one). */
+/**
+ * The shared retry queue for a delay, for example `q.nuts.retry.10s`. One queue per delay serves every
+ * consumer: a failed message is published to the delay's exchange with its own work queue's name as the
+ * routing key, waits out the queue's TTL, and is dead-lettered through the default exchange with that
+ * same key, which lands it back on the work queue it came from.
+ */
+export function sharedRetryQueueName(delayMs: number): string {
+  return `q.nuts.retry.${delayLabel(delayMs)}`;
+}
+
+/** The exchange that feeds a delay's shared retry queue, for example `nuts.retry.10s`. */
+export function retryExchangeName(delayMs: number): string {
+  return `nuts.retry.${delayLabel(delayMs)}`;
+}
+
+/** The old per-consumer retry queue, for example `q.nuts.emails.retry.10s`; only used to remove them. */
+export function legacyRetryQueueName(queue: string, delayMs: number): string {
+  return `${queue}.retry.${delayLabel(delayMs)}`;
+}
+
+/** The retry delays that need a shared queue (the circuit wait reuses the 1-minute one). */
 export function retryDelaysFor(): number[] {
   return [...new Set<number>([...RETRY_DELAYS_MS, CIRCUIT_WAIT_MS])];
 }

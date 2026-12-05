@@ -28,8 +28,10 @@ import {
   HANDLER_TIMEOUT_MS,
   QUEUE_PREFETCH,
   decideFailure,
+  legacyRetryQueueName,
   retryDelaysFor,
-  retryQueueName,
+  retryExchangeName,
+  sharedRetryQueueName,
 } from './consumer-retry.util';
 import { recordConsumerOutcome } from './consumer-outcome.util';
 import { summarizeError } from '../events/ops-event.util';
@@ -263,21 +265,27 @@ export class RabbitMQService implements OnModuleInit, OnModuleDestroy {
         }
       }
 
-      // Retry queues: a failed message waits in one (no consumer, expires after its delay) and
-      // is dead-lettered back to its work queue through the default exchange.
-      for (const queue of Object.values(RABBITMQ_QUEUES)) {
-        if (queue === RABBITMQ_QUEUES.DLQ) continue;
-        for (const delayMs of retryDelaysFor()) {
-          await this.channel.assertQueue(retryQueueName(queue, delayMs), {
-            durable: true,
-            arguments: {
-              'x-message-ttl': delayMs,
-              'x-dead-letter-exchange': '',
-              'x-dead-letter-routing-key': queue,
-            },
-          });
-        }
+      // Retry queues: one shared queue per delay (no consumer; messages expire after the delay). A
+      // failed message is published to the delay's exchange with its work queue's name as the routing
+      // key; with no dead-letter routing key set, the expired message keeps that key and the default
+      // exchange routes it straight back to the work queue it came from.
+      for (const delayMs of retryDelaysFor()) {
+        const exchange = retryExchangeName(delayMs);
+        const retryQueue = sharedRetryQueueName(delayMs);
+        await this.channel.assertExchange(exchange, 'fanout', {
+          durable: true,
+        });
+        await this.channel.assertQueue(retryQueue, {
+          durable: true,
+          arguments: {
+            'x-message-ttl': delayMs,
+            'x-dead-letter-exchange': '',
+          },
+        });
+        await this.channel.bindQueue(retryQueue, exchange, '');
       }
+
+      await this.removeLegacyRetryQueues();
 
       this.isConnected = true;
       this.hasLoggedInitialWarning = false;
@@ -739,6 +747,33 @@ export class RabbitMQService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
+  /**
+   * Removes the per-consumer retry queues of the earlier layout once they are empty, so a message still
+   * waiting in one is delivered first and nothing is lost. Deleting a queue that is not empty makes the
+   * broker close the channel, so this uses its own channel and opens another when that happens. A
+   * queue that no longer exists is not an error.
+   */
+  private async removeLegacyRetryQueues(): Promise<void> {
+    const connection = this.connection;
+    if (!connection) return;
+    let channel: amqp.Channel | null = null;
+    for (const queue of Object.values(RABBITMQ_QUEUES)) {
+      if (queue === RABBITMQ_QUEUES.DLQ) continue;
+      for (const delayMs of retryDelaysFor()) {
+        try {
+          channel ??= await connection.createChannel();
+          channel.on('error', () => undefined);
+          await channel.deleteQueue(legacyRetryQueueName(queue, delayMs), {
+            ifEmpty: true,
+          });
+        } catch {
+          channel = null; // the broker closed it because the queue still holds messages
+        }
+      }
+    }
+    await channel?.close().catch(() => undefined);
+  }
+
   private publishToRetryQueue(
     queue: string,
     msg: amqp.ConsumeMessage,
@@ -750,8 +785,9 @@ export class RabbitMQService implements OnModuleInit, OnModuleDestroy {
     if (!channel || !this.isConnected) return Promise.resolve(false);
     return new Promise<boolean>((resolve) => {
       try {
-        channel.sendToQueue(
-          retryQueueName(queue, delayMs),
+        channel.publish(
+          retryExchangeName(delayMs),
+          queue,
           msg.content,
           {
             persistent: true,

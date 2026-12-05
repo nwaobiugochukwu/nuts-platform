@@ -35,7 +35,7 @@ This section is the current truth. Where it disagrees with sections 1 to 7 below
 | 7.5 | ~~Backup and restore drill~~ | **Done 5 December 2026:** `npm run db:restore-drill` dumps the live database, restores it into a scratch one and compares every table (48 tables, 222,101 rows matched). See [Backup and restore](../operations/runbooks/backup-and-restore.md) |
 | 7.6 | Secrets inventory and rotation plan (including the Temporal key); PII and log redaction review | Retention and the audit trail are documented | **Done 5 Dec: [Secrets and personal data](../operations/secrets-and-pii.md); personal data added to log redaction with a test. Rotating the Temporal key is still yours.**
 | 7.7 | API deprecation: remove the legacy route aliases on a published date | First find the aliases and who still calls them |
-| 7.8 | ADRs still missing: "local only", and "fully event-driven" as one record | ADRs 0001 to 0007 exist |
+| 7.8 | ADRs still missing: "local only", and "fully event-driven" as one record | ADRs 0001 to 0007 exist | **Done 5 Dec: ADR 0009 (local only) and ADR 0010 (fully event-driven).**
 | 8.4 | Fulfillment on Temporal | Needs phase 9 |
 | 9.1 to 9.4 | Delivery operation: parcels and the hub, Lagos pricing and ETA, rider tracking, proof of delivery | The largest feature still to build ([delivery plan](hub-fulfillment-and-delivery-plan.md)) |
 | 10.1 | The font mismatch | **you**: needs your screenshot or the page name |
@@ -195,7 +195,7 @@ So the order of events is: render, load scripts, restore sign-in, fetch campaign
 9. 7.6 secrets inventory, rotation plan (including the Temporal key), PII and log-redaction review.
 10. 7.1 runbooks: Redis, RabbitMQ, Brevo, Paystack, a bad migration.
 11. 7.8 the written records: "local only", "fully event-driven", "stay on Express", and the designs for the activity log and the affinity table.
-12. 7.9 shared retry queues: three delay exchanges and three shared queues instead of 96, tested with a chaos drill.
+12. ~~7.9 shared retry queues~~ **Done 5 December 2026:** three delay exchanges and three shared queues instead of 96 (130 queues became 37), proved with a live probe.
 13. 7.4 chaos checks, the rest: kill the API, RabbitMQ, Redis and Postgres under traffic.
 14. 7.2 SLOs and alert tuning, from the Phase B and B7 budgets.
 15. 7.7 re-audit the legacy route aliases that are left.

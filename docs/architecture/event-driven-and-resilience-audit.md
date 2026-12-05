@@ -197,7 +197,7 @@ This is the target. It follows the common NestJS and domain-module convention: *
 | Module folders | Plural for a business entity (`orders`, `products`, `users`, `vendors`, `wallets`, `reviews`, `wishlists`, `categories`, `discounts`, `referrals`); singular for a capability (`auth`, `cart`, `search`, `upload`, `health`, `security`, `analytics`, `notifications`, `payments`, `audit`) | |
 | Audience prefix | `admin-`, `vendor-` or none (customer) on controllers, DTOs and services that serve one audience | `vendor-orders.controller.ts` |
 | Domain events | `<aggregate>.<fact>`, lowercase, past tense | `order.shipped` |
-| Queues | `q.nuts.<consumer-group>`; retries `q.nuts.<group>.retry.<delay>`; dead letters `q.nuts.dlq` | `q.nuts.emails.retry.1m` |
+| Queues | `q.nuts.<consumer-group>`; retries `q.nuts.retry.<delay>` (shared by every group); dead letters `q.nuts.dlq` | `q.nuts.emails.retry.1m` |
 | URLs | Plural nouns, kebab-case, one canonical route (legacy aliases removed on a date) | `/vendors/:id/follow` |
 | Environment variables | `UPPER_SNAKE`, prefixed by component, per-program overrides `{PROGRAM}_{NAME}` | `QUEUE_WORKER_HEALTH_PORT` |
 | Database (new tables and columns) | `snake_case`, tables plural, columns mapped with `@map` | `order_status_history` |
