@@ -62,7 +62,7 @@ export default async function ProductDetailPage({ params }: ProductPageProps) {
       initialReviews={initialReviews}
       initialDeal={initialDeal}
       relatedSlot={
-        <Suspense fallback={<RelatedShelfSkeleton />}>
+        <Suspense key={product.id} fallback={<RelatedShelfSkeleton />}>
           <RelatedShelfServer productId={product.id} />
         </Suspense>
       }
