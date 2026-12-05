@@ -1,6 +1,7 @@
 "use client";
 
 import { TrendingSkeleton } from "@/components/feedback/TrendingSkeleton";
+import type { GoodPlaceToStartSource } from "@/api/dto/recommendations";
 import type { ProductCardDto } from "@/api/dto/product";
 import { RecommendationProductCard } from "@/components/domain/product/RecommendationProductCard";
 import { useBatchProductDeals } from "@/hooks/use-product-deals";
@@ -9,8 +10,21 @@ import { createRecommendationRequestId } from "@/lib/recommendation-session";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 
+/** The one line that says why a product is on the shelf. */
+const SOURCE_REASON: Record<GoodPlaceToStartSource, string> = {
+  store_sampler: "From a store worth discovering",
+  for_you: "Picked from what you've looked at",
+};
+
+function reasonFor(sources: Record<string, GoodPlaceToStartSource> | undefined, productId: string): string | null {
+  const source = sources?.[productId];
+  return source ? SOURCE_REASON[source] : null;
+}
+
 interface GoodPlaceToStartSectionProps {
   products: ProductCardDto[];
+  /** Why each product is here, by product id; products without an entry show no reason. */
+  sources?: Record<string, GoodPlaceToStartSource>;
   sessionId: string;
   isLoading: boolean;
   isError: boolean;
@@ -19,6 +33,7 @@ interface GoodPlaceToStartSectionProps {
 
 export function GoodPlaceToStartSection({
   products,
+  sources,
   sessionId,
   isLoading,
   isError,
@@ -124,6 +139,9 @@ export function GoodPlaceToStartSection({
               position={position}
               priority={position < 2}
             />
+            {reasonFor(sources, product.id) && (
+              <p className="mt-1.5 px-1 text-[11px] text-muted-foreground">{reasonFor(sources, product.id)}</p>
+            )}
           </div>
         ))}
       </div>

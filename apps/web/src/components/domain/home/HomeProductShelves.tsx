@@ -54,6 +54,7 @@ export function HomeProductShelves({
   const {
     products: forYou,
     goodPlaceToStart,
+    goodPlaceToStartSources,
     isLoadingGoodPlaceToStart,
     isErrorGoodPlaceToStart,
     refetchGoodPlaceToStart,
@@ -229,6 +230,7 @@ export function HomeProductShelves({
       {goodPlaceToStartSettled && (displayedGoodPlaceToStart.length > 0 || isErrorGoodPlaceToStart) && (
         <GoodPlaceToStartSection
           products={displayedGoodPlaceToStart}
+          sources={goodPlaceToStartSources}
           sessionId={sessionId}
           isLoading={isLoadingGoodPlaceToStart}
           isError={isErrorGoodPlaceToStart}

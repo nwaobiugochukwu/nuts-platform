@@ -1,5 +1,6 @@
 "use client";
 
+import type { GoodPlaceToStartSource } from "@/api/dto/recommendations";
 import { recommendationService } from "@/api/services/recommendations";
 import { queryKey } from "@/lib/query-key";
 import { useAuthStore } from "@/zustand/auth";
@@ -148,9 +149,19 @@ export function usePersonalizedRecommendations(enabled = true) {
     [goodPlaceToStartQuery.data],
   );
 
+  // Why each product is on the shelf, by product id (the server says it; the shelf shows it).
+  const goodPlaceToStartSources = useMemo(
+    () =>
+      Object.fromEntries(
+        (goodPlaceToStartQuery.data?.items ?? []).map((item) => [item.product.id, item.source]),
+      ) as Record<string, GoodPlaceToStartSource>,
+    [goodPlaceToStartQuery.data],
+  );
+
   return {
     ...forYouQuery,
     goodPlaceToStart,
+    goodPlaceToStartSources,
     isLoadingGoodPlaceToStart: goodPlaceToStartQuery.isLoading,
     isErrorGoodPlaceToStart: goodPlaceToStartQuery.isError && goodPlaceToStart.length === 0,
     refetchGoodPlaceToStart: goodPlaceToStartQuery.refetch,

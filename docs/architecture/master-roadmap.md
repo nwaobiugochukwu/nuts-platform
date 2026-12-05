@@ -26,7 +26,7 @@ This section is the current truth. Where it disagrees with sections 1 to 7 below
 | ID | Item | Notes |
 |---|---|---|
 | 6.1 | Payments: initialising a payment, then the rest of `payments.service.ts` (689 lines) onto the transaction runner and split by use case | The charge confirmation and refunds are already done | **Done 5 Dec: `PaymentInitializationService` split out (689 to about 370 lines).**
-| 6.5 follow-up | Keep splitting the services still over 1,000 lines: `products` (1,837), `users` (1,463), `cart` (1,258), `product-variants` (1,191), `order-checkout` (1,170), `categories` (1,097), `refresh-session` (1,093), `vendors` (1,041) | By use case, with the tests moved along |
+| 6.5 follow-up | Keep splitting the services still over 1,000 lines: `products` (1,837), `users` (1,463), `cart` (1,258), `product-variants` (1,191), `order-checkout` (1,170), `categories` (1,097), `refresh-session` (1,093), `vendors` (1,041) | By use case, with the tests moved along | **Progress 5 Dec: `cart` (1,258 to about 900 lines: query shapes and response mapping to `cart/utils`) and `order-checkout` (1,170 to about 830: cart shape, stock-taking and shipping address to `orders/utils`) are under 1,000; the others wait until they are edited.**
 | 6.7 follow-up | A "why am I seeing this" line per shelf item (the source is already in the response) and per-shelf measurement in the admin report | |
 | 6.8 part 2 | Merge `product_views`, `search_queries` and `recommendation_events` into the one `shopper_activity` table | Optional: moves the biggest tables and every reader; only after measurement |
 | 7.1 | Runbooks still missing: Redis down, RabbitMQ down, Brevo down, Paystack down, a bad migration | Dead letters, release and recovery, and the resilience drills exist |

@@ -23,8 +23,9 @@ import {
 import { CART_CACHE_PREFIX } from '@api/common/constants/cache.constants';
 
 import { UpdateCartItemDto } from '../dto/update-cart-item.dto';
+import { CART_INCLUDE, type CartWithItems } from '../utils/cart-query.util';
+import { toCartResponse, variantLabel } from '../utils/cart-response.util';
 
-import { CartResponseDto } from '../dto/cart-response.dto';
 import { AddToCartResponseDto } from '../dto/responses/add-to-cart.dto';
 import { ClearCartResponseDto } from '../dto/responses/clear-cart.dto';
 import { GetCartResponseDto } from '../dto/responses/get-cart.dto';
@@ -41,86 +42,6 @@ export { CART_CACHE_PREFIX };
  * independently of a cart mutation.
  */
 const CART_CACHE_TTL = 60;
-
-/*
- * Keep the product query focused on fields actually required by the cart.
- * Large `include` trees increase database work and network payload size.
- */
-const CART_PRODUCT_SELECT = {
-  id: true,
-  vendorId: true,
-  categoryId: true,
-  name: true,
-  slug: true,
-  sku: true,
-  price: true,
-  stock: true,
-  lowStockThreshold: true,
-  hasVariants: true,
-  description: true,
-  isActive: true,
-  isDeleted: true,
-
-  images: {
-    select: {
-      url: true,
-      isPrimary: true,
-    },
-    orderBy: {
-      position: 'asc' as const,
-    },
-  },
-
-  category: {
-    select: {
-      id: true,
-      name: true,
-      slug: true,
-      parentId: true,
-
-      parent: {
-        select: {
-          id: true,
-          name: true,
-          slug: true,
-        },
-      },
-    },
-  },
-
-  vendor: {
-    select: {
-      id: true,
-      storeName: true,
-    },
-  },
-} satisfies Prisma.ProductSelect;
-
-const CART_ITEM_INCLUDE = {
-  product: {
-    select: CART_PRODUCT_SELECT,
-  },
-
-  variant: {
-    select: {
-      id: true,
-      options: true,
-      stock: true,
-      isActive: true,
-      isDeleted: true,
-    },
-  },
-} satisfies Prisma.CartItemInclude;
-
-const CART_INCLUDE = {
-  cartItems: {
-    include: CART_ITEM_INCLUDE,
-  },
-} satisfies Prisma.CartInclude;
-
-type CartWithItems = Prisma.CartGetPayload<{
-  include: typeof CART_INCLUDE;
-}>;
 
 @Injectable()
 export class CartService {
@@ -153,7 +74,7 @@ export class CartService {
     return this.cacheService.wrap(cacheKey, CART_CACHE_TTL, async () => {
       const cart = await this.getOrCreateActiveCart(userId);
 
-      return this.toResponse(cart);
+      return toCartResponse(cart);
     });
   }
 
@@ -190,7 +111,7 @@ export class CartService {
      */
     const cart = await this.getOrCreateActiveCart(userId);
 
-    const response = this.toResponse(cart);
+    const response = toCartResponse(cart);
 
     if (response.cartItems.length === 0) {
       throw new BadRequestException('Your cart is empty');
@@ -382,7 +303,7 @@ export class CartService {
             productId,
             variantId: normalizedVariantId,
             name: product.name,
-            variantLabel: variant ? this.variantLabel(variant.options) : null,
+            variantLabel: variant ? variantLabel(variant.options) : null,
             requested: newQuantity,
             available: Math.max(0, availableStock),
           },
@@ -464,7 +385,7 @@ export class CartService {
 
     const cart = await this.getOrCreateActiveCart(userId);
 
-    const response = this.toResponse(cart);
+    const response = toCartResponse(cart);
 
     const addedItem = response.cartItems.find(
       (item) =>
@@ -651,7 +572,7 @@ export class CartService {
             variantId: normalizedVariantId,
             name: cartItem.product.name,
             variantLabel: cartItem.variant
-              ? this.variantLabel(cartItem.variant.options)
+              ? variantLabel(cartItem.variant.options)
               : null,
             requested: newQuantity,
             available: Math.max(0, availableStock),
@@ -702,7 +623,7 @@ export class CartService {
 
     const cart = await this.getOrCreateActiveCart(userId);
 
-    return this.toResponse(cart);
+    return toCartResponse(cart);
   }
 
   // ---------------------------------------------------------------------------
@@ -793,7 +714,7 @@ export class CartService {
     const cart = await this.getOrCreateActiveCart(userId);
 
     return {
-      cart: this.toResponse(cart),
+      cart: toCartResponse(cart),
     };
   }
 
@@ -867,7 +788,7 @@ export class CartService {
 
     const cart = await this.getOrCreateActiveCart(userId);
 
-    return this.toResponse(cart);
+    return toCartResponse(cart);
   }
 
   // ---------------------------------------------------------------------------
@@ -936,278 +857,6 @@ export class CartService {
     }
 
     return cart;
-  }
-
-  // ---------------------------------------------------------------------------
-  // RESPONSE MAPPING
-  // ---------------------------------------------------------------------------
-
-  private toResponse(cart: CartWithItems): CartResponseDto {
-    const cartItems = cart.cartItems
-      .filter((item) => {
-        /*
-         * Invalid items are not returned to the client.
-         *
-         * They should normally be cleaned up by checkout/cart maintenance,
-         * but filtering here prevents broken products from appearing.
-         */
-        if (!item.product || item.product.isDeleted || !item.product.isActive) {
-          return false;
-        }
-
-        if (
-          item.variant &&
-          (item.variant.isDeleted || !item.variant.isActive)
-        ) {
-          return false;
-        }
-
-        if (item.variantId && !item.variant) {
-          return false;
-        }
-
-        return true;
-      })
-      .map((item) => {
-        const product = item.product;
-
-        /*
-         * Product price is the live price.
-         *
-         * This means a cached cart doesn't permanently display an old
-         * price after a product price change. The cache TTL is still kept
-         * short because stock and pricing are dynamic.
-         */
-        const price = Number(product.price);
-
-        const inStockQuantity = item.variantId
-          ? (item.variant?.stock ?? 0)
-          : product.stock;
-
-        const isVariant = Boolean(item.variantId);
-
-        const lowStockQuantity = product.lowStockThreshold;
-
-        const lowStockAlert = inStockQuantity <= lowStockQuantity;
-
-        const directCategory = product.category
-          ? {
-              id: product.category.id,
-              name: product.category.name,
-              slug: product.category.slug,
-            }
-          : undefined;
-
-        const parentCategory = product.category?.parent
-          ? {
-              id: product.category.parent.id,
-              name: product.category.parent.name,
-              slug: product.category.parent.slug,
-            }
-          : undefined;
-
-        const category = product.category?.parentId
-          ? parentCategory
-          : directCategory;
-
-        const subcategory = product.category?.parentId
-          ? directCategory
-          : undefined;
-
-        return {
-          id: item.id,
-          cartId: item.cartId,
-          productId: item.productId,
-
-          product: {
-            id: product.id,
-            name: product.name,
-            slug: product.slug,
-            sku: product.sku,
-
-            price,
-
-            inStockQuantity,
-
-            hasVariants: product.hasVariants,
-
-            description: product.description ?? undefined,
-
-            isActive: product.isActive,
-
-            isVariant,
-
-            lowStockAlert,
-            lowStockQuantity,
-
-            hasDiscount: false,
-            discountDetails: null,
-
-            imageUrl: product.images[0]?.url ?? null,
-
-            images: product.images.map((image) => ({
-              url: image.url,
-            })),
-
-            category,
-            subcategory,
-
-            vendor: product.vendor
-              ? {
-                  id: product.vendor.id,
-                  name: product.vendor.storeName,
-                }
-              : undefined,
-
-            productAvailability: {
-              canAddToCart:
-                product.isActive && !product.isDeleted && inStockQuantity > 0,
-
-              isAvailable: product.isActive && !product.isDeleted,
-
-              sku: product.sku,
-            },
-          },
-
-          variant: item.variant
-            ? {
-                id: item.variant.id,
-
-                options: this.transformOptions(item.variant.options),
-
-                isActive: item.variant.isActive,
-
-                isDeleted: item.variant.isDeleted,
-              }
-            : null,
-
-          quantity: item.quantity,
-
-          /*
-           * Use the live price rather than trusting the persisted
-           * cartItem.unitPrice for presentation.
-           */
-          price,
-
-          createdAt: item.createdAt,
-          updatedAt: item.updatedAt,
-        };
-      });
-
-    const subtotal = cartItems.reduce(
-      (sum, item) => sum + item.price * item.quantity,
-      0,
-    );
-
-    const discountAmount = Number(cart.discountAmount);
-
-    const deliveryCharge = Number(cart.deliveryCharge);
-
-    const serviceCharge = Number(cart.serviceCharge);
-
-    const totalAmount = Math.max(
-      0,
-      subtotal - discountAmount + deliveryCharge + serviceCharge,
-    );
-
-    const totalItemCount = cartItems.reduce(
-      (sum, item) => sum + item.quantity,
-      0,
-    );
-
-    return {
-      cart: {
-        id: cart.id,
-        userId: cart.userId,
-
-        subtotal,
-
-        discountAmount,
-
-        deliveryCharge,
-
-        serviceCharge,
-
-        totalAmount,
-
-        totalItemCount,
-
-        abandonedCartAlerted: cart.abandonedCartAlerted ?? false,
-
-        createdAt: cart.createdAt,
-
-        updatedAt: cart.updatedAt,
-
-        checkedOut: cart.checkedOut,
-      },
-
-      cartItems,
-    };
-  }
-
-  // ---------------------------------------------------------------------------
-  // OPTION NORMALIZATION
-  // ---------------------------------------------------------------------------
-
-  private transformOptions(
-    options: unknown,
-  ): { name: string; value: string }[] {
-    if (!options) {
-      return [];
-    }
-
-    /*
-     * Current format:
-     *
-     * [
-     *   { name: "Color", value: "Black" },
-     *   { name: "Size", value: "M" }
-     * ]
-     */
-    if (Array.isArray(options)) {
-      return options
-        .filter(
-          (
-            option,
-          ): option is {
-            name: string;
-            value: string;
-          } =>
-            typeof option === 'object' &&
-            option !== null &&
-            'name' in option &&
-            'value' in option,
-        )
-        .map((option) => ({
-          name: String(option.name),
-          value: String(option.value),
-        }));
-    }
-
-    /*
-     * Legacy format:
-     *
-     * {
-     *   Color: "Black",
-     *   Size: "M"
-     * }
-     */
-    if (typeof options === 'object') {
-      return Object.entries(options as Record<string, unknown>).map(
-        ([name, value]) => ({
-          name,
-          value: String(value),
-        }),
-      );
-    }
-
-    return [];
-  }
-
-  private variantLabel(options: unknown): string | null {
-    const list = this.transformOptions(options);
-    if (!list.length) return null;
-    return list.map((o) => `${o.name}: ${o.value}`).join(', ');
   }
 
   // ---------------------------------------------------------------------------

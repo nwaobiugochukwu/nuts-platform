@@ -3,16 +3,11 @@ import {
   ConflictException,
   Injectable,
   Logger,
-  NotFoundException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { OrderStatus, PaymentStatus, Prisma } from '@prisma/client';
 import { customAlphabet } from 'nanoid';
 import { CHECKOUT_IDEMPOTENCY_TTL_HOURS } from '@api/common/constants/checkout.constants';
-import {
-  InsufficientStockException,
-  type StockShortfallItem,
-} from '@api/common/errors/insufficient-stock.exception';
 import { PrismaService } from '@api/infrastructure/database/prisma.service';
 import {
   TransactionRunnerService,
@@ -25,58 +20,17 @@ import { UsersService } from '@api/modules/users/services/users.service';
 import { CheckoutResponseDto } from '../dto/checkout-response.dto';
 import { CheckoutDto } from '../dto/checkout.dto';
 import {
+  checkoutCartInclude,
+  type CheckoutCart,
+  type TransactionClient,
+} from '../utils/checkout-cart.util';
+import { resolveShippingAddress } from '../utils/checkout-address.util';
+import { deductStock } from '../utils/checkout-stock.util';
+import {
   orderInclude,
   type OrderWithItems,
 } from '../utils/order-includes.util';
-import {
-  toCheckoutResponse,
-  variantLabel,
-} from '../utils/order-response.mapper';
-
-type TransactionClient = Prisma.TransactionClient;
-
-/** What checkout reads of the cart: its items, with the product and variant each was added as. */
-const checkoutCartInclude = {
-  cartItems: {
-    include: {
-      product: {
-        select: {
-          id: true,
-          name: true,
-          sku: true,
-          price: true,
-          isActive: true,
-          isDeleted: true,
-          vendorId: true,
-          categoryId: true,
-          category: { select: { parentId: true } },
-          images: {
-            select: {
-              url: true,
-            },
-            orderBy: {
-              position: 'asc',
-            },
-          },
-        },
-      },
-
-      variant: {
-        select: {
-          id: true,
-          options: true,
-          stock: true,
-          isActive: true,
-          isDeleted: true,
-        },
-      },
-    },
-  },
-} satisfies Prisma.CartInclude;
-
-type CheckoutCart = Prisma.CartGetPayload<{
-  include: typeof checkoutCartInclude;
-}>;
+import { toCheckoutResponse } from '../utils/order-response.mapper';
 
 interface AppliedVoucher {
   id: string;
@@ -306,7 +260,7 @@ export class OrderCheckoutService {
          * If inlineAddress is created and something later fails,
          * the address creation rolls back with the checkout.
          */
-        const shipping = await this.resolveShippingAddress(
+        const shipping = await resolveShippingAddress(
           tx,
           userId,
           dto,
@@ -321,7 +275,7 @@ export class OrderCheckoutService {
           cart,
           totalAmount,
         );
-        await this.deductStock(tx, userId, cart);
+        await deductStock(tx, userId, cart, this.logger);
 
         return this.createOrder(ctx, {
           userId,
@@ -617,180 +571,6 @@ export class OrderCheckoutService {
     return { discountAmount, discountCode, appliedVouchers, finalAmount };
   }
 
-  /**
-   * Takes the stock for every line, one inventory row at a time in a fixed order (so concurrent
-   * checkouts cannot deadlock), or fails with every unavailable line at once.
-   */
-  private async deductStock(
-    tx: TransactionClient,
-    userId: string,
-    cart: CheckoutCart,
-  ): Promise<void> {
-    // ---------------------------------------------------------------
-    // INVENTORY
-    // ---------------------------------------------------------------
-
-    const stockHistoryRows: Prisma.StockHistoryCreateManyInput[] = [];
-
-    /**
-     * Deduct stock one inventory row at a time in deterministic order.
-     *
-     * Deterministic row lock ordering eliminates PostgreSQL deadlocks (SQLSTATE 40P01)
-     * when multiple users concurrently check out overlapping sets of items.
-     */
-    const itemsToDeduct = [...cart.cartItems].sort((a, b) => {
-      const aKey = a.variantId ?? a.productId;
-      const bKey = b.variantId ?? b.productId;
-      return aKey.localeCompare(bKey);
-    });
-
-    const shortfalls: StockShortfallItem[] = [];
-
-    for (const item of itemsToDeduct) {
-      const label = item.variant ? variantLabel(item.variant.options) : null;
-
-      const toShortfall = (available: number): StockShortfallItem => ({
-        productId: item.productId,
-        variantId: item.variantId ?? null,
-        name: item.product.name,
-        variantLabel: label,
-        requested: item.quantity,
-        available,
-      });
-
-      /**
-       * Once any line has failed, this transaction is guaranteed to roll
-       * back. Stop acquiring row locks (which would only increase
-       * contention for other shoppers) and fall back to non-blocking MVCC
-       * reads so the customer gets every unavailable line in one response.
-       */
-      if (shortfalls.length > 0) {
-        const available = await this.readLiveStock(
-          tx,
-          item.productId,
-          item.variantId,
-        );
-
-        if (available < item.quantity) {
-          shortfalls.push(toShortfall(available));
-        }
-
-        continue;
-      }
-
-      if (item.variantId) {
-        const rows = await tx.$queryRaw<
-          Array<{
-            id: string;
-            productId: string;
-            oldStock: number;
-            newStock: number;
-          }>
-        >(
-          Prisma.sql`
-            UPDATE "product_variants"
-            SET
-              "stock" = "stock" - ${item.quantity},
-              "updatedAt" = NOW()
-            WHERE
-              "id" = ${item.variantId}
-              AND "isActive" = true
-              AND "isDeleted" = false
-              AND "stock" >= ${item.quantity}
-            RETURNING
-              "id",
-              "productId",
-              ("stock" + ${item.quantity}) AS "oldStock",
-              "stock" AS "newStock"
-          `,
-        );
-
-        if (rows.length !== 1) {
-          shortfalls.push(
-            toShortfall(
-              await this.readLiveStock(tx, item.productId, item.variantId),
-            ),
-          );
-          continue;
-        }
-
-        stockHistoryRows.push({
-          productId: item.productId,
-          variantId: item.variantId,
-          adjustment: -item.quantity,
-          oldStockQuantity: rows[0].oldStock,
-          newStockQuantity: rows[0].newStock,
-          description: 'Stock deducted during checkout',
-        });
-      } else {
-        const rows = await tx.$queryRaw<
-          Array<{
-            id: string;
-            oldStock: number;
-            newStock: number;
-          }>
-        >(
-          Prisma.sql`
-            UPDATE "products"
-            SET
-              "stock" = "stock" - ${item.quantity},
-              "updatedAt" = NOW()
-            WHERE
-              "id" = ${item.productId}
-              AND "isActive" = true
-              AND "isDeleted" = false
-              AND "stock" >= ${item.quantity}
-            RETURNING
-              "id",
-              ("stock" + ${item.quantity}) AS "oldStock",
-              "stock" AS "newStock"
-          `,
-        );
-
-        if (rows.length !== 1) {
-          shortfalls.push(
-            toShortfall(await this.readLiveStock(tx, item.productId, null)),
-          );
-          continue;
-        }
-
-        stockHistoryRows.push({
-          productId: item.productId,
-          adjustment: -item.quantity,
-          oldStockQuantity: rows[0].oldStock,
-          newStockQuantity: rows[0].newStock,
-          description: 'Stock deducted during checkout',
-        });
-      }
-    }
-
-    if (shortfalls.length > 0) {
-      this.logger.warn(
-        {
-          event: 'checkout.insufficient_stock',
-          userId,
-          cartId: cart.id,
-          items: shortfalls.map((s) => ({
-            productId: s.productId,
-            variantId: s.variantId,
-            requested: s.requested,
-            available: s.available,
-          })),
-        },
-        'Checkout rejected: insufficient stock',
-      );
-
-      // Rolls back every stock decrement already applied in this tx.
-      throw new InsufficientStockException(shortfalls);
-    }
-
-    if (stockHistoryRows.length) {
-      await tx.stockHistory.createMany({
-        data: stockHistoryRows,
-      });
-    }
-  }
-
   /** Writes the order, its lines, history, payment row, voucher usage and idempotency record, and consumes the cart. */
   private async createOrder(
     ctx: TransactionContext,
@@ -1038,133 +818,9 @@ export class OrderCheckoutService {
     return fullOrder;
   }
 
-  // ---------------------------------------------------------------------------
-  // SHIPPING ADDRESS
-  // ---------------------------------------------------------------------------
-
-  private async resolveShippingAddress(
-    tx: TransactionClient,
-    userId: string,
-    dto: CheckoutDto,
-    addressId?: string,
-  ): Promise<{
-    formattedAddress: string;
-    addressId: string;
-  }> {
-    if (addressId) {
-      const savedAddress = await tx.shippingAddress.findFirst({
-        where: {
-          id: addressId,
-          userId,
-        },
-        select: {
-          id: true,
-          fullName: true,
-          phone: true,
-          street: true,
-          city: true,
-          state: true,
-          country: true,
-        },
-      });
-
-      if (!savedAddress) {
-        throw new NotFoundException('Shipping address not found.');
-      }
-
-      return {
-        addressId: savedAddress.id,
-        formattedAddress: this.formatShippingAddress(savedAddress),
-      };
-    }
-
-    if (!dto.shippingAddress) {
-      throw new BadRequestException('Shipping address is required.');
-    }
-
-    /**
-     * Creating the address inside the checkout transaction means an
-     * unsuccessful checkout cannot leave an orphan address.
-     */
-    const created = await tx.shippingAddress.create({
-      data: {
-        userId,
-        fullName: dto.shippingAddress.fullName,
-        phone: dto.shippingAddress.phone,
-        street: dto.shippingAddress.street,
-        city: dto.shippingAddress.city,
-        state: dto.shippingAddress.state,
-        country: dto.shippingAddress.country ?? 'Nigeria',
-        isDefault: false,
-      },
-      select: {
-        id: true,
-        fullName: true,
-        phone: true,
-        street: true,
-        city: true,
-        state: true,
-        country: true,
-      },
-    });
-
-    return {
-      addressId: created.id,
-      formattedAddress: this.formatShippingAddress(created),
-    };
-  }
-
-  private formatShippingAddress(address: {
-    fullName: string;
-    phone: string;
-    street: string;
-    city: string;
-    state: string;
-    country: string;
-  }): string {
-    const parts = [
-      address.fullName,
-      address.street,
-      address.city,
-      address.state,
-      address.country,
-    ].filter(Boolean);
-
-    return `${parts.join(', ')} (Tel: ${address.phone})`;
-  }
-
   private generateUniqueOrderNumber(): string {
     const datePart = new Date().toISOString().slice(0, 10).replace(/-/g, '');
 
     return `ORD-${datePart}-${this.generateOrderId()}`;
-  }
-
-  /**
-   * Reads currently sellable stock for a line without taking a row lock.
-   *
-   * Used only to build an accurate INSUFFICIENT_STOCK response after the
-   * authoritative conditional UPDATE has already failed. Inactive/deleted
-   * inventory is reported as 0 because it cannot be purchased.
-   */
-  private async readLiveStock(
-    tx: TransactionClient,
-    productId: string,
-    variantId: string | null,
-  ): Promise<number> {
-    const row = variantId
-      ? await tx.productVariant.findUnique({
-          where: { id: variantId },
-          select: { stock: true, isActive: true, isDeleted: true },
-        })
-      : await tx.product.findUnique({
-          where: { id: productId },
-          select: { stock: true, isActive: true, isDeleted: true },
-        });
-
-    if (!row || !row.isActive || row.isDeleted) {
-      return 0;
-    }
-
-    return Math.max(0, row.stock);
   }
 }
