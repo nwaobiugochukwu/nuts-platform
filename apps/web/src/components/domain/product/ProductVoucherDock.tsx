@@ -1,5 +1,6 @@
 "use client";
 
+import { Skeleton } from "@/components/ui/skeleton";
 import { useState } from "react";
 import { CollapsibleSection } from "@/components/ui/CollapsibleSection";
 import { Check, Copy, Sparkles, Tag, Ticket } from "lucide-react";
@@ -36,7 +37,11 @@ export function ProductVoucherDock({ productId, initialDeal }: ProductVoucherDoc
 
   const bestVoucherCode = dealData?.bestDiscount?.code;
 
-  if (isLoading || vouchers.length === 0) {
+  // The collapsed panel's height is reserved while the offers load, so the page below does not jump.
+  if (isLoading) {
+    return <Skeleton className="mt-6 h-[3.75rem] w-full rounded-2xl" />;
+  }
+  if (vouchers.length === 0) {
     return null;
   }
 

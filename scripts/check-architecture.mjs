@@ -62,7 +62,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-  checkAlias, checkClassName, checkConsumerLocation, checkFileName, checkModuleEntry, checkSpecLocation,
+  checkAlias, checkClassName, checkConsumerLocation, checkFileName, checkLoadingScreens, checkModuleEntry, checkSpecLocation,
 } from "./architecture-layout-rules.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -191,6 +191,12 @@ for (const file of walk(API_SRC)) {
 
 // ── WEB ───────────────────────────────────────────────────────────────────────
 const WEB_SRC = path.join(root, "apps/web/src");
+{
+  const appFiles = walk(path.join(WEB_SRC, "app")).map((f) => path.relative(path.join(WEB_SRC, "app"), f).split(path.sep).join("/"));
+  for (const problem of checkLoadingScreens(appFiles.filter((f) => f.endsWith("/page.tsx")), appFiles.filter((f) => f.endsWith("/loading.tsx")))) {
+    violations.push(`[web:7] ${problem}`);
+  }
+}
 const SHARED_UI = ["components/ui/", "components/form/", "components/data/", "components/feedback/", "components/modal/", "components/navigation/", "components/theme/"];
 const NON_UI = ["lib/", "api/", "zustand/", "hooks/"];
 for (const file of walk(WEB_SRC)) {

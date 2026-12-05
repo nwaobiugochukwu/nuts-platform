@@ -1,5 +1,6 @@
 "use client";
 
+import { TrendingSkeleton } from "@/components/feedback/TrendingSkeleton";
 import type { ProductCardDto } from "@/api/dto/product";
 import { RecommendationProductCard } from "@/components/domain/product/RecommendationProductCard";
 import { useBatchProductDeals } from "@/hooks/use-product-deals";
@@ -61,7 +62,14 @@ export function GoodPlaceToStartSection({
   };
 
   if (diverseProducts.length === 0) {
-    if (!isError || isLoading) return null;
+    if (isLoading) {
+      return (
+        <section className="mx-auto w-full max-w-7xl px-4 sm:px-6 lg:px-8" aria-busy="true">
+          <TrendingSkeleton />
+        </section>
+      );
+    }
+    if (!isError) return null;
     return (
       <section className="mx-auto w-full max-w-7xl px-4 sm:px-6 lg:px-8" aria-labelledby="good-place-to-start-heading" role="status">
         <div className="rounded-2xl border border-border bg-card/60 px-5 py-6">

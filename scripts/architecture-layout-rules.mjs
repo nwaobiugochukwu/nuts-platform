@@ -110,3 +110,16 @@ export function checkSpecLocation(relFromSrc) {
 export function checkAlias(spec) {
   return /^@(common|infra|infrastructure|modules)\//.test(spec) ? [`import "${spec}" uses a removed alias; use @api/*`] : [];
 }
+
+/**
+ * Every storefront page needs a loading screen next to it (or in a parent folder of the same group), so a
+ * slow route never shows a blank page. `pagePaths` and `loadingPaths` are paths relative to src/app.
+ */
+export function checkLoadingScreens(pagePaths, loadingPaths) {
+  const loading = new Set(loadingPaths.map((p) => p.replace(/\/loading\.tsx$/, "")));
+  return pagePaths
+    .filter((p) => p.startsWith("(storefront)/") && p.endsWith("/page.tsx"))
+    .map((p) => p.replace(/\/page\.tsx$/, ""))
+    .filter((dir) => !loading.has(dir))
+    .map((dir) => `route src/app/${dir} has no loading.tsx (use PageSkeleton from components/feedback)`);
+}

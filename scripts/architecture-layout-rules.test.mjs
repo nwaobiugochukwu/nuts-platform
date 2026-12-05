@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  checkFileName, checkClassName, checkModuleEntry, checkConsumerLocation, checkSpecLocation, checkAlias, expectedClassName, parseFileName, pascal,
+  checkFileName, checkClassName, checkModuleEntry, checkConsumerLocation, checkSpecLocation, checkAlias, checkLoadingScreens, expectedClassName, parseFileName, pascal,
 } from "./architecture-layout-rules.mjs";
 
 test("accepts <kebab-name>.<allowed-kind>.ts and rejects the rest", () => {
@@ -77,4 +77,11 @@ test("a module's specs live in its tests folder", () => {
   assert.match(checkSpecLocation("infrastructure/database/fake-transaction-runner-spec.ts")[0], /tests\/ folder/);
   assert.match(checkSpecLocation("bootstrap/module-graph.spec.ts")[0], /tests\/ folder/);
   assert.deepEqual(checkSpecLocation("modules/payments/tests/payment-flow.e2e-spec.ts"), []);
+});
+
+test("a storefront page without a loading screen is reported; other groups are not checked", () => {
+  const pages = ["(storefront)/cart/page.tsx", "(storefront)/wallet/page.tsx", "(admin)/admin/user/page.tsx"];
+  const problems = checkLoadingScreens(pages, ["(storefront)/cart/loading.tsx"]);
+  assert.equal(problems.length, 1);
+  assert.match(problems[0], /\(storefront\)\/wallet has no loading\.tsx/);
 });
