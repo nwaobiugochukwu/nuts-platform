@@ -32,72 +32,26 @@ export function CheckoutAddressStep({
         </h2>
       </div>
 
-      {/* Address Choice: Default vs New Address */}
+      {/* One list of choices: the saved address (shown in full) or somewhere else. */}
       {hasDefaultAddress && defaultAddress && (
-        <div className="mb-4 sm:mb-6 space-y-3">
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 sm:gap-3">
-            <button
-              type="button"
-              onClick={() => setAddressMode("default")}
-              className={`rounded-xl sm:rounded-2xl border p-3 sm:p-4 text-left transition-all cursor-pointer ${
-                effectiveAddressMode === "default"
-                  ? "border-primary bg-primary/5 shadow-xs ring-1 ring-primary"
-                  : "border-border hover:border-primary/50 bg-card"
-              }`}
-            >
-              <div className="flex items-center justify-between">
-                <span className="text-xs sm:text-sm font-semibold text-foreground truncate">
-                  Default Address
-                </span>
-                {effectiveAddressMode === "default" && (
-                  <span className="flex h-4 w-4 sm:h-4.5 sm:w-4.5 shrink-0 items-center justify-center rounded-full bg-primary text-[10px] font-bold text-primary-foreground">
-                    ✓
-                  </span>
-                )}
-              </div>
-              <p className="mt-1 line-clamp-1 text-[11px] sm:text-xs text-muted-foreground">
-                {defaultAddress.street}, {defaultAddress.city}
-              </p>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setAddressMode("new")}
-              className={`rounded-xl sm:rounded-2xl border p-3 sm:p-4 text-left transition-all cursor-pointer ${
-                effectiveAddressMode === "new"
-                  ? "border-primary bg-primary/5 shadow-xs ring-1 ring-primary"
-                  : "border-border hover:border-primary/50 bg-card"
-              }`}
-            >
-              <div className="flex items-center justify-between">
-                <span className="text-xs sm:text-sm font-semibold text-foreground truncate">
-                  New Address
-                </span>
-                {effectiveAddressMode === "new" && (
-                  <span className="flex h-4 w-4 sm:h-4.5 sm:w-4.5 shrink-0 items-center justify-center rounded-full bg-primary text-[10px] font-bold text-primary-foreground">
-                    ✓
-                  </span>
-                )}
-              </div>
-              <p className="mt-1 line-clamp-1 text-[11px] sm:text-xs text-muted-foreground">
-                Different location
-              </p>
-            </button>
-          </div>
-
-          {/* Summary of default address when selected */}
-          {effectiveAddressMode === "default" && (
-            <div className="space-y-1 rounded-xl sm:rounded-2xl border border-border bg-secondary/40 p-3 sm:p-4 text-xs sm:text-sm">
-              <div className="flex items-center justify-between">
-                <p className="font-semibold text-foreground">{defaultAddress.fullName}</p>
-                <span className="text-muted-foreground text-xs">{defaultAddress.phone}</span>
-              </div>
-              <p className="text-muted-foreground leading-relaxed pt-0.5">
-                {defaultAddress.street}, {defaultAddress.city}, {defaultAddress.state},{" "}
-                {defaultAddress.country || "Nigeria"}
-              </p>
-            </div>
-          )}
+        <div role="radiogroup" aria-label="Delivery address" className="mb-4 sm:mb-6 space-y-2.5">
+          <AddressOption
+            selected={effectiveAddressMode === "default"}
+            onSelect={() => setAddressMode("default")}
+            title={defaultAddress.fullName || "Saved address"}
+            badge="Default"
+            aside={defaultAddress.phone}
+          >
+            {defaultAddress.street}, {defaultAddress.city}, {defaultAddress.state},{" "}
+            {defaultAddress.country || "Nigeria"}
+          </AddressOption>
+          <AddressOption
+            selected={effectiveAddressMode === "new"}
+            onSelect={() => setAddressMode("new")}
+            title="Deliver somewhere else"
+          >
+            Enter a different address for this order.
+          </AddressOption>
         </div>
       )}
 
@@ -177,5 +131,56 @@ export function CheckoutAddressStep({
         </div>
       )}
     </div>
+  );
+}
+
+function AddressOption({
+  selected,
+  onSelect,
+  title,
+  badge,
+  aside,
+  children,
+}: {
+  selected: boolean;
+  onSelect: () => void;
+  title: string;
+  badge?: string;
+  aside?: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      role="radio"
+      aria-checked={selected}
+      onClick={onSelect}
+      className={`flex w-full items-start gap-3 rounded-xl border p-3 text-left transition-colors sm:p-4 ${
+        selected ? "border-primary bg-primary/5 ring-1 ring-primary" : "border-border bg-card hover:border-primary/50"
+      }`}
+    >
+      <span
+        aria-hidden="true"
+        className={`mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full border ${
+          selected ? "border-primary" : "border-muted-foreground/50"
+        }`}
+      >
+        {selected && <span className="h-2 w-2 rounded-full bg-primary" />}
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className="flex items-center justify-between gap-2">
+          <span className="flex min-w-0 items-center gap-2">
+            <span className="truncate text-sm font-semibold text-foreground">{title}</span>
+            {badge && (
+              <span className="shrink-0 rounded-full bg-secondary px-2 py-0.5 text-[10px] font-medium text-muted-foreground">
+                {badge}
+              </span>
+            )}
+          </span>
+          {aside && <span className="shrink-0 text-xs text-muted-foreground">{aside}</span>}
+        </span>
+        <span className="mt-1 block text-xs leading-relaxed text-muted-foreground">{children}</span>
+      </span>
+    </button>
   );
 }
