@@ -163,18 +163,6 @@ export class RecommendationsController {
     return this.recommendations.discoverStores(userId, sessionId, visitorId);
   }
 
-  @Get('discover')
-  @Public()
-  // The same for every shopper, so browsers may reuse it briefly.
-  @Header('Cache-Control', 'public, max-age=30, stale-while-revalidate=120')
-  @Message('Recommended discovery products retrieved successfully')
-  @ApiOperation({
-    summary: 'Get recommended discovery products for the marketplace',
-  })
-  discover() {
-    return this.recommendations.discover();
-  }
-
   @Get(':productId/related')
   @Public()
   // The same for every shopper, so browsers may reuse it briefly.

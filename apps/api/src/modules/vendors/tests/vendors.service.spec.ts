@@ -496,4 +496,40 @@ describe('VendorsService', () => {
       expect(keys[2]).toBe('vendor:store:nuts-store:products:v3');
     });
   });
+
+  describe('findFeaturedPublicVendors()', () => {
+    it('is cached under a key the store-list invalidation already clears, one entry per limit', async () => {
+      mockPrisma.vendor.findMany.mockResolvedValue([]);
+
+      await service.findFeaturedPublicVendors(8);
+      await service.findFeaturedPublicVendors(100);
+      await service.findFeaturedPublicVendors(0);
+
+      const keys = mockCache.wrapStale.mock.calls.map(
+        (call: unknown[]) => call[0] as string,
+      );
+      // `vendors:public:*` is what cache-invalidation-keys.util.ts clears when a store changes.
+      expect(keys).toEqual([
+        'vendors:public:featured:8',
+        'vendors:public:featured:12',
+        'vendors:public:featured:8',
+      ]);
+    });
+
+    it('does not ask the database again while the cached answer is fresh', async () => {
+      mockPrisma.vendor.findMany.mockResolvedValue([]);
+      const store = new Map<string, unknown>();
+      mockCache.wrapStale.mockImplementation(
+        async (key: string, _ttl: number, fn: () => Promise<unknown>) => {
+          if (!store.has(key)) store.set(key, await fn());
+          return store.get(key);
+        },
+      );
+
+      await service.findFeaturedPublicVendors(8);
+      await service.findFeaturedPublicVendors(8);
+
+      expect(mockPrisma.vendor.findMany).toHaveBeenCalledTimes(1);
+    });
+  });
 });

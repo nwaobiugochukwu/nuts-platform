@@ -42,17 +42,30 @@ describe('PublicPromotionsService product deals', () => {
   let service: PublicPromotionsService;
 
   const setup = (price: string, codes: Code[], over: Code = {}) => {
-    prisma.product.findUnique.mockResolvedValue(product(price, over));
-    prisma.product.findMany.mockResolvedValue([product(price, over)]);
-    prisma.discountCode.findMany.mockResolvedValue(codes);
+    // The database already leaves out inactive and deleted products.
+    prisma.product.findMany.mockResolvedValue(
+      over.isActive === false || over.isDeleted === true
+        ? []
+        : [product(price, over)],
+    );
+    // The offers query has no id filter; the "used up by this customer" lookup filters by ids and
+    // finds nothing here, because no code has a per-customer limit.
+    prisma.discountCode.findMany.mockImplementation((args: any) =>
+      Promise.resolve(args?.where?.id ? [] : codes),
+    );
   };
-  const single = () => service.getPublicProductDeals('p-1');
-  const batch = async () =>
-    (await service.getBatchProductDeals({ productIds: ['p-1'] }))['p-1'];
+  // The product page asks for one id with every offer; the cards ask for ids without them.
+  const single = async () =>
+    (
+      await service.getProductDeals(['p-1'], undefined, {
+        includeVouchers: true,
+      })
+    )['p-1'];
+  const batch = async () => (await service.getProductDeals(['p-1']))['p-1'];
 
   beforeEach(() => {
     prisma = {
-      product: { findUnique: jest.fn(), findMany: jest.fn() },
+      product: { findMany: jest.fn() },
       discountCode: { findMany: jest.fn() },
       discountCodeUserUsage: { findMany: jest.fn().mockResolvedValue([]) },
     };
@@ -155,7 +168,7 @@ describe('PublicPromotionsService product deals', () => {
         code({ id: 'ok-big', value: '20' }),
       ]);
 
-      const ids = (await single()).allVouchers.map((v) => v.id);
+      const ids = ((await single()).allVouchers ?? []).map((v) => v.id);
       expect(ids).toEqual(['ok-big', 'ok-small', 'locked']);
     });
   });
@@ -216,6 +229,138 @@ describe('PublicPromotionsService product deals', () => {
       expect(card.unlockableDiscount?.id ?? null).toBe(
         page.unlockableDiscount?.id ?? null,
       );
+    });
+  });
+
+  describe('one route for one product or many', () => {
+    it('leaves the offer list out unless it is asked for', async () => {
+      setup('3000', [code()]);
+
+      const cards = await service.getProductDeals(['p-1']);
+      const page = await service.getProductDeals(['p-1'], undefined, {
+        includeVouchers: true,
+      });
+
+      expect('allVouchers' in cards['p-1']).toBe(false);
+      expect(page['p-1'].allVouchers).toHaveLength(1);
+    });
+
+    it('prices a whole shelf with one product query and one offer query', async () => {
+      prisma.product.findMany.mockResolvedValue([
+        product('1000', { id: 'p-1' }),
+        product('2000', { id: 'p-2' }),
+        product('3000', { id: 'p-3' }),
+      ]);
+      prisma.discountCode.findMany.mockResolvedValue([code({ value: '10' })]);
+
+      const deals = await service.getProductDeals(['p-1', 'p-2', 'p-3']);
+
+      expect(Object.keys(deals)).toEqual(['p-1', 'p-2', 'p-3']);
+      expect(deals['p-2'].bestDiscount).toMatchObject({ dealPrice: 1800 });
+      expect(prisma.product.findMany).toHaveBeenCalledTimes(1);
+      expect(prisma.discountCode.findMany).toHaveBeenCalledTimes(1);
+    });
+
+    it('answers for a product that does not exist or is not sold with no offers', async () => {
+      prisma.product.findMany.mockResolvedValue([]);
+
+      const deals = await service.getProductDeals(['gone'], undefined, {
+        includeVouchers: true,
+      });
+
+      expect(deals.gone).toEqual({
+        productId: 'gone',
+        bestDiscount: null,
+        unlockableDiscount: null,
+        allVouchers: [],
+      });
+    });
+
+    it('asks about each product once however often the id is repeated', async () => {
+      setup('3000', [code()]);
+
+      const deals = await service.getProductDeals(['p-1', 'p-1', 'p-1']);
+
+      expect(Object.keys(deals)).toEqual(['p-1']);
+    });
+  });
+
+  describe('the cache is shared by every caller and every customer', () => {
+    const withCache = () => {
+      const store = new Map<string, unknown>();
+      const cache = {
+        get: jest.fn((key: string) => Promise.resolve(store.get(key))),
+        set: jest.fn((key: string, value: unknown) => {
+          store.set(key, value);
+          return Promise.resolve();
+        }),
+      };
+      service = new PublicPromotionsService(
+        prisma,
+        firstOrder as never,
+        cache as never,
+      );
+      return cache;
+    };
+
+    it('a second ask, from the page or a card, costs no database query', async () => {
+      setup('3000', [code()]);
+      withCache();
+
+      await service.getProductDeals(['p-1']);
+      prisma.product.findMany.mockClear();
+      prisma.discountCode.findMany.mockClear();
+      await service.getProductDeals(['p-1'], undefined, {
+        includeVouchers: true,
+      });
+
+      expect(prisma.product.findMany).not.toHaveBeenCalled();
+      expect(prisma.discountCode.findMany).not.toHaveBeenCalled();
+    });
+
+    it('a first-order offer cached for a new customer is still hidden from a returning one', async () => {
+      setup('3000', [code({ firstOrderOnly: true })]);
+      withCache();
+
+      firstOrder.hasPriorOrders.mockResolvedValue(false);
+      const newcomer = await service.getProductDeals(['p-1'], 'u-new');
+      firstOrder.hasPriorOrders.mockResolvedValue(true);
+      const returning = await service.getProductDeals(['p-1'], 'u-old');
+
+      expect(newcomer['p-1'].bestDiscount).not.toBeNull();
+      expect(returning['p-1'].bestDiscount).toBeNull();
+    });
+
+    it('an offer a customer has used up is flagged for them and never counts as the best deal', async () => {
+      setup('10000', [
+        code({ id: 'used', code: 'USED', value: '30', perUserUsageLimit: 1 }),
+        code({ id: 'fresh', code: 'FRESH', value: '10' }),
+      ]);
+      prisma.discountCode.findMany.mockImplementation((args: any) =>
+        Promise.resolve(
+          args?.where?.id
+            ? [{ id: 'used', perUserUsageLimit: 1 }]
+            : [
+                code({ id: 'used', code: 'USED', value: '30' }),
+                code({ id: 'fresh', code: 'FRESH', value: '10' }),
+              ],
+        ),
+      );
+      prisma.discountCodeUserUsage.findMany.mockResolvedValue([
+        { discountCodeId: 'used', usageCount: 1 },
+      ]);
+
+      const deals = await service.getProductDeals(['p-1'], 'u-1', {
+        includeVouchers: true,
+      });
+
+      expect(deals['p-1'].bestDiscount?.id).toBe('fresh');
+      expect(
+        deals['p-1'].allVouchers?.map((v) => [v.id, !!v.usedByYou]),
+      ).toEqual([
+        ['fresh', false],
+        ['used', true],
+      ]);
     });
   });
 });

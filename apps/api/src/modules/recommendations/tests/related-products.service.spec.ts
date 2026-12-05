@@ -100,6 +100,24 @@ describe('RelatedProductsService', () => {
     expect(ids[0]).toBe('far');
   });
 
+  it('never recommends a co-purchased product that is no longer available', async () => {
+    // The purchase lookup does not check availability (it is cheaper that way); the query that loads
+    // the candidates does, and a product it leaves out cannot reach the shelf.
+    prisma.orderItem.groupBy.mockResolvedValue([
+      { productId: 'far', _sum: { quantity: 40 }, _count: { _all: 25 } },
+      { productId: 'sold-out', _sum: { quantity: 90 }, _count: { _all: 60 } },
+    ]);
+    prisma.product.findMany
+      .mockResolvedValueOnce([row('a')])
+      .mockResolvedValueOnce([row('far', 'c9', 'v9')]); // 'sold-out' is left out by the database
+
+    await service.related('p1');
+
+    const ids = products.findPublicCardsByIds.mock.calls[0][0] as string[];
+    expect(ids).toContain('far');
+    expect(ids).not.toContain('sold-out');
+  });
+
   it('does not fetch a co-purchased product twice when it is already a candidate', async () => {
     prisma.orderItem.groupBy.mockResolvedValue([
       { productId: 'a', _sum: { quantity: 3 }, _count: { _all: 2 } },

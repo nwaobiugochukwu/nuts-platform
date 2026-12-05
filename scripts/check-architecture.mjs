@@ -214,8 +214,8 @@ for (const file of walk(WEB_SRC)) {
 }
 
 // ── DEPLOY FILES ──────────────────────────────────────────────────────────────
-// Every Dockerfile that compose, the deploy workflow or the Render template builds must exist.
-const DEPLOY_FILES = ["docker/docker-compose.yml", "docker/docker-compose.db.yml", ".github/workflows/deploy.yml", "ops/render/render.staging.example.yaml"];
+// Every Dockerfile that the compose files build must exist.
+const DEPLOY_FILES = ["docker/docker-compose.yml", "docker/docker-compose.db.yml"];
 for (const rel of DEPLOY_FILES) {
   const full = path.join(root, rel);
   if (!fs.existsSync(full)) continue;

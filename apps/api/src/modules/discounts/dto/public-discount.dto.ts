@@ -1,6 +1,14 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { DiscountCodeScope, DiscountCodeType } from '@prisma/client';
-import { ArrayMaxSize, ArrayMinSize, IsArray, IsUUID } from 'class-validator';
+import { Transform } from 'class-transformer';
+import {
+  ArrayMaxSize,
+  ArrayMinSize,
+  IsArray,
+  IsIn,
+  IsOptional,
+  IsUUID,
+} from 'class-validator';
 
 export class PublicPlatformPromoDto {
   @ApiProperty({ description: 'Discount code ID', example: 'uuid' })
@@ -166,27 +174,53 @@ export class PublicProductDealDto {
       })
     | null;
 
-  @ApiProperty({
+  @ApiPropertyOptional({
     type: [ProductVoucherSummaryDto],
-    description: 'All applicable vouchers',
+    description:
+      'Every applicable offer, used-up ones last. Present only when the request asked for `include=vouchers`.',
   })
-  allVouchers!: ProductVoucherSummaryDto[];
+  allVouchers?: ProductVoucherSummaryDto[];
 }
 
+/** Accepts `a,b,c` and the repeated form `?productIds=a&productIds=b` alike. */
+const toIdList = ({ value }: { value: unknown }): unknown => {
+  const parts: unknown[] = Array.isArray(value)
+    ? (value as unknown[])
+    : [value];
+  return parts.flatMap((part) =>
+    typeof part === 'string'
+      ? part
+          .split(',')
+          .map((id) => id.trim())
+          .filter(Boolean)
+      : [part],
+  );
+};
+
 /**
- * The products a list or shelf wants the best deal for. One request for the whole screen. A single
- * product is fetched with `GET /public/discounts/:productId/available-product-deals-and-vouchers`,
- * which also returns every offer on it.
+ * The query of `GET /public/discounts/product-deals`: the products to price (a card list asks for
+ * up to a hundred, the product page for one) and whether to include every offer on each.
  */
-export class BatchProductDiscountsDto {
+export class ProductDealsQueryDto {
   @ApiProperty({
-    type: [String],
-    description: 'Product IDs to calculate the best deal for (1 to 100)',
-    example: ['1625d433-56d9-4443-80df-a4a6d7999b05'],
+    type: String,
+    description: 'Comma-separated product IDs (1 to 100)',
+    example:
+      '1625d433-56d9-4443-80df-a4a6d7999b05,2f6a2b5e-0c6b-4d3b-9d0e-3a1d6c5b7e11',
   })
+  @Transform(toIdList)
   @IsArray()
   @ArrayMinSize(1)
   @ArrayMaxSize(100)
   @IsUUID('4', { each: true })
   productIds!: string[];
+
+  @ApiPropertyOptional({
+    enum: ['vouchers'],
+    description:
+      'Add `vouchers` to also return every offer on each product (the product page). Without it each product carries only its best and nearest-to-unlock offer (cards and shelves).',
+  })
+  @IsOptional()
+  @IsIn(['vouchers'])
+  include?: 'vouchers';
 }

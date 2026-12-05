@@ -97,3 +97,21 @@ export function parseDateRange(
 
   return { start, end };
 }
+
+/**
+ * The part of a cache key that names a date range.
+ *
+ * A range that was not given explicitly ("the last 30 days") ends at the current millisecond, so a
+ * key built from the exact bounds is different on every request and the cache is never hit. This
+ * rounds each bound down to a whole minute, so everyone asking for the same range within the same
+ * minute shares one entry. Ranges given with explicit dates keep their own keys.
+ */
+export function rangeCacheKey(
+  start: Date,
+  end: Date,
+  bucketMs = 60_000,
+): string {
+  const bucket = (date: Date) =>
+    new Date(Math.floor(date.getTime() / bucketMs) * bucketMs).toISOString();
+  return `${bucket(start)}:${bucket(end)}`;
+}

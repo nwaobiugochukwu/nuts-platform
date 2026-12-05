@@ -5,6 +5,7 @@ import { PrismaService } from '@api/infrastructure/database/prisma.service';
 import {
   fillAnalyticsDateGaps,
   parseDateRange,
+  rangeCacheKey,
 } from '@api/common/utils/date-range.util';
 import { isLowStock } from '@api/modules/products/utils/low-stock.util';
 import { ShopperEngagementService } from './shopper-engagement.service';
@@ -304,8 +305,8 @@ export class VendorAnalyticsService {
     };
 
     if (this.cache) {
-      const cacheKey = `vendor:analytics:${vendorId}:${query.range ?? 'custom'}:${start.toISOString()}:${end.toISOString()}:${top}`;
-      return this.cache.wrapWithLock(cacheKey, 20, compute);
+      const cacheKey = `vendor:analytics:${vendorId}:${query.range ?? 'custom'}:${rangeCacheKey(start, end)}:${top}`;
+      return this.cache.wrapWithLock(cacheKey, 60, compute);
     }
 
     return compute();
@@ -328,8 +329,8 @@ export class VendorAnalyticsService {
 
     if (!this.cache) return loadProducts();
 
-    const cacheKey = `vendor:analytics:products:v1:${vendorId}:${start.toISOString()}:${end.toISOString()}:${page}:${limit}`;
-    return this.cache.wrapWithLock(cacheKey, 20, loadProducts);
+    const cacheKey = `vendor:analytics:products:v1:${vendorId}:${rangeCacheKey(start, end)}:${page}:${limit}`;
+    return this.cache.wrapWithLock(cacheKey, 60, loadProducts);
   }
 
   private async getTopProducts(vendorId: string, limit: number) {

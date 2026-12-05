@@ -7,7 +7,6 @@ import { CacheService } from '@api/infrastructure/cache/cache.service';
 import { isProductEligible } from '../utils/discount-eligibility.util';
 
 import {
-  BatchProductDiscountsDto,
   ProductVoucherSummaryDto,
   PublicPlatformPromoDto,
   PublicProductDealDto,
@@ -157,234 +156,79 @@ export class PublicPromotionsService {
       .sort((a, b) => Number(a.usedByYou) - Number(b.usedByYou));
   }
 
-  async getPublicProductDeals(
-    productId: string,
+  /**
+   * The deals on one or many products: the best offer right now, the offer nearest to unlocking,
+   * and (when asked) every offer on the product. One method serves the product page (one id, all
+   * offers) and the cards on every list and shelf (up to a hundred ids, best offer only), so the
+   * price on a card is always the price on the page.
+   *
+   * Each product's offers are cached once for everybody (`discounts:deal:v6:<id>`); what is
+   * personal to the viewer (a first-order offer after their first order, an offer they have used
+   * up) is applied afterwards, so one cache entry serves every customer and every caller.
+   */
+  async getProductDeals(
+    productIds: string[],
     userId?: string,
-  ): Promise<PublicProductDealDto> {
-    type CachedPublicProductDeal = PublicProductDealDto & {
-      productPrice: number;
-    };
-    const fetcher = async (): Promise<CachedPublicProductDeal> => {
-      const product = await this.prisma.product.findUnique({
-        where: { id: productId },
-        select: {
-          id: true,
-          vendorId: true,
-          categoryId: true,
-          category: { select: { parentId: true } },
-          price: true,
-          isActive: true,
-          isDeleted: true,
-        },
-      });
+    options: { includeVouchers?: boolean } = {},
+  ): Promise<Record<string, PublicProductDealDto>> {
+    const ids = [...new Set(productIds)];
+    if (ids.length === 0) return {};
 
-      if (!product || !product.isActive || product.isDeleted) {
-        return {
-          productId,
-          bestDiscount: null,
-          unlockableDiscount: null,
-          allVouchers: [],
-          productPrice: 0,
-        };
-      }
-
-      const now = new Date();
-      const productPrice = Number(product.price);
-      const productCategoryIds = [
-        product.categoryId,
-        ...(product.category?.parentId ? [product.category.parentId] : []),
-      ];
-
-      const codes = await this.prisma.discountCode.findMany({
-        where: {
-          isActive: true,
-          deletedAt: null,
-          AND: [
-            { OR: [{ startsAt: null }, { startsAt: { lte: now } }] },
-            { OR: [{ expiresAt: null }, { expiresAt: { gt: now } }] },
-          ],
-          OR: [
-            { platformwide: true },
-            { vendorId: product.vendorId },
-            { applicableProductIds: { has: productId } },
-            { applicableCategoryIds: { hasSome: productCategoryIds } },
-          ],
-        },
-        orderBy: [{ value: 'desc' }],
-      });
-
-      // DB filter above is only a coarse pre-filter; the shared eligibility
-      // rules decide what is actually shown, exactly as checkout will.
-      const validCodes = codes.filter(
-        (c) =>
-          (c.usageLimit === null || c.usageCount < c.usageLimit) &&
-          isProductEligible(c, {
-            id: productId,
-            vendorId: product.vendorId,
-            categoryIds: productCategoryIds,
-          }),
-      );
-
-      const { allVouchers, bestDiscount, unlockableDiscount } =
-        buildProductDeals(validCodes, productPrice, isFirstOrderOnlyDiscount);
-
-      return {
-        productId,
-        bestDiscount,
-        unlockableDiscount,
-        allVouchers,
-        productPrice,
-      };
-    };
-
-    const cachedDeal = this.cacheService
-      ? await this.cacheService.wrap(
-          `discounts:product:v4:${productId}`,
-          180,
-          fetcher,
-        )
-      : await fetcher();
+    const offers = await this.loadProductOffers(ids);
 
     const hasPriorOrders = await this.firstOrder.hasPriorOrders(userId);
-    const exhausted = await this.findExhaustedCodeIds(
-      userId,
-      cachedDeal.allVouchers.map((voucher) => voucher.id),
-    );
-    if (hasPriorOrders || exhausted.size > 0) {
-      // Used-up vouchers stay in the list (flagged) so the product page can say "Used",
-      // but never count towards the best or unlockable deal.
-      const allVouchers = cachedDeal.allVouchers
+    const voucherIds = new Set<string>();
+    for (const offer of offers.values()) {
+      for (const voucher of offer.allVouchers) voucherIds.add(voucher.id);
+    }
+    const exhausted = await this.findExhaustedCodeIds(userId, [...voucherIds]);
+
+    const result: Record<string, PublicProductDealDto> = {};
+    for (const id of ids) {
+      const offer = offers.get(id) ?? { productPrice: 0, allVouchers: [] };
+      // Used-up vouchers stay in the list (flagged) so the product page can say "Used", but never
+      // count towards the best or unlockable deal.
+      const allVouchers = offer.allVouchers
         .filter((voucher) => !hasPriorOrders || !voucher.isFirstOrderOnly)
         .map((voucher) =>
           exhausted.has(voucher.id) ? { ...voucher, usedByYou: true } : voucher,
         )
         .sort((a, b) => Number(!!a.usedByYou) - Number(!!b.usedByYou));
-      const usedUp = (v: ProductVoucherSummaryDto) => !!v.usedByYou;
-      return {
-        productId,
-        allVouchers,
-        bestDiscount: pickBestDeal(
-          allVouchers,
-          cachedDeal.productPrice,
-          usedUp,
-        ),
+      const usedUp = (voucher: ProductVoucherSummaryDto) => !!voucher.usedByYou;
+      result[id] = {
+        productId: id,
+        bestDiscount: pickBestDeal(allVouchers, offer.productPrice, usedUp),
         unlockableDiscount: pickUnlockableDeal(allVouchers, usedUp),
+        ...(options.includeVouchers ? { allVouchers } : {}),
       };
-    }
-
-    return {
-      productId,
-      bestDiscount: cachedDeal.bestDiscount,
-      unlockableDiscount: cachedDeal.unlockableDiscount,
-      allVouchers: cachedDeal.allVouchers,
-    };
-  }
-
-  /** Card deals for a batch of products, minus offers this customer has used up. */
-  async getBatchProductDeals(
-    dto: BatchProductDiscountsDto,
-    userId?: string,
-  ): ReturnType<PublicPromotionsService['computeBatchProductDeals']> {
-    const result = await this.computeBatchProductDeals(dto, userId);
-    if (!userId) return result;
-
-    const ids = new Set<string>();
-    for (const entry of Object.values(result)) {
-      if (entry.bestDiscount) ids.add(entry.bestDiscount.id);
-      if (entry.unlockableDiscount) ids.add(entry.unlockableDiscount.id);
-    }
-    const exhausted = await this.findExhaustedCodeIds(userId, [...ids]);
-    if (exhausted.size === 0) return result;
-
-    for (const entry of Object.values(result)) {
-      if (entry.bestDiscount && exhausted.has(entry.bestDiscount.id)) {
-        entry.bestDiscount = null;
-      }
-      if (
-        entry.unlockableDiscount &&
-        exhausted.has(entry.unlockableDiscount.id)
-      ) {
-        entry.unlockableDiscount = null;
-      }
     }
     return result;
   }
 
-  private async computeBatchProductDeals(
-    dto: BatchProductDiscountsDto,
-    userId?: string,
-  ): Promise<
-    Record<
-      string,
-      {
-        bestDiscount: (ProductVoucherSummaryDto & { dealPrice: number }) | null;
-        unlockableDiscount?:
-          | (ProductVoucherSummaryDto & {
-              minOrderAmount: number;
-              minOrderShortfall: number;
-            })
-          | null;
-      }
-    >
-  > {
-    const productIds = [...new Set(dto.productIds)];
-    if (productIds.length === 0) return {};
-
-    const hasPriorOrders = await this.firstOrder.hasPriorOrders(userId);
-    const audienceKey = hasPriorOrders ? 'repeat' : 'first';
-
-    const result: Record<
-      string,
-      {
-        bestDiscount: (ProductVoucherSummaryDto & { dealPrice: number }) | null;
-        unlockableDiscount?:
-          | (ProductVoucherSummaryDto & {
-              minOrderAmount: number;
-              minOrderShortfall: number;
-            })
-          | null;
-      }
-    > = {};
-
-    const uncachedIds: string[] = [];
+  /** Every valid offer on each product, from the cache where possible and from one query otherwise. */
+  private async loadProductOffers(
+    ids: string[],
+  ): Promise<Map<string, CachedProductOffers>> {
+    const offers = new Map<string, CachedProductOffers>();
+    const missing: string[] = [];
 
     if (this.cacheService) {
       await Promise.all(
-        productIds.map(async (id) => {
-          const cached = await this.cacheService?.get<{
-            bestDiscount:
-              | (ProductVoucherSummaryDto & {
-                  dealPrice: number;
-                })
-              | null;
-            unlockableDiscount?:
-              | (ProductVoucherSummaryDto & {
-                  minOrderAmount: number;
-                  minOrderShortfall: number;
-                })
-              | null;
-          }>(`discounts:deal:v5:${id}:${audienceKey}`);
-          if (cached !== undefined) {
-            result[id] = cached;
-          } else {
-            uncachedIds.push(id);
-          }
+        ids.map(async (id) => {
+          const cached = await this.cacheService?.get<CachedProductOffers>(
+            `discounts:deal:v6:${id}`,
+          );
+          if (cached !== undefined && cached !== null) offers.set(id, cached);
+          else missing.push(id);
         }),
       );
     } else {
-      uncachedIds.push(...productIds);
+      missing.push(...ids);
     }
-
-    if (uncachedIds.length === 0) {
-      return result;
-    }
+    if (missing.length === 0) return offers;
 
     const products = await this.prisma.product.findMany({
-      where: {
-        id: { in: uncachedIds },
-        isActive: true,
-        isDeleted: false,
-      },
+      where: { id: { in: missing }, isActive: true, isDeleted: false },
       select: {
         id: true,
         vendorId: true,
@@ -393,14 +237,13 @@ export class PublicPromotionsService {
         price: true,
       },
     });
+    if (products.length === 0) return offers;
 
     const categoryIdsOf = (p: (typeof products)[number]) => [
       p.categoryId,
       ...(p.category?.parentId ? [p.category.parentId] : []),
     ];
-    const vendorIds = [...new Set(products.map((p) => p.vendorId))];
     const now = new Date();
-
     const codes = await this.prisma.discountCode.findMany({
       where: {
         isActive: true,
@@ -411,8 +254,8 @@ export class PublicPromotionsService {
         ],
         OR: [
           { platformwide: true },
-          { vendorId: { in: vendorIds } },
-          { applicableProductIds: { hasSome: uncachedIds } },
+          { vendorId: { in: [...new Set(products.map((p) => p.vendorId))] } },
+          { applicableProductIds: { hasSome: products.map((p) => p.id) } },
           {
             applicableCategoryIds: {
               hasSome: [...new Set(products.flatMap(categoryIdsOf))],
@@ -420,41 +263,44 @@ export class PublicPromotionsService {
           },
         ],
       },
-      // The same order the product page reads them in, so offers that tie are broken the same way.
       orderBy: [{ value: 'desc' }],
     });
-
-    const validCodes = codes.filter(
-      (c) =>
-        (c.usageLimit === null || c.usageCount < c.usageLimit) &&
-        (!hasPriorOrders || !isFirstOrderOnlyDiscount(c)),
+    // The database filter is only a coarse pre-filter; the shared eligibility rules decide what is
+    // shown, exactly as checkout will. First-order offers stay in: they are hidden per viewer.
+    const valid = codes.filter(
+      (c) => c.usageLimit === null || c.usageCount < c.usageLimit,
     );
 
-    for (const prod of products) {
-      const prodPrice = Number(prod.price);
-      const prodCategoryIds = categoryIdsOf(prod);
-      const matchingCodes = validCodes.filter((c) =>
+    for (const product of products) {
+      const price = Number(product.price);
+      const applicable = valid.filter((c) =>
         isProductEligible(c, {
-          id: prod.id,
-          vendorId: prod.vendorId,
-          categoryIds: prodCategoryIds,
+          id: product.id,
+          vendorId: product.vendorId,
+          categoryIds: categoryIdsOf(product),
         }),
       );
-
-      const { bestDiscount: best, unlockableDiscount: unlockable } =
-        buildProductDeals(matchingCodes, prodPrice, isFirstOrderOnlyDiscount);
-
-      const dealEntry = { bestDiscount: best, unlockableDiscount: unlockable };
-      result[prod.id] = dealEntry;
+      const { allVouchers } = buildProductDeals(
+        applicable,
+        price,
+        isFirstOrderOnlyDiscount,
+      );
+      const entry: CachedProductOffers = { productPrice: price, allVouchers };
+      offers.set(product.id, entry);
       if (this.cacheService) {
         void this.cacheService.set(
-          `discounts:deal:v5:${prod.id}:${audienceKey}`,
-          dealEntry,
+          `discounts:deal:v6:${product.id}`,
+          entry,
           180,
         );
       }
     }
-
-    return result;
+    return offers;
   }
+}
+
+/** What is cached for a product: its price and every valid offer on it, for any viewer. */
+interface CachedProductOffers {
+  productPrice: number;
+  allVouchers: ProductVoucherSummaryDto[];
 }

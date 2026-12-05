@@ -4,7 +4,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 
 export default function CategoryLoading() {
   return (
-    <CustomerLayout categories={[]}>
+    <CustomerLayout>
       <div className="mx-auto max-w-7xl px-4 py-10 sm:px-6 lg:px-8" aria-busy="true">
         <Skeleton className="mb-6 h-4 w-36 rounded-md" />
         <Skeleton className="mb-3 h-9 w-64 rounded-xl" />

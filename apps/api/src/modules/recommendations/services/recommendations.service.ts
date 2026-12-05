@@ -1,7 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { GoodPlaceToStartService } from './good-place-to-start.service';
 import { PersonalizedFeedService } from './personalized-feed.service';
-import { PopularProductsService } from './popular-products.service';
 import { RelatedProductsService } from './related-products.service';
 import { SearchDiscoveryService } from './search-discovery.service';
 import { StoreDiscoveryService } from './store-discovery.service';
@@ -14,17 +13,12 @@ import { StoreDiscoveryService } from './store-discovery.service';
 @Injectable()
 export class RecommendationsService {
   constructor(
-    private readonly popular: PopularProductsService,
     private readonly feed: PersonalizedFeedService,
     private readonly search: SearchDiscoveryService,
     private readonly stores: StoreDiscoveryService,
     private readonly relatedProducts: RelatedProductsService,
     private readonly goodPlaceToStartShelf: GoodPlaceToStartService,
   ) {}
-
-  discover() {
-    return this.popular.discover();
-  }
 
   forYou(...args: Parameters<PersonalizedFeedService['forYou']>) {
     return this.feed.forYou(...args);

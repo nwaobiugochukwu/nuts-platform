@@ -1,13 +1,4 @@
-﻿import {
-  Body,
-  Controller,
-  Get,
-  HttpCode,
-  HttpStatus,
-  Param,
-  Post,
-  Query,
-} from '@nestjs/common';
+﻿import { Controller, Get, Header, Param, Query } from '@nestjs/common';
 import {
   ApiBadRequestResponse,
   ApiExtraModels,
@@ -34,7 +25,6 @@ import { CursorPaginationMetaDto } from '@api/common/utils/cursor-pagination.uti
 import { ProductCardDto } from '../dto/product-card.dto';
 import { PublicProductResponseDto } from '../dto/public-product-response.dto';
 import { QueryProductDto } from '../dto/query-product.dto';
-import { QueryProductsBodyDto } from '../dto/query-products-body.dto';
 import { ProductCatalogService } from '../services/product-catalog.service';
 
 @ApiTags('PRODUCTS')
@@ -49,58 +39,6 @@ import { ProductCatalogService } from '../services/product-catalog.service';
 @Controller('products')
 export class ProductController {
   constructor(private readonly catalog: ProductCatalogService) {}
-
-  /**
-   * Cursor-based public product search.
-   *
-   * Accepts a structured filter body and is designed for the storefront's cursor-search flow.
-   */
-  @ModerateThrottle()
-  @Post('query')
-  @HttpCode(HttpStatus.OK)
-  @ApiOperation({
-    summary: 'List and search products with cursor pagination',
-    description:
-      'Returns active, non-deleted products. Pass meta.nextCursor from the previous response as cursor to retrieve the next page.',
-  })
-  @ApiOkResponse({
-    description: 'Cursor-paginated product list.',
-    schema: {
-      allOf: [
-        {
-          $ref: getSchemaPath(ApiResponseDto),
-        },
-        {
-          properties: {
-            data: {
-              type: 'array',
-              items: {
-                $ref: getSchemaPath(ProductCardDto),
-              },
-            },
-            meta: {
-              $ref: getSchemaPath(CursorPaginationMetaDto),
-            },
-          },
-        },
-      ],
-    },
-  })
-  @ApiBadRequestResponse({
-    description: 'Invalid product filters or cursor.',
-  })
-  async queryProducts(
-    @Body() body: QueryProductsBodyDto,
-    @AdminCacheBypass() bypassCache: boolean,
-  ): Promise<{
-    data: ProductCardDto[];
-    meta: CursorPaginationMetaDto;
-  }> {
-    return this.catalog.findAllPublicCursor({
-      ...body,
-      bypassCache,
-    });
-  }
 
   /**
    * Public product catalog and filter endpoint.
@@ -161,6 +99,8 @@ export class ProductController {
    */
   @ModerateThrottle()
   @Get('trending')
+  // The same for every shopper, so browsers may reuse it briefly.
+  @Header('Cache-Control', 'public, max-age=30, stale-while-revalidate=120')
   @ApiOperation({
     summary: 'List trending products by sales volume',
     description:
@@ -218,6 +158,8 @@ export class ProductController {
    */
   @ModerateThrottle()
   @Get(':slug')
+  // The same for every shopper, so browsers may reuse it briefly.
+  @Header('Cache-Control', 'public, max-age=10, stale-while-revalidate=30')
   @Message('Product retrieved successfully')
   @ApiOperation({
     summary: 'Get product by slug',

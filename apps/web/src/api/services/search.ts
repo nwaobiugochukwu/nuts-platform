@@ -22,12 +22,6 @@ export interface AdminSearchResult {
 }
 
 export const searchService = {
-  query(body: QuerySearchBodyDto) {
-    return publicApi.post<SearchProductsResponseDto>("/search/query", body);
-  },
-  get(params: QuerySearchBodyDto) {
-    return publicApi.get<SearchProductsResponseDto>("/search", { params });
-  },
   autocomplete(params: { query?: string; types?: SearchIndex[]; limit?: number }) {
     return publicApi.get<SearchProductsResponseDto>("/search/autocomplete", { params });
   },

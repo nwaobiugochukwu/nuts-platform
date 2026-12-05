@@ -1,21 +1,11 @@
-import {
-  Body,
-  Controller,
-  Get,
-  Header,
-  HttpCode,
-  HttpStatus,
-  Param,
-  ParseUUIDPipe,
-  Post,
-} from '@nestjs/common';
-import { ApiOperation, ApiParam, ApiTags } from '@nestjs/swagger';
+import { Controller, Get, Header, Query } from '@nestjs/common';
+import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Message } from '@api/common/decorators/message.decorator';
 import { GetUser } from '@api/common/decorators/get-user.decorator';
 import { OptionalAuth } from '@api/common/decorators/optional-auth.decorator';
 import { PublicPromotionsService } from '../services/public-promotions.service';
 import {
-  BatchProductDiscountsDto,
+  ProductDealsQueryDto,
   PublicPlatformPromoDto,
   PublicProductDealDto,
 } from '../dto/public-discount.dto';
@@ -38,7 +28,7 @@ export class PublicDiscountCodesController {
     return this.promotions.getPublicPlatformPromos(userId);
   }
 
-  @Get(':productId/available-product-deals-and-vouchers')
+  @Get('product-deals')
   @OptionalAuth()
   @Header(
     'Cache-Control',
@@ -48,32 +38,17 @@ export class PublicDiscountCodesController {
   )
   @ApiOperation({
     summary:
-      'Get available deals, vouchers and highest-saving discount for a product',
+      'The deals on one or many products: the best offer now and the one nearest to unlocking, plus every offer with include=vouchers',
+    description:
+      'One route for the product page (one id, include=vouchers) and for every list and shelf (up to 100 ids, best offer only). The result is keyed by product id.',
   })
-  @ApiParam({
-    name: 'productId',
-    description: 'Product UUID',
-  })
-  @Message('Available product deals and vouchers retrieved successfully')
+  @Message('Product deals retrieved successfully')
   getProductDeals(
-    @Param('productId', ParseUUIDPipe) productId: string,
+    @Query() query: ProductDealsQueryDto,
     @GetUser('id') userId?: string,
-  ): Promise<PublicProductDealDto> {
-    return this.promotions.getPublicProductDeals(productId, userId);
-  }
-
-  @Post('best-value-deal')
-  @OptionalAuth()
-  @HttpCode(HttpStatus.OK)
-  @ApiOperation({
-    summary:
-      'Fetch the best deal for each of up to 100 products in one request (lists and shelves). For one product with every offer on it, use the available-product-deals-and-vouchers endpoint.',
-  })
-  @Message('Best value product deals retrieved successfully')
-  getDeals(
-    @Body() dto: BatchProductDiscountsDto,
-    @GetUser('id') userId?: string,
-  ) {
-    return this.promotions.getBatchProductDeals(dto, userId);
+  ): Promise<Record<string, PublicProductDealDto>> {
+    return this.promotions.getProductDeals(query.productIds, userId, {
+      includeVouchers: query.include === 'vouchers',
+    });
   }
 }

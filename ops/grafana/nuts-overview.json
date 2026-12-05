@@ -320,7 +320,7 @@
     {
       "id": 7,
       "type": "timeseries",
-      "title": "Messages waiting, by queue",
+      "title": "Messages waiting (the 8 busiest queues)",
       "description": "A growing line means a consumer is slow or down.",
       "datasource": {
         "type": "prometheus",
@@ -338,7 +338,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "max by (queue) (nuts_rabbitmq_queue_messages)",
+          "expr": "topk(8, max by (queue) (nuts_rabbitmq_queue_messages))",
           "legendFormat": "{{queue}}",
           "refId": "A",
           "editorMode": "code",
@@ -375,8 +375,8 @@
     {
       "id": 8,
       "type": "timeseries",
-      "title": "Consumers, by queue",
-      "description": "A queue at 0 has nobody consuming it (is the events role running?).",
+      "title": "Consumers running, and queues that lost theirs",
+      "description": "One consumer per queue is normal here (see Processes, health and monitoring). A queue with no consumer, other than the dead-letter queue, means a program is down.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -393,9 +393,20 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "max by (queue) (nuts_rabbitmq_queue_consumers)",
-          "legendFormat": "{{queue}}",
+          "expr": "sum(max by (queue) (nuts_rabbitmq_queue_consumers))",
+          "legendFormat": "consumers running",
           "refId": "A",
+          "editorMode": "code",
+          "range": true
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "count(max by (queue) (nuts_rabbitmq_queue_consumers{queue!=\"q.nuts.dlq\"}) == 0) or vector(0)",
+          "legendFormat": "queues with no consumer (should be 0)",
+          "refId": "B",
           "editorMode": "code",
           "range": true
         }

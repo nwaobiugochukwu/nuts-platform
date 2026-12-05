@@ -14,15 +14,3 @@ export const serverGetCategories = cache(async function serverGetCategories(): P
   return Array.isArray(data) ? data : [];
 });
 
-/**
- * Server-side category lookup by path.
- */
-export const serverGetCategoryByPath = cache(async function serverGetCategoryByPath(
-  path: string
-): Promise<CategoryResponseDto | null> {
-  if (!path) return null;
-  return serverFetch<CategoryResponseDto>(`/categories/path/${path}`, {
-    revalidate: 1800,
-    tags: ["categories", `category:path:${path}`],
-  });
-});

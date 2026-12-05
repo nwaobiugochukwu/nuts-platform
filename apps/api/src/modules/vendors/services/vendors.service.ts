@@ -700,6 +700,18 @@ export class VendorsService {
     requestedLimit = 8,
   ): Promise<FeaturedVendorDto[]> {
     const limit = Math.min(12, Math.max(1, Math.floor(requestedLimit || 8)));
+    // `vendors:public:*` is cleared whenever a store or its products change (see
+    // cache-invalidation-keys.util.ts), so this entry never outlives the data it shows.
+    return this.cacheService.wrapStale(
+      `vendors:public:featured:${limit}`,
+      VENDOR_STORE_TTL,
+      () => this.loadFeaturedPublicVendors(limit),
+    );
+  }
+
+  private async loadFeaturedPublicVendors(
+    limit: number,
+  ): Promise<FeaturedVendorDto[]> {
     const vendors = await this.prisma.vendor.findMany({
       where: {
         isActive: true,

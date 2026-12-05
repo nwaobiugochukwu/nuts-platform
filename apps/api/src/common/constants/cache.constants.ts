@@ -1,6 +1,5 @@
 export const CATEGORY_TREE = () => 'category:tree';
 export const CATEGORY_BY_SLUG = (slug: string) => `category:${slug}`;
-export const CATEGORY_BY_PATH = (path: string) => `category:path:${path}`;
 export const PRODUCTS_PUBLIC = (page: number, limit: number) =>
   `products:public:page:${page}:limit:${limit}`;
 /** A shopper's cached cart is `${CART_CACHE_PREFIX}${userId}`. */

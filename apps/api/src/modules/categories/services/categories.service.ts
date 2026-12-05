@@ -13,7 +13,6 @@ import {
 } from '@api/infrastructure/database/transaction-runner.service';
 import { DomainEvents } from '@api/infrastructure/messaging/events/domain-events.constants';
 import {
-  CATEGORY_BY_PATH,
   CATEGORY_BY_SLUG,
   CATEGORY_TREE,
   CATEGORY_TTL,
@@ -587,25 +586,6 @@ export class CategoriesService {
   // â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
   /**
-   * Returns root categories (parentId = null).
-   */
-  async getRootCategories(
-    includeInactive = false,
-  ): Promise<CategoryResponseDto[]> {
-    const categories = await this.prisma.category.findMany({
-      where: {
-        parentId: null,
-        ...(includeInactive
-          ? { status: { not: CategoryStatus.ARCHIVED } }
-          : { status: CategoryStatus.ACTIVE, isActive: true }),
-      },
-      orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }],
-    });
-
-    return categories.map((c) => this.toCategoryResponse(c));
-  }
-
-  /**
    * Returns direct children of a parent node.
    */
   async getChildren(
@@ -807,138 +787,6 @@ export class CategoriesService {
     };
 
     return this.cacheService.wrap(cacheKey, CATEGORY_TTL, loadCategory);
-  }
-
-  /**
-   * Resolves a nested category path (e.g. ['fashion', 'womenswear', 'dresses']).
-   */
-  async findByPath(
-    pathSlugs: string[],
-    includeInactive = false,
-  ): Promise<CategoryResponseDto> {
-    if (!pathSlugs || pathSlugs.length === 0) {
-      throw new BadRequestException('Path parameter cannot be empty.');
-    }
-
-    const pathString = pathSlugs.join('/');
-    const cacheKey = `${CATEGORY_BY_PATH(pathString)}:${includeInactive}`;
-    const loadCategory = async () => {
-      // Fast path: Lookup by materialized path
-      let category = await this.prisma.category.findFirst({
-        where: {
-          path: pathString,
-          ...(includeInactive
-            ? {}
-            : { status: CategoryStatus.ACTIVE, isActive: true }),
-        },
-        include: {
-          children: {
-            where: includeInactive
-              ? undefined
-              : { status: CategoryStatus.ACTIVE, isActive: true },
-            orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }],
-          },
-        },
-      });
-
-      // Fallback: Resolve leaf slug and verify full ancestry
-      if (!category) {
-        const leafSlug = pathSlugs[pathSlugs.length - 1];
-        const candidate = await this.prisma.category.findUnique({
-          where: { slug: leafSlug },
-          include: {
-            children: {
-              where: includeInactive
-                ? undefined
-                : { status: CategoryStatus.ACTIVE, isActive: true },
-              orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }],
-            },
-          },
-        });
-
-        if (candidate) {
-          const candidateCrumbs = await this.getBreadcrumbs(candidate.id);
-          const candidateSlugs = candidateCrumbs.map((c) => c.slug);
-          const candidateFull = candidateSlugs.join('/');
-          if (
-            candidateFull === pathString ||
-            (pathSlugs.length === 1 && candidate.slug === leafSlug) ||
-            candidateFull.endsWith('/' + pathString)
-          ) {
-            category = candidate;
-          }
-        }
-      }
-
-      if (!category) {
-        throw new NotFoundException(`Category path '${pathString}' not found.`);
-      }
-
-      const breadcrumbs = await this.getBreadcrumbs(category.id);
-      const descendantIds = await this.getDescendantIds(category.id);
-      const productCount = await this.prisma.product.count({
-        where: {
-          categoryId: { in: descendantIds },
-          isDeleted: false,
-          isActive: true,
-        },
-      });
-
-      const response = this.toCategoryResponse(category);
-      response.breadcrumbs = breadcrumbs;
-      response.depth = breadcrumbs.length - 1;
-      response.isRoot = category.parentId === null;
-      response.isLeaf = (category.children?.length ?? 0) === 0;
-      response.productCount = productCount;
-      response.childrenCount = category.children?.length ?? 0;
-      response.children = (category.children || []).map((c) =>
-        this.toCategoryResponse(c),
-      );
-      response.subCategories = response.children;
-
-      return response;
-    };
-
-    return this.cacheService.wrap(cacheKey, CATEGORY_TTL, loadCategory);
-  }
-
-  /**
-   * Search categories across the hierarchy, displaying full breadcrumb paths.
-   */
-  async searchCategories(
-    query: string,
-    includeInactive = false,
-  ): Promise<CategoryResponseDto[]> {
-    const trimmed = query?.trim();
-    if (!trimmed) return [];
-
-    const categories = await this.prisma.category.findMany({
-      where: {
-        OR: [
-          { name: { contains: trimmed, mode: 'insensitive' } },
-          { slug: { contains: trimmed, mode: 'insensitive' } },
-          { path: { contains: trimmed, mode: 'insensitive' } },
-        ],
-        ...(includeInactive
-          ? { status: { not: CategoryStatus.ARCHIVED } }
-          : { status: CategoryStatus.ACTIVE, isActive: true }),
-      },
-      take: 25,
-      orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }],
-    });
-
-    // Populate breadcrumbs for search matches
-    const results: CategoryResponseDto[] = [];
-    for (const cat of categories) {
-      const breadcrumbs = await this.getBreadcrumbs(cat.id);
-      const res = this.toCategoryResponse(cat);
-      res.breadcrumbs = breadcrumbs;
-      res.depth = breadcrumbs.length - 1;
-      res.isRoot = cat.parentId === null;
-      results.push(res);
-    }
-
-    return results;
   }
 
   // â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€

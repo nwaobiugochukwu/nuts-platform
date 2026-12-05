@@ -4,7 +4,6 @@ describe('RecommendationsService', () => {
   const part = (...methods: string[]) =>
     Object.fromEntries(methods.map((m) => [m, jest.fn().mockResolvedValue(m)]));
 
-  const popular = part('discover');
   const feed = part(
     'forYou',
     'dismissProduct',
@@ -17,7 +16,6 @@ describe('RecommendationsService', () => {
   const related = part('related');
   const start = part('picks');
   const service = new RecommendationsService(
-    popular as never,
     feed as never,
     search as never,
     stores as never,
@@ -26,7 +24,6 @@ describe('RecommendationsService', () => {
   );
 
   it.each([
-    ['discover', popular, 'discover', []],
     ['forYou', feed, 'forYou', ['u1', 's1', 'v1']],
     ['dismissProduct', feed, 'dismissProduct', ['u1', 'p1']],
     ['recentlyViewed', feed, 'recentlyViewed', ['u1']],

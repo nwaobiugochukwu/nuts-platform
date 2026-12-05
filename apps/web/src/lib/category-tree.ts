@@ -152,3 +152,36 @@ export function findCategoryBreadcrumbs(
   }
   return null;
 }
+
+/**
+ * The categories whose name or slug matches what the shopper typed, found in the tree already in
+ * the page (so no request is made while they type). Every word typed must appear in the name or
+ * slug; names that start with the text come first, then shallower categories, then alphabetical.
+ */
+export function findMatchingCategories(
+  tree: CategoryTreeNode[],
+  query: string,
+  limit = 8,
+): CategoryTreeNode[] {
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  if (words.length === 0) return [];
+  const matches: CategoryTreeNode[] = [];
+  const visit = (nodes: CategoryTreeNode[]) => {
+    for (const node of nodes) {
+      const haystack = `${node.name} ${node.slug}`.toLowerCase();
+      if (words.every((word) => haystack.includes(word))) matches.push(node);
+      visit(getNodeChildren(node));
+    }
+  };
+  visit(tree);
+  const text = words.join(" ");
+  const startsWith = (node: CategoryTreeNode) => node.name.toLowerCase().startsWith(text);
+  return matches
+    .sort(
+      (a, b) =>
+        Number(startsWith(b)) - Number(startsWith(a)) ||
+        (a.depth ?? 0) - (b.depth ?? 0) ||
+        a.name.localeCompare(b.name),
+    )
+    .slice(0, limit);
+}

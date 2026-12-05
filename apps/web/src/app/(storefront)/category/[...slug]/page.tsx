@@ -1,6 +1,5 @@
 import {
 serverGetCategories,
-serverGetCategoryByPath,
 serverGetProductBySlug,
 serverGetProductReviews,
 serverGetProductDiscovery,
@@ -82,19 +81,11 @@ export default async function CatchAllCategoryPage({
   };
   let resolvedCategory = traversal.matchedNode;
 
-  // Fallback to serverGetCategoryByPath if not matched in tree
-  if (!resolvedCategory && slugs.length > 0) {
-    resolvedCategory = await serverGetCategoryByPath(slugs.join("/"));
-  }
-
   // Fallback to searching node in full tree by leaf slug
   if (!resolvedCategory && slugs.length > 0) {
     const lastSlug = slugs[slugs.length - 1];
     if (lastSlug) {
       resolvedCategory = findCategoryNode(lastSlug, categories);
-      if (!resolvedCategory) {
-        resolvedCategory = await serverGetCategoryByPath(lastSlug);
-      }
     }
   }
 

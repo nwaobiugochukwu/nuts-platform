@@ -1,6 +1,5 @@
 import { adminApi, publicApi } from "@/api/core/client";
 import type {
-CategoryBreadcrumbDto,
 CategoryLevel,
 CategoryResponseDto,
 CategoryStatus,
@@ -34,26 +33,6 @@ export const categoryService = {
   },
   getTree() {
     return this.getAll();
-  },
-  getRoots() {
-    return publicApi.get<CategoryResponseDto[]>("/categories/roots");
-  },
-  search(q: string) {
-    return publicApi.get<CategoryResponseDto[]>("/categories/search", {
-      params: { q },
-    });
-  },
-  findBySlug(slug: string) {
-    return publicApi.get<CategoryResponseDto>(`/categories/${slug}`);
-  },
-  findByPath(path: string) {
-    return publicApi.get<CategoryResponseDto>(`/categories/path/${path}`);
-  },
-  getBreadcrumbs(idOrSlug: string) {
-    return publicApi.get<CategoryBreadcrumbDto[]>(`/categories/${idOrSlug}/breadcrumbs`);
-  },
-  getChildren(idOrSlug: string) {
-    return publicApi.get<CategoryResponseDto[]>(`/categories/${idOrSlug}/children`);
   },
 };
 

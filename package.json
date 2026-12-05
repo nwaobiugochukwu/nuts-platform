@@ -10,6 +10,7 @@
   "scripts": {
     "dev": "npm run db:up && COMPOSE_IGNORE_ORPHANS=true docker compose -f docker/docker-compose.yml --profile dev up -d --build --wait && npm run dev:status && npm run dev:warm",
     "cache:flush": "bash scripts/flush-dev-cache.sh",
+    "db:restore-drill": "bash scripts/backup-restore-drill.sh",
     "db:slow-queries": "bash scripts/slow-queries.sh",
     "db:dev-data": "bash scripts/dev-data/run.sh load",
     "db:dev-data:reload": "FORCE=1 bash scripts/dev-data/run.sh load",
@@ -53,8 +54,9 @@
     "test:api": "npm run --prefix apps/api test",
     "test:api:ci": "npm run --prefix apps/api test:ci",
     "test:e2e": "npm run --prefix apps/api test:e2e",
-    "test:scripts": "node --test scripts/dev-orchestrator.test.mjs scripts/smoke-routes.test.mjs scripts/warm-web-routes.test.mjs apps/api/scripts/compile-watch.test.mjs scripts/architecture-layout-rules.test.mjs",
+    "test:scripts": "node --test scripts/dev-orchestrator.test.mjs scripts/smoke-routes.test.mjs scripts/warm-web-routes.test.mjs scripts/time-routes.test.mjs apps/api/scripts/compile-watch.test.mjs scripts/architecture-layout-rules.test.mjs",
     "smoke:routes": "node scripts/smoke-routes.mjs",
+    "smoke:timing": "node scripts/time-routes.mjs",
     "build": "docker compose -f docker/docker-compose.yml build",
     "build:api": "npm run --prefix apps/api build",
     "build:web": "npm run --prefix apps/web build",

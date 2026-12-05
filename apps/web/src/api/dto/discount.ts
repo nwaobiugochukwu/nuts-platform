@@ -76,12 +76,14 @@ export interface PublicProductDealDto {
     minOrderAmount: number;
     minOrderShortfall: number;
   }) | null;
-  allVouchers: ProductVoucherSummaryDto[];
+  /** Every offer on the product; present only when the request asked for `include=vouchers`. */
+  allVouchers?: ProductVoucherSummaryDto[];
 }
 
-export interface BatchProductDiscountsDto {
-  productIds: string[];
-}
+/** The product-deals answer for a product asked for with `include=vouchers`: the list is always there. */
+export type ProductDealWithVouchers = PublicProductDealDto & {
+  allVouchers: ProductVoucherSummaryDto[];
+};
 
 /** What a voucher covers; lets the UI say "Applies to: ..." and link to it. */
 export interface DiscountTargetsDto {

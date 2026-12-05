@@ -3,6 +3,7 @@
 import {
   Controller,
   Get,
+  Header,
   NotFoundException,
   Param,
   Query,
@@ -59,6 +60,8 @@ export class PublicStoreController {
    * into Node.js.
    */
   @Get()
+  // The same for every shopper, so browsers may reuse it briefly.
+  @Header('Cache-Control', 'public, max-age=30, stale-while-revalidate=120')
   @Message('All vendors retrieved successfully')
   @ApiOperation({
     summary: 'Get all public vendors',
@@ -104,6 +107,8 @@ export class PublicStoreController {
   }
 
   @Get('featured')
+  // The same for every shopper, so browsers may reuse it briefly.
+  @Header('Cache-Control', 'public, max-age=60, stale-while-revalidate=300')
   @Message('Featured public vendors retrieved successfully')
   @ApiOperation({
     summary: 'Get active, approved stores with available products',
@@ -152,6 +157,8 @@ export class PublicStoreController {
    * Returns only stores that are currently active and approved.
    */
   @Get(':storeSlug')
+  // The same for every shopper, so browsers may reuse it briefly.
+  @Header('Cache-Control', 'public, max-age=30, stale-while-revalidate=120')
   @Message('Store profile retrieved successfully')
   @ApiOperation({
     summary: 'Get public store profile by slug',
@@ -182,6 +189,8 @@ export class PublicStoreController {
    * can be substantially larger than the vendor profile.
    */
   @Get(':storeSlug/products')
+  // The same for every shopper, so browsers may reuse it briefly.
+  @Header('Cache-Control', 'public, max-age=30, stale-while-revalidate=120')
   @Message('Store products retrieved successfully')
   @ApiOperation({
     summary: 'Get public store products',

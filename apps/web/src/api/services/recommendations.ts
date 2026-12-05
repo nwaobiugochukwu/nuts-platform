@@ -7,9 +7,6 @@ import type {
 import type { FeaturedVendorDto } from "@/api/dto/vendor";
 
 export const recommendationService = {
-  discover(signal?: AbortSignal) {
-    return publicApi.get<ProductCardDto[]>("/recommendations/discover", { signal });
-  },
   forYou(sessionId: string, authenticated: boolean, visitorId?: string, signal?: AbortSignal) {
     const client = authenticated ? userApi : publicApi;
     return client.get<ProductCardDto[]>("/recommendations/for-you", {

@@ -6,10 +6,7 @@ import {
   publicDiscountService,
   type BatchProductDealsResult,
 } from "@/api/services/public-discounts";
-import type {
-  PublicPlatformPromoDto,
-  PublicProductDealDto,
-} from "@/api/dto/discount";
+import type { PublicPlatformPromoDto } from "@/api/dto/discount";
 import { useAuthStore } from "@/zustand/auth";
 import { queryKey } from "@/lib/query-key";
 
@@ -83,16 +80,7 @@ export function useProductDeal(productId?: string) {
     queryKey: queryKey.discounts.forProduct(productId ?? ""),
     queryFn: async () => {
       if (!productId) throw new Error("productId is required");
-      const res = await publicDiscountService.getProductDeals(
-        productId,
-        isAuthenticated,
-      );
-      const raw = res.data;
-      return (
-        raw && typeof raw === "object" && "data" in raw
-          ? (raw as { data: PublicProductDealDto }).data
-          : raw
-      ) as PublicProductDealDto;
+      return publicDiscountService.getProductDeals(productId, isAuthenticated);
     },
     enabled: Boolean(productId),
     staleTime: 180_000,

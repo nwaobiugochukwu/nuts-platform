@@ -1,7 +1,10 @@
 import { Injectable } from '@nestjs/common';
 import { CacheService } from '@api/infrastructure/cache/cache.service';
 import { PrismaService } from '@api/infrastructure/database/prisma.service';
-import { parseDateRange } from '@api/common/utils/date-range.util';
+import {
+  parseDateRange,
+  rangeCacheKey,
+} from '@api/common/utils/date-range.util';
 import { RANGE_DAYS } from '../dto/vendor-analytics-query.dto';
 import { AdminAnalyticsAuditService } from './admin-analytics-audit.service';
 import { AdminAnalyticsProductsService } from './admin-analytics-products.service';
@@ -37,7 +40,7 @@ export class AdminAnalyticsService {
       query.endDate,
       query.range ? RANGE_DAYS[query.range] : 30,
     );
-    const cacheKey = `${ANALYTICS_CACHE_PREFIX}${start.toISOString()}:${end.toISOString()}`;
+    const cacheKey = `${ANALYTICS_CACHE_PREFIX}${rangeCacheKey(start, end)}`;
 
     return this.cacheService.wrapWithLock(
       cacheKey,
@@ -118,7 +121,7 @@ export class AdminAnalyticsService {
       query.range ? RANGE_DAYS[query.range] : 30,
     );
     return this.cacheService.wrapWithLock(
-      `${ANALYTICS_DETAIL_CACHE_PREFIX}top-products:${start.toISOString()}:${end.toISOString()}:${top}`,
+      `${ANALYTICS_DETAIL_CACHE_PREFIX}top-products:${rangeCacheKey(start, end)}:${top}`,
       ANALYTICS_CACHE_TTL,
       () => this.products.getTopProducts(top, start, end),
     );
@@ -134,7 +137,7 @@ export class AdminAnalyticsService {
       query.range ? RANGE_DAYS[query.range] : 30,
     );
     return this.cacheService.wrapWithLock(
-      `${ANALYTICS_DETAIL_CACHE_PREFIX}top-vendors:${start.toISOString()}:${end.toISOString()}:${top}`,
+      `${ANALYTICS_DETAIL_CACHE_PREFIX}top-vendors:${rangeCacheKey(start, end)}:${top}`,
       ANALYTICS_CACHE_TTL,
       () => this.products.getTopVendors(top, start, end),
     );
@@ -150,7 +153,7 @@ export class AdminAnalyticsService {
       query.range ? RANGE_DAYS[query.range] : 30,
     );
     return this.cacheService.wrapWithLock(
-      `${ANALYTICS_DETAIL_CACHE_PREFIX}top-categories:${start.toISOString()}:${end.toISOString()}:${top}`,
+      `${ANALYTICS_DETAIL_CACHE_PREFIX}top-categories:${rangeCacheKey(start, end)}:${top}`,
       ANALYTICS_CACHE_TTL,
       () => this.products.getTopCategories(top, start, end),
     );
@@ -165,7 +168,7 @@ export class AdminAnalyticsService {
       query.range ? RANGE_DAYS[query.range] : 30,
     );
     return this.cacheService.wrapWithLock(
-      `${ANALYTICS_DETAIL_CACHE_PREFIX}payments:${start.toISOString()}:${end.toISOString()}`,
+      `${ANALYTICS_DETAIL_CACHE_PREFIX}payments:${rangeCacheKey(start, end)}`,
       ANALYTICS_CACHE_TTL,
       () => this.promotions.getPaymentAnalytics(start, end),
     );
@@ -180,7 +183,7 @@ export class AdminAnalyticsService {
       query.range ? RANGE_DAYS[query.range] : 30,
     );
     return this.cacheService.wrapWithLock(
-      `${ANALYTICS_DETAIL_CACHE_PREFIX}discounts:${start.toISOString()}:${end.toISOString()}`,
+      `${ANALYTICS_DETAIL_CACHE_PREFIX}discounts:${rangeCacheKey(start, end)}`,
       ANALYTICS_CACHE_TTL,
       () => this.promotions.getDiscountAnalytics(start, end),
     );
@@ -198,7 +201,7 @@ export class AdminAnalyticsService {
       query.endDate,
       query.range ? RANGE_DAYS[query.range] : 30,
     );
-    const cacheKey = `${ANALYTICS_CACHE_PREFIX}users:${start.toISOString()}:${end.toISOString()}`;
+    const cacheKey = `${ANALYTICS_CACHE_PREFIX}users:${rangeCacheKey(start, end)}`;
 
     return this.cacheService.wrapWithLock(
       cacheKey,
@@ -246,7 +249,7 @@ export class AdminAnalyticsService {
       query.endDate,
       query.range ? RANGE_DAYS[query.range] : 30,
     );
-    const cacheKey = `${ANALYTICS_CACHE_PREFIX}funnel:${start.toISOString()}:${end.toISOString()}`;
+    const cacheKey = `${ANALYTICS_CACHE_PREFIX}funnel:${rangeCacheKey(start, end)}`;
     return this.cacheService.wrapWithLock(
       cacheKey,
       ANALYTICS_CACHE_TTL,
@@ -264,7 +267,7 @@ export class AdminAnalyticsService {
       query.endDate,
       query.range ? RANGE_DAYS[query.range] : 30,
     );
-    const cacheKey = `${ANALYTICS_CACHE_PREFIX}activity:${start.toISOString()}:${end.toISOString()}`;
+    const cacheKey = `${ANALYTICS_CACHE_PREFIX}activity:${rangeCacheKey(start, end)}`;
     return this.cacheService.wrapWithLock(
       cacheKey,
       ANALYTICS_CACHE_TTL,
@@ -280,7 +283,7 @@ export class AdminAnalyticsService {
       query.endDate,
       query.range ? RANGE_DAYS[query.range] : 30,
     );
-    const cacheKey = `${ANALYTICS_DETAIL_CACHE_PREFIX}engagement:${start.toISOString()}:${end.toISOString()}`;
+    const cacheKey = `${ANALYTICS_DETAIL_CACHE_PREFIX}engagement:${rangeCacheKey(start, end)}`;
     return this.cacheService.wrapWithLock(cacheKey, ANALYTICS_CACHE_TTL, () =>
       this.engagement.getSummary(start, end),
     );

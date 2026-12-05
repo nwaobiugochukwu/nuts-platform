@@ -3,7 +3,6 @@ import type { CategoryResponseDto } from "@/api/dto/category";
 import type {
 AdminProductResponseDto,
 ProductCardDto,
-ProductSummaryDto,
 PublicProductResponseDto,
 VendorProductResponseDto,
 } from "@/api/dto/product";
@@ -31,13 +30,6 @@ export interface ProductQueryParams {
   maxPrice?: number;
   sort?: string;
   [key: string]: unknown;
-}
-
-export interface CursorQueryBody {
-  cursor?: string;
-  take?: number;
-  filter?: Record<string, unknown>;
-  sort?: string;
 }
 
 export interface CreateProductPayload {
@@ -89,12 +81,6 @@ export const productService = {
     return publicApi.get<ProductCardDto[], CursorPaginationMeta>(
       "/discover",
       { params, signal },
-    );
-  },
-  query(body: CursorQueryBody) {
-    return publicApi.post<{ items: ProductCardDto[]; nextCursor?: string | null }>(
-      "/products/query",
-      body
     );
   },
 };
@@ -151,12 +137,6 @@ export const adminProductService = {
   },
   delete(id: string) {
     return adminApi.delete<void>(`/admin/products/${id}`);
-  },
-};
-
-export const productSummaryService = {
-  list(params: { subcategory?: string; sort?: string; limit?: number }) {
-    return publicApi.get<ProductSummaryDto[]>("/products", { params });
   },
 };
 

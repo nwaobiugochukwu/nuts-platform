@@ -3,7 +3,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 
 export default function ProductDetailLoading() {
   return (
-    <CustomerLayout categories={[]}>
+    <CustomerLayout>
       <div className="mx-auto max-w-7xl px-4 py-12 sm:px-6 lg:px-8" aria-busy="true">
         <div className="grid grid-cols-1 gap-12 lg:grid-cols-2">
           <Skeleton className="aspect-square w-full rounded-3xl" />

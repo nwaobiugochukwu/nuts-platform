@@ -16,7 +16,6 @@ describe('RecommendationsController', () => {
     claimRecentlyViewed: jest.fn().mockResolvedValue('claimed'),
     following: jest.fn().mockResolvedValue('following'),
     discoverStores: jest.fn().mockResolvedValue('stores'),
-    discover: jest.fn().mockResolvedValue('discover'),
     related: jest.fn().mockResolvedValue('related'),
   };
   const controller = new RecommendationsController(service as never);
@@ -66,19 +65,17 @@ describe('RecommendationsController', () => {
       expect(service.claimRecentlyViewed).toHaveBeenCalledWith('u1', 'v1');
     });
 
-    it('following, discover and related call the service with their own arguments', async () => {
+    it('following and related call the service with their own arguments', async () => {
       await controller.following('u1');
-      await controller.discover();
       await controller.related('p1');
 
       expect(service.following).toHaveBeenCalledWith('u1');
-      expect(service.discover).toHaveBeenCalledWith();
       expect(service.related).toHaveBeenCalledWith('p1');
     });
   });
 
   describe('who may call what', () => {
-    it.each(['discover', 'related'])('%s is public', (method) => {
+    it.each(['related'])('%s is public', (method) => {
       expect(meta(IS_PUBLIC_KEY, method)).toBe(true);
     });
 
@@ -102,7 +99,7 @@ describe('RecommendationsController', () => {
   });
 
   describe('shared caching', () => {
-    it.each(['discover', 'related'])(
+    it.each(['related'])(
       '%s may be reused briefly by browsers, because it is the same for everyone',
       (method) => {
         const headers = meta(HEADERS_METADATA, method) as Array<{

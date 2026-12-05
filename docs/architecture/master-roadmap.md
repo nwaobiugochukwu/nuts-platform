@@ -14,7 +14,7 @@ This section is the current truth. Where it disagrees with sections 1 to 7 below
 
 **Decisions since the table below was written**
 
-- **NUTS runs only on the developer's machine.** Hosting is out of scope, so the whole "staging track" (S1 to S9), the Render decisions in section 1 and the hosted-monitoring items are dropped. `ops/render/` and `.github/workflows/deploy.yml` are leftovers kept only as reference.
+- **NUTS runs only on the developer's machine.** Hosting is out of scope, so the whole "staging track" (S1 to S9), the Render decisions in section 1 and the hosted-monitoring items are dropped. `ops/render/` and `.github/workflows/deploy.yml` were deleted on 5 December 2026.
 - **Fully event-driven** ([event-driven design](event-driven-design.md)): stages 1 to 6 are done (backbone, every domain moved onto it, cache invalidation, workflow triggers, schedules, process split, hardening). The processes are `api`, `events` and `workflows`; there is no scheduler.
 - **Temporal is required** and carries every long-running process and the nine scheduled jobs, so the old "behind a flag, beside the old job for a week" steps in phase 8 no longer apply.
 - **Testing comes after the build phases** (browser tests with Playwright, Cypress or Selenium; load tests with JMeter or k6), and **speed work is added** (phase O below).
@@ -32,7 +32,7 @@ This section is the current truth. Where it disagrees with sections 1 to 7 below
 | 7.1 | Runbooks still missing: Redis down, RabbitMQ down, Brevo down, Paystack down, a bad migration | Dead letters, release and recovery, and the resilience drills exist |
 | 7.2 | SLOs and alert tuning from the dashboard (latency, error rate, queue age) | Use the budgets in phase O |
 | 7.4 | Chaos checks, the rest: kill the api, RabbitMQ, Redis and Postgres during traffic | Temporal, the worker and a consumer copy are done |
-| 7.5 | Backup and restore drill | A dump of the development database was taken and listed on 3 December; a restore into a scratch database has not been done |
+| 7.5 | ~~Backup and restore drill~~ | **Done 5 December 2026:** `npm run db:restore-drill` dumps the live database, restores it into a scratch one and compares every table (48 tables, 222,101 rows matched). See [Backup and restore](../operations/runbooks/backup-and-restore.md) |
 | 7.6 | Secrets inventory and rotation plan (including the Temporal key); PII and log redaction review | Retention and the audit trail are documented |
 | 7.7 | API deprecation: remove the legacy route aliases on a published date | First find the aliases and who still calls them |
 | 7.8 | ADRs still missing: "local only", and "fully event-driven" as one record | ADRs 0001 to 0007 exist |
@@ -96,11 +96,130 @@ So the API is fast once warm. What you feel is mostly the web dev server (compil
 | O10 | **Todo:** write the budgets into the dashboard |
 | Also | Development cache lifetimes went from 15 seconds to 2 to 5 minutes (`npm run cache:flush` after loading data with SQL) |
 
-**Suggested order:** the remaining phase 6 and 7 work, phase O (so T3 has a baseline to test against), phases 8.4 and 9 (the big feature), then phase T, then phase 10.
+### Phase A. API consolidation and optimization (added 5 December 2026)
+
+The API has 243 operations (109 of them GET, 62 public). Several do the same job as another, some were never cached, and some are called from the wrong place in the browser. Evidence found on 5 December 2026:
+
+| ID | Finding | What to do |
+|---|---|---|
+| A1 | **Two deals endpoints.** `GET /public/discounts/:productId/available-product-deals-and-vouchers` (product page) and `POST /public/discounts/best-value-deal` (cards, batched) run the same ranking code (`pickBestDeal`), and the best deal is just the top of the voucher list | One endpoint that takes one or many product ids and returns, per product, the best deal, the one nearest to unlocking and (only when asked, `include=vouchers`) the full list. The product page asks for one id; cards ask for many. The other two are removed in the same change as the web callers (the web app is the only client, so no deprecation period is needed) |
+| A2 | **Categories fetched from the wrong place.** The pages `account`, `wallet`, `order`, `order/[id]`, `order-success`, `review`, `vouchers` and `checkout` render the shared navigation without being given the categories, and every `loading.tsx` passes an empty list, so on each full page load of those screens (a refresh or a typed address; after that the browser keeps the tree in memory) the browser calls `GET /categories` for the full tree, while the server already has it. `GET /categories/search` is also called from the product catalogue for text the tree could filter itself | The storefront layout loads the tree once on the server and gives it to the navigation, so no page passes it and no page fetches it. Remove the endpoints the tree already answers (`/categories/roots`, `/categories/path/:path`, `/categories/:slug`, `/:idOrSlug/children`, `/:idOrSlug/breadcrumbs`) after moving callers to the tree, and filter category suggestions in the browser from the tree |
+| A3 | **Five product list and search routes**: `GET /products`, `POST /products/query`, `GET /discover`, `GET /search`, `POST /search/query` | One listing route (`/discover`, already cursor based and cached) and one search route; move the callers and remove the rest |
+| A4 | **Overlapping shelves**: `GET /recommendations/discover` and `GET /products/trending` are both "popular"; the home page loads `for-you`, `stores`, `following`, `recently-viewed`, `good-place-to-start`, `search-discover` as separate requests | Count the calls per page, merge the shelves that always load together, and drop the duplicate popular route |
+| A5 | **Endpoints left out of caching.** Only some of the 109 GET routes cache their result | Time every GET route from the OpenAPI document (cold and warm, with a customer, vendor and admin session), list the slow and the uncached, and add Redis caching with invalidation by event plus `Cache-Control` where the answer is the same for everyone. Keep the timing script (`npm run smoke:timing`) so it can be re-run |
+| A6 | **Calls made in the wrong place on the client** (categories is the clearest case) | Record the requests each screen makes in a real browser, remove duplicates and requests that only repeat server data, prefetch on hover, and share one query key per resource |
+| A7 | **Express versus Fastify.** NestJS is a framework that runs on an HTTP adapter: Express by default, or Fastify with `@nestjs/platform-fastify`. There is no separate built-in server. Fastify is usually quicker on trivial requests, but here the time is spent in the database and cache, and a warm cached read takes 10 to 20 ms in total. The code uses Express directly in `main.ts` (raw body for the payment webhook, `helmet`, `compression`, `cookie-parser`, `trust proxy`) and `multer` for uploads | A one-day spike on a branch: run the same endpoints on both adapters with the rate limiter off and compare requests per second and p95. Switch only if the gain is worth porting those pieces; if you have the article you read, send it and I will check its claim against this code |
+| A8 | **Cold paths**: `for-you` and `search-discover` (about 190 ms cold), `related`, and the "bought together" lookup (100 ms with 50 seed products) | Precompute co-purchases from events into a table; warm the shelves for the demo accounts |
+| A9 | Bundle analysis, lazy-loaded dialogs, font loading (was O9) and the speed budgets on the dashboard (was O10) | As before |
+
+**Phase A status (5 December 2026)**
+
+| ID | Status |
+|---|---|
+| A1 | **Done.** `GET /public/discounts/product-deals?productIds=a,b,c[&include=vouchers]` replaces both deals routes. One cache entry per product (`discounts:deal:v6:<id>`) serves every caller and every customer; the viewer-specific rules are applied after it. Cards ask for up to 100 ids (best offer only), the product page for one id with `include=vouchers`. `best-value-deal` and `available-product-deals-and-vouchers` are removed from the API and the web app |
+| A2 | **Done.** The storefront layout loads the category tree once and provides it to the navigation, so the eight screens that used to fetch it in the browser no longer do. The public category API is now one route, `GET /categories`: `roots`, `search`, `path`, `:slug`, `children` and `breadcrumbs` are removed (none had a caller except a fallback and the search suggestions, which are now matched in the browser from the tree) |
+| A3 | **Done, narrower than first written.** Removed the three routes with no caller (`POST /products/query`, `GET /search`, `POST /search/query`) and their DTOs. Kept `GET /products` (ranked, page-numbered results for the search page), `GET /discover` (newest-first cursor feed) and `GET /products/trending`, because they behave differently. Moving search to cursor paging would give up relevance ranking: a decision for you |
+| A4 | **Partly done.** Removed `GET /recommendations/discover` (no caller; `/products/trending` is the popular shelf). Merging the home shelves needs the real request count per screen from a browser, which I cannot take from here |
+| A5 | **Done.** `npm run smoke:timing` times every GET route. Result: no route is slow when warm any more (it was `vendors/analytics`, 331 ms). Fixed: **all seven analytics caches were never hit** (their keys contained the current millisecond), now one shared `rangeCacheKey` rounds the range to the minute and the vendor dashboard reads in about 40 ms instead of 330 ms; the featured stores were not cached at all and now are; public cache headers on trending, stores (list, page, products, featured) and product pages. Public routes with no `Cache-Control` went from 13 to 6, all deliberate |
+| A6 | **Needs a browser.** Recording the requests each screen makes (to find duplicates and server-data repeats) cannot be done without one; categories was the clearest case and is fixed (A2) |
+| A7 | **Closed: you decided to stay on Express (no Fastify).** The measurements: Measured on 5 December 2026 with the same Nest app, helmet, gzip and cookie middleware on each adapter: Fastify handled about 2x the requests per second on a trivial reply and about 25 to 35% more on a realistic 11 KB response (683 to 895 and 642 to 873 requests per second on a cached shelf; 744 to 919 and 680 to 813 with an 8 ms database wait), a difference of roughly 0.3 ms per request. Porting is the cost: 34 files import Express types directly, and the CSRF, bot-detection, cookie-auth, payment-webhook (raw body and IP check), upload and live-notification code all depend on it. Not to be revisited unless you reopen it |
+| A8 | **Partly done.** The "bought together" lookup behind `related` and `for-you` filtered availability inside the aggregation (about 75 ms); it now aggregates first and relies on the availability check the candidate query already does (about 20 ms), which took a cold `related` call for the busiest product from about 360 ms to about 200 ms. A stale-while-revalidate cache for the personalised feeds was **not** added: invalidation clears only the primary cache key, so a stale copy could bring back a product the shopper just dismissed. The remaining step, a precomputed co-purchase table kept up to date by events (a migration and a consumer), is worth it when orders reach the millions |
+| A9 | **Not done: it needs a production build to measure.** What is known without one: the web app has no lazy-loaded components (0 uses of `next/dynamic`), 185 of its 225 components are client components, and its dependencies are few and small (no charting library). Run `next experimental-analyze` on a machine with about 3 GB free (the dev stack leaves about 0.6 GB) and lazy-load whatever it flags; do not guess |
+
+### Phase B. Page speed, loading states and how offers are shown (added 5 December 2026)
+
+**Why the product page feels slow (found in the code, not guessed).** The server answers quickly (campaigns 30 to 55 ms; related 16 to 30 ms warm, 200 to 450 ms cold). The 2.6 s is a chain of waits in the browser:
+
+1. The page is rendered on the server with the product and its reviews only. The related products, this product's deals and the discount campaigns are all fetched in the browser after the page has loaded.
+2. The campaigns request waits for the sign-in state to be restored before it starts. Only the home page hands the browser its campaigns up front; every other page asks for them again.
+3. The related request must finish before the product cards exist, and then the cards ask for their deals. The deals request is held back on purpose for 400 ms (up to 1.5 s) to collect more ids, even when only one batch will ever be asked for.
+4. `next dev` compiles each page the first time and renders without optimisation, which adds more on a first visit.
+
+So the order of events is: render, load scripts, restore sign-in, fetch campaigns, fetch related, wait 400 ms, fetch deals. Each step is short; together they are not.
+
+**Design rules for how data is fetched and drawn (every screen follows them)**
+
+1. **Server first.** A screen's data is loaded on the server, in parallel, from the caches, and the page arrives complete. The browser fetches only what is personal and live, or what follows a click.
+2. **No wrong first picture.** If the interface depends on a fact (does this customer have a saved address? is this offer still active?), that fact is loaded before the interface that depends on it is drawn. No "empty form, then switch", no totals that change after paint.
+3. **No waterfalls.** Nothing waits for something it does not need (campaigns do not wait for sign-in; a card's deal does not wait 400 ms to start). A screen's request chain is at most two deep.
+4. **One owner per piece of data per screen.** Server data is handed to the browser as its starting data (no refetch on mount), one query key per resource, no duplicate requests for the same thing.
+5. **One round trip for things that belong together.** Batch without delay, or return them in the same response (a card with its deal), never one request per row.
+6. **Skeletons with reserved space.** Every region that loads shows a skeleton of its final size; nothing moves when data arrives; stale data stays on screen while it refreshes; user actions update the screen at once and are confirmed after.
+7. **Four cache layers, each with a reason.** Browser (public routes, short, with stale-while-revalidate), the Next.js data cache (revalidated by tags tied to events), Redis (cache-aside, cleared by events, protected against a stampede), the database (indexed, no per-row queries). Every GET route is classified as public, personal or live, and has a latency budget for its class.
+8. **Actions return the new state** so the browser does not have to ask again, carry an idempotency key, and clear exactly what they changed.
+9. **Heavy work is off the request path**: in a consumer or a Temporal job, with the request answering quickly.
+10. **Measured and enforced.** Per-route p95 and the browser's own timings are charted, budgets fail a check when exceeded, and an alert fires before a customer notices.
+
+| ID | Item | Why it comes here |
+|---|---|---|
+| B0 | **Measure in the browser you use.** Report the real page timings (largest contentful paint, layout shift, interaction delay, from the browser's own measurements) to a small local endpoint and chart them by page in Grafana | I cannot open a browser from here; this lets your own browsing produce the numbers, and every later item is judged against them. Set the budgets (for example largest paint under 2.5 s on a production build) |
+| B1 | **Stop holding the deals request back.** Send the first request at once (or within one frame) and only batch what arrives together; keep the per-product cache | The cheapest and largest single saving on every shelf: 400 ms or more for nothing |
+| B1b | **Offers on screen: one rendering contract.** Deals are fetched in seven places today: the trending carousel, "good place to start", the catalogue and search results, the category shelves (twice), the store page and the related shelf (one batched request each), and the product page's voucher panel (one request with every offer). They are drawn by two card components and the voucher panel. The search drawer and the cart lines do not ask for deals at all, so one product can carry a discount tag on one screen and none on another. Write down where deals are fetched, what each surface must show (best offer and price, "add ₦X to unlock", the full list, "Used"), the single data shape, who loads it (the server first, the browser only as a fallback) and the reserved space for the tag, then apply it to the surfaces that miss it | Settles what B1, B4 and B5 build on |
+| B2 | **Campaigns come with the page.** Load them in the storefront layout on the server (like the categories), pass them to the ticker as its starting data, show the safe subset at once for a signed-in viewer and personalise when the sign-in state is known, and do not wait for sign-in to start the request | Removes a whole round trip and the late "pop-in" from every page except home |
+| B3 | **Used coupons show only while their campaign is active.** Today the server lists only active, in-date offers, but the list is cached for up to 3 minutes and the "Used" tag is applied from the viewer's history; filter by activity and expiry when the answer is read, cap the cache lifetime at the nearest expiry, hide a used coupon whose campaign has ended, and test it. I need the page where you saw one that should not show | A correctness rule about what customers are told: cheap and specific |
+| B4 | **The product page is built on the server in one go.** Fetch the product, reviews, related products, this product's deals (with every offer) and the deals for the related cards in parallel on the server, from the caches, and hand them to the browser as its starting data. Related products stay cached for everyone (keyed by product, cleared by product events) | The big one: after B1 to B3 the browser has nothing left to wait for, and the page paints complete. Uses the single deals route from A1 Build it **server-first**: the page and its data are server components, and only the interactive parts (add to cart, variant picker, wishlist, gallery) are client components, so far less script ships (185 of 225 components are client components today). Lazy-load the overlays that stay closed until clicked (search drawer, cart drawer, push dialog, voucher dialogs, image zoom) |
+| C1 | **Checkout is built on the server.** Load the cart, the default address and the saved addresses, and the applied and automatic offers in parallel on the server (the session cookie is forwarded; the helper for it exists) and hand them to the page as its starting data. The address section is not drawn until the default-address question is answered, so there is no empty form that switches later; it shows a skeleton of its own size, then the default address already selected | You pointed at the flash: the page decides the address UI before the address has loaded (`hasDefaultAddress` is false until the profile arrives) |
+| C2 | **A better address design.** A radio list of saved addresses (default pre-selected) and one clear "Deliver somewhere else" choice that opens the form, and "save as default" offered only when it makes sense; never a form that is replaced by a card after load | The same fix as a design, not a patch |
+| C3 | **Totals are final at first paint.** The server returns the cart with its discounts already applied (the same call that `discount-preview` makes, run once during the page load), so the amount to pay never changes after the page appears. Afterwards the browser re-checks only when something changes (a cart or voucher edit), cancels an out-of-date check, and shows a skeleton on the discount line only | `discount-preview` takes 40 to 60 ms on the server. What you wait for is the chain before it (sign-in restore, cart, profile, a 300 ms timer) and the totals that move afterwards |
+| C4 | **"Apply code" is one call, not three.** Today it previews the code, then claims it, then the sync re-previews. One request validates, claims and returns the new totals | Two of the three round trips disappear and the price updates once |
+| B5 | **Loading states everywhere, with reserved space.** 19 of the 25 storefront routes have no loading screen (cart, discover, category, checkout, wishlist, orders, order detail, wallet, vouchers, reviews, notifications and the account screens); the voucher panel, the trending carousel and the "good place to start" shelf show nothing while they load and then push the page down. Add one shared set of skeletons (product card grid, list rows, form, panel) with fixed sizes so nothing moves when data arrives, give every route a `loading.tsx`, and add a check so a new route cannot be added without one | Skeletons are only worth designing once B1 to B4 have changed what is actually slow |
+| B6 | **Related products when moving from one product to another.** Reproduce the overlapping skeleton, then fix it so the shelf is keyed to the product (no old cards under a new skeleton), the route loading screen and the shelf's own loading state never show together, and the space is reserved. I need the steps you take when it happens (which pages, how you navigate) | Needs the shelf and the loading screens settled first (B4, B5) |
+| B7 | **API pass, part 1: classify and budget.** Time the routes the first pass could not (vendor and admin dashboards, with a demo admin) and the actions that matter (add to cart, apply a code, checkout, sign-in, order status), classify every GET route as public, personal or live, set a latency budget per class, and let `npm run smoke:timing --budget` fail when one is exceeded | Turns the one-off sweep into a rule |
+| B7b | **API pass, part 2: queries.** Find per-row queries (a loop that awaits a query inside it) by scanning the services, read the worst queries from `pg_stat_statements` with `EXPLAIN ANALYZE`, and review indexes against the realistic data | The speed that no cache can give back |
+| B7c | **API pass, part 3: payloads and lists.** Return only the fields a screen draws, put cursor paging on every list that can grow, set a response-size budget, add `ETag` and conditional requests to the large responses | Less to build, send and parse |
+| B7d | **API pass, part 4: cache correctness.** List every cache key, its lifetime and which event clears it, and add a test that every write which changes shown data clears the keys it affects; add a short cache for "not found" answers and keep the stampede protection | A cache nobody can reason about is a bug waiting to happen |
+| B7e | **API pass, part 5: heavy work off the request.** Find requests that do heavy work before answering (the data export is 146 KB, the analytics reads) and move them to a consumer or job, returning a status | Keeps the slowest request from setting the page's speed |
+| B7f | **API pass, part 6: limits.** Review the database pool and the rate limits per route class: in the earlier load test the limiter began refusing requests at about 50 a second, and a busy page makes many calls | The limits should protect the system without refusing a normal page |
+| B7g | **API pass, part 7: watching.** A per-route p95 histogram, charts by route group, and an alert per group (this carries the SLOs in 7.2) | You find out before a customer does |
+| B8 | **Make navigation feel instant.** Prefetch a product's page and data when its card scrolls into view or is hovered | A last polish once the page itself is fast |
+| B9 | **Check it with real numbers.** Compare the browser timings from B0 with the budgets on a production build, and record the result | Closes the phase with evidence |
+| B10 | **"Bought together" as a precomputed table.** `product_affinity(product_id, other_product_id, score)` keeping the top ~50 per product, rebuilt hourly or nightly by a Temporal Schedule from delivered orders with one set-based query; the score fades with age and is normalised so a best-seller does not dominate. `related`, the for-you feed and later cart cross-sell become one indexed read. A batch rebuild cannot double-count or drift, and needs no consumer | The fix for the slowest cold read (`related`, `for-you`); a migration, one schedule, one query and tests |
+
+### Everything that remains, in order (final list, 5 December 2026)
+
+**Now (small, before more code)**
+1. Commit and push the 64 waiting files (Phase A, the backup drill, the Grafana panels, the docs).
+2. Delete `ops/render/` and `.github/workflows/deploy.yml` (read `deploy.yml` first so no push can trigger a deploy). The README live link stays until you take the Render service down.
+3. You run the browser checklist (about 30 minutes): the push dialog in Brave; collapsible vouchers and reviews; sub-category infinite scroll; the new Grafana panels; one full order through checkout; and the seven pages I split (admin and vendor discount, admin and vendor product, register, product detail, checkout). I will write the checklist.
+4. Three small production habits: an ADR "stay on Express", a p95 latency alert for `related` and `for-you`, and a bundle-size budget script (run it when about 3 GB is free).
+
+**Phase B: page speed, loading states and offers** (table above)
+5. **Phase B, in this order:** B0 measure in your browser; B1 deals request without the wait; B1b the offers rendering contract; B2 campaigns with the page; B3 used coupons only while active; B4 the product page built server-first with lazy-loaded overlays; **C1 to C4 checkout (server-loaded, a better address design, final totals at first paint, one-call apply code)**; B5 loading states everywhere; B6 related products between products; **B7 to B7g the thorough API pass**; B8 prefetch; B9 verify against the budgets; B10 the "bought together" table.
+
+**Phase 6: money code**
+6. 6.1 payments initialisation and the rest of `payments.service.ts`.
+7. 6.5 split `order-checkout` and `cart` (delivery pricing will touch them); the other six large services only when you are editing them.
+8. 6.7 the "why am I seeing this" line and per-shelf measurement.
+
+**Phase 7: readiness**
+9. 7.6 secrets inventory, rotation plan (including the Temporal key), PII and log-redaction review.
+10. 7.1 runbooks: Redis, RabbitMQ, Brevo, Paystack, a bad migration.
+11. 7.8 the written records: "local only", "fully event-driven", "stay on Express", and the designs for the activity log and the affinity table.
+12. 7.9 shared retry queues: three delay exchanges and three shared queues instead of 96, tested with a chaos drill.
+13. 7.4 chaos checks, the rest: kill the API, RabbitMQ, Redis and Postgres under traffic.
+14. 7.2 SLOs and alert tuning, from the Phase B and B7 budgets.
+15. 7.7 re-audit the legacy route aliases that are left.
+
+**Before the delivery work**
+16. The shopper activity log: one append-only `shopper_activity` table partitioned by month (retention by dropping partitions), with small derived tables for the hot reads (recent views, view counts); moved over by writing to both, backfilling, switching the readers behind one repository, then dropping the three old tables. Rider tracking (9.3) reuses the same partitioned pattern.
+
+**Delivery operation (the large feature)**
+17. 8.4 fulfillment on Temporal together with 9.1 parcels and the hub; then 9.2 Lagos pricing and ETA; 9.3 rider tracking; 9.4 proof of delivery.
+
+**Testing (after the build phases, as you decided)**
+18. Browser end-to-end tests (Playwright or Cypress), starting with checkout, sign-in and orders, then the delivery flow. Playwright also records the requests each screen makes, which closes A6 and the home-shelf merge (A4).
+19. Load tests (k6) against the budgets, with the capacity limit recorded (7.3); the remaining chaos drills as scripts; accessibility and dependency scans; the bundle budget (A9) on a machine with free memory.
+
+**Last**
+20. Phase 10: the font mismatch (needs your screenshot) and the backlog.
+
+**Closed:** Fastify (you decided to stay on Express). Search keeps ranked, page-numbered results. The Cloudinary `/seed/` folder is not renamed.
+
+**Yours to do, not mine:** a WSL memory limit in `.wslconfig`; taking the Render service down in its dashboard; rotating the Temporal key; the black soap image; the old agent worktrees; branch cleanup on GitHub (1.14).
 
 ### Decisions only you can make
 
-Commit (nothing is committed or pushed; nothing is pushed until every stage is done); old agent worktrees; rotating the Temporal key; the black soap image; whether to rename the `/seed/` folder in the Cloudinary asset URLs; whether to delete the Render leftovers (`ops/render/`, `.github/workflows/deploy.yml`) and the live-storefront links in `README.md`.
+Listed under "Yours to do, not mine" and "Closed" above.
 
 ## 1. Final decisions
 
@@ -149,10 +268,10 @@ Status key: **done**, **todo**, **you** (an action only you can take), **decide*
 
 1. **Safety net first** (phases 1 and 2): fix security, align the database with the schema, and add tests and CI gates, so every later change is checked.
 2. **Move files before changing behaviour** (phase 3): a mechanical move that touches about 240 files conflicts with every other change. Doing it early means all later work lands in its final place. This swaps the order I gave you earlier (layout used to come after messaging).
-3. **Make messaging reliable before putting more on it** (phases 4 and 5): moving work onto queues that drop a message after one failure would make things worse.
-4. **Money code after the event backbone** (phase 6): payments, wallets and orders are converted once, onto the final event model.
-5. **Temporal and delivery last** (phases 8 to 10): they rebuild payment, refund and delivery logic and need a proven foundation.
-6. **Staging is paused** until development is healthy; its steps are in the staging track and can resume at any point you choose.
+9. **Make messaging reliable before putting more on it** (phases 4 and 5): moving work onto queues that drop a message after one failure would make things worse.
+10. **Money code after the event backbone** (phase 6): payments, wallets and orders are converted once, onto the final event model.
+11. **Temporal and delivery last** (phases 8 to 10): they rebuild payment, refund and delivery logic and need a proven foundation.
+12. **Staging is paused** until development is healthy; its steps are in the staging track and can resume at any point you choose.
 
 ### Phase 0. Done
 
@@ -336,7 +455,7 @@ Read-only audit of fault isolation, independent scaling, database connections, m
 
 1. Add your current IP to Brevo's authorised IPs, then replay any dead-lettered emails with `npm run dlq -- replay --dry-run` first.
 2. Send a screenshot or page name for the font mismatch.
-3. Say "commit" when you want these documents saved.
+13. Say "commit" when you want these documents saved.
 
 ## 5. Switches that undo things quickly
 
@@ -371,4 +490,4 @@ Rule used throughout: split or add something when a measured problem justifies i
 
 1. **Decision 3.8** (database naming): I recommend keeping existing columns and applying snake_case to every new table and column, recorded as an ADR.
 2. Say "commit" for the documents, then "go" for phase 1.
-3. Anything in phase 7 you want removed.
+14. Anything in phase 7 you want removed.

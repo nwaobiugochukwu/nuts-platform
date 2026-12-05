@@ -1,7 +1,6 @@
 "use client";
 
 import { productService } from "@/api";
-import { categoryService } from "@/api/services/category";
 import { analyticsEventService } from "@/api/services/analytics";
 import type { CategoryResponseDto } from "@/api/dto/category";
 import type { PaginationMeta, CursorPaginationMeta } from "@/api/core/types";
@@ -14,11 +13,12 @@ import { ProductCard } from "@/components/domain/product/ProductCard";
 import { ProductGridSkeleton } from "@/components/domain/product/ProductGridSkeleton";
 import { RemoteImage } from "@/components/ui/RemoteImage";
 import { Button } from "@/components/ui/button";
-import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
+import { useInfiniteQuery } from "@tanstack/react-query";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import { useLoadMoreOnScroll } from "@/hooks/use-load-more-on-scroll";
 import { useBatchProductDeals } from "@/hooks/use-product-deals";
 import { CategoryFilterDrawer } from "@/components/domain/category/CategoryFilterDrawer";
+import { findMatchingCategories } from "@/lib/category-tree";
 import { Loader2, Search, SlidersHorizontal, Store, X } from "lucide-react";
 import Link from "@/components/navigation/AppLink";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -246,12 +246,11 @@ export function ProductCatalogView({
 
   const productIds = useMemo(() => rawProducts.map((p) => p.id), [rawProducts]);
   const { data: dealsMap } = useBatchProductDeals(productIds);
-  const { data: matchingCategories = [] } = useQuery({
-    queryKey: ["search-category-results", search],
-    queryFn: async () => (await categoryService.search(search)).data,
-    enabled: searchPage && search.length >= 2,
-    staleTime: 1000 * 60,
-  });
+  // Matching categories come from the tree the page already has: nothing is requested while typing.
+  const matchingCategories = useMemo(
+    () => (searchPage && search.length >= 2 ? findMatchingCategories(allCategories, search) : []),
+    [allCategories, search, searchPage],
+  );
 
   useEffect(() => {
     if (!search || !sessionId || (isAuthenticated && !canPurchase) || isLoading || isError) {

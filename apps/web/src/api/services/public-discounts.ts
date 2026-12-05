@@ -1,9 +1,8 @@
 import { publicApi, userApi } from "@/api/core/client";
 import type {
-  BatchProductDiscountsDto,
+  ProductDealWithVouchers,
   ProductVoucherSummaryDto,
   PublicPlatformPromoDto,
-  PublicProductDealDto,
 } from "@/api/dto/discount";
 
 export interface BatchProductDealsResult {
@@ -57,9 +56,9 @@ async function flushProductDealBatch() {
   try {
     for (let offset = 0; offset < ids.length; offset += 100) {
       const chunk = ids.slice(offset, offset + 100);
-      const response = await client.post<BatchProductDealsResult>(
-        "/public/discounts/best-value-deal",
-        { productIds: chunk } satisfies BatchProductDiscountsDto,
+      const response = await client.get<BatchProductDealsResult>(
+        "/public/discounts/product-deals",
+        { params: { productIds: chunk.join(",") } },
       );
       const payload = (response.data as { data?: BatchProductDealsResult })?.data ?? response.data;
       Object.assign(result, payload);
@@ -152,13 +151,28 @@ export const publicDiscountService = {
   },
 
   /**
-   * Fetch best discount & available vouchers for a specific product.
+   * The best deal, the nearest-to-unlock deal and every offer for one product (the product page).
+   * It is the same route the cards use, asked for one id with `include=vouchers`.
    */
-  getProductDeals(productId: string, authenticated = false, signal?: AbortSignal) {
+  async getProductDeals(
+    productId: string,
+    authenticated = false,
+    signal?: AbortSignal,
+  ): Promise<ProductDealWithVouchers> {
     const client = authenticated ? userApi : publicApi;
-    return client.get<PublicProductDealDto>(
-      `/public/discounts/${encodeURIComponent(productId)}/available-product-deals-and-vouchers`,
-      { signal },
+    const response = await client.get<unknown>("/public/discounts/product-deals", {
+      params: { productIds: productId, include: "vouchers" },
+      signal,
+    });
+    const body = response.data as
+      | { data?: Record<string, ProductDealWithVouchers> }
+      | Record<string, ProductDealWithVouchers>;
+    const byProduct = (body && "data" in body && body.data ? body.data : body) as Record<
+      string,
+      ProductDealWithVouchers
+    >;
+    return (
+      byProduct[productId] ?? { productId, bestDiscount: null, unlockableDiscount: null, allVouchers: [] }
     );
   },
 

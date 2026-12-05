@@ -3,7 +3,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 
 export default function VendorsLoading() {
   return (
-    <CustomerLayout categories={[]}>
+    <CustomerLayout>
       <div className="mx-auto max-w-7xl px-4 py-10 sm:px-6 lg:px-8" aria-busy="true">
         <div className="mb-10 space-y-3 border-b border-border/50 pb-8">
           <Skeleton className="h-10 w-80 max-w-full rounded-xl" />
