@@ -27,6 +27,11 @@ Writes are not on this list: they are judged by their transaction, not by a cach
   The rest are tiny or depend on their input (referral validation, VAPID key, autocomplete, follower count).
 - The three that answer 400 are routes that need a parameter; the timing tool calls them without one.
 
+- N+1 check: after browsing every storefront page, the product, variant and image statements ran about
+  500 times each, one batched statement per request each, so no read loops over rows. The large call
+  counts left are foreign-key checks from the bulk dev-data load.
+- Alerts: p95 per route for recommendations (0.5 s), catalogue reads (0.3 s) and per-viewer reads (0.5 s).
+
 ## Rules for a new read route
 
 1. Choose its class above and set the headers on the route (`@Header('Cache-Control', ...)`): `public`
