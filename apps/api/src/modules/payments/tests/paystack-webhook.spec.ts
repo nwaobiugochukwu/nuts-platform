@@ -98,6 +98,7 @@ describe('Paystack Webhook & Payment Verification Security', () => {
       mockInbox,
       {} as never,
       confirmation,
+      {} as never,
     );
   });
 

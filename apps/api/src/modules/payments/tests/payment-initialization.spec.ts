@@ -1,14 +1,14 @@
 import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { OrderStatus, PaymentStatus, Prisma } from '@prisma/client';
 import { FakeTransactionRunner } from '@api/infrastructure/database/tests/fake-transaction-runner-spec';
-import { PaymentsService } from '../services/payments.service';
+import { PaymentInitializationService } from '../services/payment-initialization.service';
 
-describe('PaymentsService.initializeForOrder', () => {
+describe('PaymentInitializationService.initializeForOrder', () => {
   let prisma: any;
   let paystack: { assertConfigured: jest.Mock; post: jest.Mock };
   let confirmation: { confirm: jest.Mock };
   let runner: FakeTransactionRunner;
-  let service: PaymentsService;
+  let service: PaymentInitializationService;
 
   const payment = (over: Record<string, unknown> = {}, order: object = {}) => ({
     id: 'pay-1',
@@ -38,15 +38,12 @@ describe('PaymentsService.initializeForOrder', () => {
     paystack = { assertConfigured: jest.fn(), post: jest.fn() };
     confirmation = { confirm: jest.fn().mockResolvedValue(null) };
     runner = new FakeTransactionRunner(prisma);
-    service = new PaymentsService(
+    service = new PaymentInitializationService(
       prisma,
       { assertActiveAccount: jest.fn() } as never,
       { get: jest.fn().mockReturnValue('') } as never,
-      {} as never,
       paystack as never,
       runner as never,
-      {} as never,
-      {} as never,
       confirmation as never,
     );
   });
