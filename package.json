@@ -14,6 +14,7 @@
     "db:slow-queries": "bash scripts/slow-queries.sh",
     "db:dev-data": "bash scripts/dev-data/run.sh load",
     "db:dev-data:reload": "FORCE=1 bash scripts/dev-data/run.sh load",
+    "db:demo-admin": "bash scripts/dev-data/demo-admin.sh",
     "db:dev-data:check": "bash scripts/dev-data/run.sh check",
     "db:dev-data:unload": "bash scripts/dev-data/run.sh unload",
     "db:dev-data:unload:apply": "DRY=0 bash scripts/dev-data/run.sh unload",
