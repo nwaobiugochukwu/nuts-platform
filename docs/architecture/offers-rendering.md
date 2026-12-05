@@ -33,7 +33,7 @@ The server draws the page for a **guest**. A signed-in customer first sees that 
 - **Card:** the best offer as a tag and the price after it; when there is none, the offer nearest to unlocking as "add ₦X to unlock".
 - **Product page panel:** every offer, the best marked, a used offer marked "Used", an offer needing more spend showing how much.
 - **Banner:** the campaigns, rotating; a claimed one shows as claimed.
-- **Cart and checkout:** the applied offers and the totals from `GET /cart/discount-preview` (see roadmap C1 to C4); the search drawer and the cart lines do not ask for deals today.
+- **Cart and checkout:** the applied offers and the totals from `GET /cart/discount-preview` (see roadmap C1 to C4); the search drawer rows and the cart lines deliberately do not ask for deals (see the decision below).
 
 ## Rules for new screens
 
@@ -44,4 +44,8 @@ The server draws the page for a **guest**. A signed-in customer first sees that 
 
 ## Still to do
 
-The card surfaces in the last table row are fetched in the browser; moving them to the server (and the search drawer and cart lines) is the remaining part of B1b. The voucher panel and the carousels still need skeletons with reserved space (B5).
+The card surfaces in the last table row are fetched in the browser, batched in one request per shelf; moving them to the server is optional now that the deals request is not delayed (B1).
+
+## Decision: compact rows show the price, not the offer
+
+Search drawer rows and cart lines are compact: a thumbnail, a name and one price (the product's own sale price when it has one). They do not ask for deals, because a deal tag on a 64-pixel row is noise, a per-row request in a drawer that opens on every keystroke is cost, and the offers that matter are shown where they are acted on: the product card, the product page's offers panel, and the cart and checkout totals (which come from `GET /cart/discount-preview`, so a shopper is never shown a total the server did not price). The voucher panel and the carousels have skeletons with reserved space (B5).
