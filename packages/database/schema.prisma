@@ -342,6 +342,8 @@ model Product {
   reviews              Review[]
   stockHistory         StockHistory[]
   wishlistItems        WishlistItem[]
+  affinityFrom         ProductAffinity[] @relation("AffinitySource")
+  affinityTo           ProductAffinity[] @relation("AffinityTarget")
 
   @@unique([categoryId, slug])
   @@index([slug, isActive, isDeleted])
@@ -1358,4 +1360,23 @@ model PlatformConfig {
   updatedAt        DateTime @default(now()) @updatedAt @map("updated_at")
 
   @@map("platform_config")
+}
+
+/// How strongly two products are bought together (a score from 0 to 1 and how many orders), kept to
+/// the top 50 per product. Rebuilt hourly by the `product-affinity-rebuild` schedule from delivered
+/// orders; no request ever writes it. `related` and the "for you" feed read it instead of scanning
+/// orders.
+model ProductAffinity {
+  productId      String   @map("product_id")
+  otherProductId String   @map("other_product_id")
+  score          Float
+  pairCount      Int      @map("pair_count")
+  updatedAt      DateTime @default(now()) @map("updated_at")
+
+  product Product @relation("AffinitySource", fields: [productId], references: [id], onDelete: Cascade)
+  other   Product @relation("AffinityTarget", fields: [otherProductId], references: [id], onDelete: Cascade)
+
+  @@id([productId, otherProductId])
+  @@index([productId, score(sort: Desc)])
+  @@map("product_affinity")
 }

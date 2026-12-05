@@ -3,9 +3,12 @@ import { Injectable, Optional } from '@nestjs/common';
 import { PrismaService } from '@api/infrastructure/database/prisma.service';
 import { ProductCatalogService } from '@api/modules/products/services/product-catalog.service';
 import { CacheService } from '@api/infrastructure/cache/cache.service';
+import {
+  AFFINITY_SCORE_WEIGHT,
+  ProductAffinityService,
+} from './product-affinity.service';
 
 import {
-  PURCHASE_STATUSES,
   AVAILABLE_PRODUCT,
   scoreAndDiversify,
 } from '../utils/recommendation.util';
@@ -15,6 +18,7 @@ export class RelatedProductsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly products: ProductCatalogService,
+    private readonly affinity: ProductAffinityService,
     @Optional() private readonly cacheService?: CacheService,
   ) {}
 
@@ -49,23 +53,9 @@ export class RelatedProductsService {
         ]),
       ];
 
-      const coPurchased = await this.prisma.orderItem.groupBy({
-        by: ['productId'],
-        where: {
-          productId: { not: productId },
-          order: {
-            status: { in: PURCHASE_STATUSES },
-            orderItems: { some: { productId } },
-          },
-          // Availability is checked by the query that loads the candidates (active, live category, approved
-          // store, in stock), not here: filtering inside the aggregation made the database join products,
-          // categories, stores and variants for every row (about 75 ms against about 20 ms).
-        },
-        _sum: { quantity: true },
-        _count: { _all: true },
-        orderBy: { _sum: { quantity: 'desc' } },
-        take: 150,
-      });
+      // Products bought together with this one: a read of the precomputed table (rebuilt hourly), not a
+      // scan of every order that contains it.
+      const coPurchased = await this.affinity.relatedTo(productId);
       const contentCandidates = await this.prisma.product.findMany({
         where: {
           id: { not: productId },
@@ -99,8 +89,7 @@ export class RelatedProductsService {
       const coPurchaseScores = new Map(
         coPurchased.map((item) => [
           item.productId,
-          Math.log1p(item._sum.quantity ?? 0) * 4 +
-            Math.log1p(item._count._all) * 3,
+          item.score * AFFINITY_SCORE_WEIGHT,
         ]),
       );
       const contentProducts = new Map(

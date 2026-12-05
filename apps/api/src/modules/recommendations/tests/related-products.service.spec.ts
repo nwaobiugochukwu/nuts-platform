@@ -14,8 +14,8 @@ describe('RelatedProductsService', () => {
   let prisma: {
     product: { findFirst: jest.Mock; findMany: jest.Mock };
     category: { findMany: jest.Mock };
-    orderItem: { groupBy: jest.Mock };
   };
+  let affinity: { relatedTo: jest.Mock };
   let products: { findPublicCardsByIds: jest.Mock };
   let cache: { wrap: jest.Mock };
   let service: RelatedProductsService;
@@ -32,8 +32,8 @@ describe('RelatedProductsService', () => {
         findMany: jest.fn().mockResolvedValue([row('a'), row('b')]),
       },
       category: { findMany: jest.fn().mockResolvedValue([]) },
-      orderItem: { groupBy: jest.fn().mockResolvedValue([]) },
     };
+    affinity = { relatedTo: jest.fn().mockResolvedValue([]) };
     products = {
       findPublicCardsByIds: jest.fn((ids: string[]) =>
         Promise.resolve(ids.map((id) => ({ id }))),
@@ -43,6 +43,7 @@ describe('RelatedProductsService', () => {
     service = new RelatedProductsService(
       prisma as never,
       products as never,
+      affinity as never,
       cache as never,
     );
   });
@@ -51,7 +52,7 @@ describe('RelatedProductsService', () => {
     prisma.product.findFirst.mockResolvedValue(null);
 
     await expect(service.related('p1')).resolves.toEqual([]);
-    expect(prisma.orderItem.groupBy).not.toHaveBeenCalled();
+    expect(affinity.relatedTo).not.toHaveBeenCalled();
     expect(products.findPublicCardsByIds).not.toHaveBeenCalled();
   });
 
@@ -83,8 +84,8 @@ describe('RelatedProductsService', () => {
   });
 
   it('pulls in a co-purchased product from another category and ranks it', async () => {
-    prisma.orderItem.groupBy.mockResolvedValue([
-      { productId: 'far', _sum: { quantity: 40 }, _count: { _all: 25 } },
+    affinity.relatedTo.mockResolvedValue([
+      { productId: 'far', score: 0.9, pairCount: 25 },
     ]);
     prisma.product.findMany
       .mockResolvedValueOnce([row('a'), row('b')])
@@ -101,11 +102,11 @@ describe('RelatedProductsService', () => {
   });
 
   it('never recommends a co-purchased product that is no longer available', async () => {
-    // The purchase lookup does not check availability (it is cheaper that way); the query that loads
+    // The affinity table does not know about stock or visibility; the query that loads
     // the candidates does, and a product it leaves out cannot reach the shelf.
-    prisma.orderItem.groupBy.mockResolvedValue([
-      { productId: 'far', _sum: { quantity: 40 }, _count: { _all: 25 } },
-      { productId: 'sold-out', _sum: { quantity: 90 }, _count: { _all: 60 } },
+    affinity.relatedTo.mockResolvedValue([
+      { productId: 'far', score: 0.6, pairCount: 25 },
+      { productId: 'sold-out', score: 0.95, pairCount: 60 },
     ]);
     prisma.product.findMany
       .mockResolvedValueOnce([row('a')])
@@ -119,13 +120,19 @@ describe('RelatedProductsService', () => {
   });
 
   it('does not fetch a co-purchased product twice when it is already a candidate', async () => {
-    prisma.orderItem.groupBy.mockResolvedValue([
-      { productId: 'a', _sum: { quantity: 3 }, _count: { _all: 2 } },
+    affinity.relatedTo.mockResolvedValue([
+      { productId: 'a', score: 0.2, pairCount: 2 },
     ]);
 
     await service.related('p1');
 
     expect(prisma.product.findMany).toHaveBeenCalledTimes(1);
+  });
+
+  it('asks the precomputed table for what is bought together with this product, not the orders', async () => {
+    await service.related('p1');
+
+    expect(affinity.relatedTo).toHaveBeenCalledWith('p1');
   });
 
   it('caches the shelf per product for three minutes', async () => {
@@ -139,7 +146,11 @@ describe('RelatedProductsService', () => {
   });
 
   it('works without a cache', async () => {
-    const bare = new RelatedProductsService(prisma as never, products as never);
+    const bare = new RelatedProductsService(
+      prisma as never,
+      products as never,
+      affinity as never,
+    );
 
     await expect(bare.related('p1')).resolves.toHaveLength(2);
   });

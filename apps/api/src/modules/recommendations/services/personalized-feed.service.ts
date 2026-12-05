@@ -12,6 +12,10 @@ import { ProductCatalogService } from '@api/modules/products/services/product-ca
 import { CacheService } from '@api/infrastructure/cache/cache.service';
 import { PopularProductsService } from './popular-products.service';
 import {
+  AFFINITY_SCORE_WEIGHT,
+  ProductAffinityService,
+} from './product-affinity.service';
+import {
   PURCHASE_STATUSES,
   RECOMMENDATION_LIMIT,
   PERSONALIZED_RECOMMENDATION_POOL_LIMIT,
@@ -36,6 +40,7 @@ export class PersonalizedFeedService {
     private readonly transactions: TransactionRunnerService,
     private readonly products: ProductCatalogService,
     private readonly popular: PopularProductsService,
+    private readonly affinity: ProductAffinityService,
     @Optional() private readonly cacheService?: CacheService,
   ) {}
 
@@ -354,30 +359,16 @@ export class PersonalizedFeedService {
       const purchasedSeedIds = [
         ...new Set(purchases.map(({ productId }) => productId)),
       ];
-      const coPurchases = purchasedSeedIds.length
-        ? await this.prisma.orderItem.groupBy({
-            by: ['productId'],
-            where: {
-              productId: { notIn: suppressedIds },
-              order: {
-                status: { in: PURCHASE_STATUSES },
-                orderItems: { some: { productId: { in: purchasedSeedIds } } },
-              },
-              // Availability is checked by the query that loads the candidates (active, live category, approved
-              // store, in stock), not here: filtering inside the aggregation made the database join products,
-              // categories, stores and variants for every row (about 75 ms against about 20 ms).
-            },
-            _sum: { quantity: true },
-            _count: { _all: true },
-            orderBy: { _sum: { quantity: 'desc' } },
-            take: 150,
-          })
-        : [];
+      // Products bought together with what this customer bought: a read of the precomputed table
+      // (rebuilt hourly), not a scan of every order that contains those products.
+      const coPurchases = await this.affinity.forSeeds(
+        purchasedSeedIds,
+        suppressedIds,
+      );
       const coPurchaseScores = new Map(
         coPurchases.map((item) => [
           item.productId,
-          Math.log1p(item._sum.quantity ?? 0) * 4 +
-            Math.log1p(item._count._all) * 3,
+          item.score * AFFINITY_SCORE_WEIGHT,
         ]),
       );
 

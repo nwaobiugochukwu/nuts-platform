@@ -43,6 +43,10 @@ describe('PersonalizedFeedService behaviour', () => {
           new TransactionRunnerService(prisma as never, {} as never),
           products as never,
           new PopularProductsService(products as never),
+          {
+            relatedTo: jest.fn().mockResolvedValue([]),
+            forSeeds: jest.fn().mockResolvedValue([]),
+          } as never,
         ),
       };
     };
@@ -122,6 +126,10 @@ describe('PersonalizedFeedService behaviour', () => {
         new TransactionRunnerService(prisma as never, {} as never),
         products as never,
         new PopularProductsService(products as never),
+        {
+          relatedTo: jest.fn().mockResolvedValue([]),
+          forSeeds: jest.fn().mockResolvedValue([]),
+        } as never,
       );
 
       const result = await service.forYou('user-1', 'sess', 'visitor');
@@ -159,6 +167,10 @@ describe('PersonalizedFeedService behaviour', () => {
           new TransactionRunnerService(prisma as never, {} as never),
           products as never,
           new PopularProductsService(products as never),
+          {
+            relatedTo: jest.fn().mockResolvedValue([]),
+            forSeeds: jest.fn().mockResolvedValue([]),
+          } as never,
           cache as never,
         ),
       };
@@ -237,6 +249,10 @@ describe('PersonalizedFeedService behaviour', () => {
         new TransactionRunnerService(prisma as never, {} as never),
         products as never,
         new PopularProductsService(products as never),
+        {
+          relatedTo: jest.fn().mockResolvedValue([]),
+          forSeeds: jest.fn().mockResolvedValue([]),
+        } as never,
       );
 
       const result = await service.forYou('user-1', 'sess', 'visitor');

@@ -100,6 +100,16 @@ export const SCHEDULED_JOBS = [
     description: 'Remove expired voucher reservations',
   },
   {
+    name: 'product-affinity-rebuild',
+    cron: '17 * * * *',
+    timezone: 'UTC',
+    taskQueue: 'nuts-default',
+    overlap: 'SKIP',
+    timeoutMinutes: 15,
+    description:
+      'Rebuild the "bought together" table from delivered orders (related products and the for-you feed read it)',
+  },
+  {
     name: 'vendor-weekly-summary',
     cron: '0 8 * * 1',
     timezone: 'Africa/Lagos',

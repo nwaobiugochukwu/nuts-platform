@@ -10,6 +10,7 @@ import { VoucherClaimCleanupJob } from '@api/modules/discounts/jobs/voucher-clai
 import { NotificationRetentionJob } from '@api/modules/notifications/jobs/notification-retention.job';
 import { WebhookInboxService } from '@api/modules/payments/services/webhook-inbox.service';
 import { ActivityRetentionJob } from '@api/modules/tracking/jobs/activity-retention.job';
+import { ProductAffinityService } from '@api/modules/recommendations/services/product-affinity.service';
 
 interface JobHandler {
   /** The provider that owns the job. */
@@ -54,6 +55,10 @@ export const SCHEDULED_JOB_HANDLERS = {
   'voucher-claim-cleanup': {
     provider: VoucherClaimCleanupJob,
     method: 'purge',
+  },
+  'product-affinity-rebuild': {
+    provider: ProductAffinityService,
+    method: 'rebuild',
   },
   'vendor-weekly-summary': {
     provider: VendorSummaryJob,

@@ -33,10 +33,11 @@ function build(
     dismissed?: string[];
     popular?: string[];
     purchases?: Array<{ productId: string; quantity: number }>;
+    /** What the affinity table says goes with the customer's purchases. */
     coPurchased?: Array<{
       productId: string;
-      _sum: { quantity: number };
-      _count: { _all: number };
+      score: number;
+      pairCount: number;
     }>;
     clicks?: EventRow[];
   } = {},
@@ -58,7 +59,6 @@ function build(
     },
     orderItem: {
       findMany: jest.fn().mockResolvedValue(opts.purchases ?? []),
-      groupBy: jest.fn().mockResolvedValue(opts.coPurchased ?? []),
     },
     wishlistItem: { findMany: jest.fn().mockResolvedValue([]) },
     cartItem: { findMany: jest.fn().mockResolvedValue([]) },
@@ -104,14 +104,19 @@ function build(
     wrap: jest.fn((_k: string, _t: number, fn: () => unknown) => fn()),
     invalidateRecommendations: jest.fn().mockResolvedValue(undefined),
   };
+  const affinity = {
+    forSeeds: jest.fn().mockResolvedValue(opts.coPurchased ?? []),
+    relatedTo: jest.fn().mockResolvedValue([]),
+  };
   const service = new PersonalizedFeedService(
     prisma as never,
     transactions as never,
     products as never,
     popular as never,
+    affinity as never,
     cache as never,
   );
-  return { service, prisma, products, popular, cache };
+  return { service, prisma, products, popular, cache, affinity };
 }
 
 describe('PersonalizedFeedService', () => {
@@ -370,18 +375,19 @@ describe('PersonalizedFeedService', () => {
     });
 
     it('uses what a signed-in shopper bought to find what other buyers also bought', async () => {
-      const { service, prisma } = build({
+      const { service, affinity } = build({
         catalog: [product('bought', 'c1'), product('also', 'c2')],
         purchases: [{ productId: 'bought', quantity: 2 }],
-        coPurchased: [
-          { productId: 'also', _sum: { quantity: 9 }, _count: { _all: 4 } },
-        ],
+        coPurchased: [{ productId: 'also', score: 0.5, pairCount: 4 }],
       });
 
       const result = await service.forYou('u1');
 
-      const where = prisma.orderItem.groupBy.mock.calls[0][0].where;
-      expect(where.order.orderItems.some.productId.in).toEqual(['bought']);
+      // It asks the precomputed table about what was bought, and leaves out what must not come back.
+      expect(affinity.forSeeds).toHaveBeenCalledWith(
+        ['bought'],
+        expect.arrayContaining(['bought']),
+      );
       expect(result.map((p) => p.id)).toContain('also');
     });
 

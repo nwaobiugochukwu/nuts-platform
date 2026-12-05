@@ -36,6 +36,7 @@ import { CartModule } from '@api/modules/cart/cart.module';
 import { DiscountsModule } from '@api/modules/discounts/discounts.module';
 import { NotificationsModule } from '@api/modules/notifications/notifications.module';
 import { TrackingModule } from '@api/modules/tracking/tracking.module';
+import { ProductAffinityModule } from '@api/modules/recommendations/product-affinity.module';
 
 /**
  * A deliberately slim module for the workflows process: it loads only
@@ -71,6 +72,7 @@ import { TrackingModule } from '@api/modules/tracking/tracking.module';
     DiscountsModule,
     NotificationsModule,
     TrackingModule,
+    ProductAffinityModule,
   ],
   providers: [
     SampleActivities,
