@@ -383,6 +383,7 @@ services:
     volumes:
       - ../ops/prometheus/prometheus.dev.yml:/etc/prometheus/prometheus.yml:ro
       - ../ops/prometheus/alerts.yml:/etc/prometheus/alerts.yml:ro
+      - ../ops/prometheus/slo.yml:/etc/prometheus/slo.yml:ro
     networks:
       - nuts_net
 

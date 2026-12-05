@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  checkFileName, checkClassName, checkModuleEntry, checkConsumerLocation, checkSpecLocation, checkAlias, checkLoadingScreens, expectedClassName, parseFileName, pascal,
+  checkFileName, checkClassName, checkModuleEntry, checkConsumerLocation, checkSpecLocation, checkAlias, checkLoadingScreens, checkSingleRoutePaths, expectedClassName, parseFileName, pascal,
 } from "./architecture-layout-rules.mjs";
 
 test("accepts <kebab-name>.<allowed-kind>.ts and rejects the rest", () => {
@@ -84,4 +84,10 @@ test("a storefront page without a loading screen is reported; other groups are n
   const problems = checkLoadingScreens(pages, ["(storefront)/cart/loading.tsx"]);
   assert.equal(problems.length, 1);
   assert.match(problems[0], /\(storefront\)\/wallet has no loading\.tsx/);
+});
+
+test("a route decorator with a list of paths is reported", () => {
+  assert.deepEqual(checkSingleRoutePaths("@Controller('orders')\n@Get(':id')"), []);
+  assert.equal(checkSingleRoutePaths("@Get(['a', 'b'])").length, 1);
+  assert.equal(checkSingleRoutePaths("@Controller( ['x','y'] )").length, 1);
 });

@@ -62,7 +62,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-  checkAlias, checkClassName, checkConsumerLocation, checkFileName, checkLoadingScreens, checkModuleEntry, checkSpecLocation,
+  checkAlias, checkClassName, checkConsumerLocation, checkFileName, checkLoadingScreens, checkModuleEntry, checkSingleRoutePaths, checkSpecLocation,
 } from "./architecture-layout-rules.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -132,6 +132,9 @@ for (const file of walk(API_SRC)) {
       const allowed = spec === "@temporalio/workflow" || spec.startsWith(".");
       if (!allowed) violations.push(`[api:4] ${r} imports "${spec}" (workflow code may only import @temporalio/workflow and relative pure modules)`);
     }
+  }
+  if (!isSpec && /\.controller\.ts$/.test(r)) {
+    for (const problem of checkSingleRoutePaths(fs.readFileSync(file, "utf8"))) violations.push(`[api:8] ${r}: ${problem}`);
   }
   if (!isSpec && !r.startsWith("apps/api/src/modules/audit/")) {
     const calls = (fs.readFileSync(file, "utf8").match(DIRECT_AUDIT_CALL) ?? []).length;

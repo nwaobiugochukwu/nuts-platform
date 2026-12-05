@@ -1,0 +1,64 @@
+# Service level objectives as recording rules, so Grafana and the alerts read ready-made ratios.
+# The targets and what to do when one is missed are in docs/operations/slos.md. Each ratio is "good
+# events / all events" over a window; the error budget is 1 minus the target.
+groups:
+  - name: nuts-slo
+    interval: 30s
+    rules:
+      # Availability: requests that did not fail on our side (anything but 5xx).
+      - record: slo:api_availability:ratio_rate5m
+        expr: |
+          1 - ((sum(rate(nuts_http_request_duration_seconds_count{status="5xx"}[5m])) or vector(0))
+               / clamp_min(sum(rate(nuts_http_request_duration_seconds_count[5m])), 0.001))
+      - record: slo:api_availability:ratio_rate1h
+        expr: |
+          1 - ((sum(rate(nuts_http_request_duration_seconds_count{status="5xx"}[1h])) or vector(0))
+               / clamp_min(sum(rate(nuts_http_request_duration_seconds_count[1h])), 0.001))
+
+      # Catalogue reads: share answered within 300 ms.
+      - record: slo:catalogue_latency:ratio_rate5m
+        expr: |
+          sum(rate(nuts_http_request_duration_seconds_bucket{le="0.25", route=~"/api/v1/(discover|categories|public/discounts/.*|products.*|vendors.*)", status=~"2.."}[5m]))
+          / clamp_min(sum(rate(nuts_http_request_duration_seconds_count{route=~"/api/v1/(discover|categories|public/discounts/.*|products.*|vendors.*)", status=~"2.."}[5m])), 0.001)
+
+      # Every request: share answered within 1 s.
+      - record: slo:api_latency:ratio_rate5m
+        expr: |
+          sum(rate(nuts_http_request_duration_seconds_bucket{le="1", status=~"2.."}[5m]))
+          / clamp_min(sum(rate(nuts_http_request_duration_seconds_count{status=~"2.."}[5m])), 0.001)
+
+      # Events: share of queue messages that started within a minute of being queued.
+      - record: slo:event_delivery:ratio_rate5m
+        expr: |
+          sum(rate(nuts_consumer_queue_wait_seconds_bucket{le="60"}[5m]))
+          / clamp_min(sum(rate(nuts_consumer_queue_wait_seconds_count[5m])), 0.001)
+
+      # Events: share of consumed messages that did not end up dead-lettered.
+      - record: slo:event_success:ratio_rate1h
+        expr: |
+          1 - ((sum(rate(nuts_consumer_messages_total{outcome="dead-lettered"}[1h])) or vector(0))
+               / clamp_min(sum(rate(nuts_consumer_messages_total[1h])), 0.001))
+
+  - name: nuts-slo-alerts
+    rules:
+      # Fast burn: at this rate a 99.5% monthly budget is gone in about two days. Needs traffic to mean anything.
+      - alert: AvailabilityBudgetBurning
+        expr: |
+          slo:api_availability:ratio_rate1h < 0.99
+          and slo:api_availability:ratio_rate5m < 0.99
+          and sum(rate(nuts_http_request_duration_seconds_count[5m])) > 0.1
+        for: 5m
+        labels: { severity: critical }
+        annotations:
+          summary: The availability objective (99.5%) is being missed
+          description: More than 1% of requests failed with 5xx over both the last hour and the last 5 minutes. See docs/operations/slos.md.
+
+      - alert: EventDeliverySlow
+        expr: |
+          slo:event_delivery:ratio_rate5m < 0.95
+          and sum(rate(nuts_consumer_queue_wait_seconds_count[5m])) > 0.05
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: Fewer than 95% of events start within a minute
+          description: Consumers are behind. Check the busiest queues on the dashboard and QueueBacklog.

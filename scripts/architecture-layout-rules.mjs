@@ -123,3 +123,13 @@ export function checkLoadingScreens(pagePaths, loadingPaths) {
     .filter((dir) => !loading.has(dir))
     .map((dir) => `route src/app/${dir} has no loading.tsx (use PageSkeleton from components/feedback)`);
 }
+
+/**
+ * One resource, one URL: a controller or route decorator may not take a list of paths, which is how a
+ * second (legacy) URL for the same handler gets added. Returns the offending decorators.
+ */
+export function checkSingleRoutePaths(source) {
+  return [...source.matchAll(/@(Controller|Get|Post|Put|Patch|Delete|All)\(\s*\[/g)].map(
+    (m) => `@${m[1]}([...]) gives one handler several URLs; keep one canonical route`,
+  );
+}
