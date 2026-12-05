@@ -4,7 +4,10 @@ import { ConfigService } from '@nestjs/config';
 import { Prisma } from '@prisma/client';
 import { SentryExceptionCaptured } from '@sentry/nestjs';
 import type { Request, Response } from 'express';
-import { getPrismaErrorDetail } from '@api/common/utils/prisma-error.util';
+import {
+  getPrismaErrorDetail,
+  isDatabaseUnavailable,
+} from '@api/common/utils/prisma-error.util';
 
 /** Shape returned by NestJS HttpException.getResponse() when validation fails. */
 interface HttpExceptionBody {
@@ -114,6 +117,15 @@ export class GlobalExceptionFilter implements ExceptionFilter {
           meta = res.meta;
         }
       }
+    }
+
+    // The database is down or unreachable: tell the client to retry, rather than report a bug.
+    else if (isDatabaseUnavailable(exception)) {
+      status = HttpStatus.SERVICE_UNAVAILABLE;
+      message = 'The service is temporarily unavailable. Please try again.';
+      errorCode = 'SERVICE_UNAVAILABLE';
+      retryAfter = 5;
+      response.setHeader('Retry-After', String(retryAfter));
     }
 
     // Prisma exceptions

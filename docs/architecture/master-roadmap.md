@@ -29,11 +29,11 @@ This section is the current truth. Where it disagrees with sections 1 to 7 below
 | 6.5 follow-up | Keep splitting the services still over 1,000 lines: `products` (1,837), `users` (1,463), `cart` (1,258), `product-variants` (1,191), `order-checkout` (1,170), `categories` (1,097), `refresh-session` (1,093), `vendors` (1,041) | By use case, with the tests moved along | **Progress 5 Dec: `cart` (1,258 to about 900 lines: query shapes and response mapping to `cart/utils`) and `order-checkout` (1,170 to about 830: cart shape, stock-taking and shipping address to `orders/utils`) are under 1,000; the others wait until they are edited.**
 | 6.7 follow-up | A "why am I seeing this" line per shelf item (the source is already in the response) and per-shelf measurement in the admin report | |
 | 6.8 part 2 | Merge `product_views`, `search_queries` and `recommendation_events` into the one `shopper_activity` table | Optional: moves the biggest tables and every reader; only after measurement |
-| 7.1 | Runbooks still missing: Redis down, RabbitMQ down, Brevo down, Paystack down, a bad migration | Dead letters, release and recovery, and the resilience drills exist |
+| 7.1 | Runbooks still missing: Redis down, RabbitMQ down, Brevo down, Paystack down, a bad migration | Dead letters, release and recovery, and the resilience drills exist | **Done 5 Dec: [Dependency outages](../operations/runbooks/dependency-outages.md) (Redis, RabbitMQ, Postgres, Brevo, Paystack, bad migration).**
 | 7.2 | SLOs and alert tuning from the dashboard (latency, error rate, queue age) | Use the budgets in phase O |
-| 7.4 | Chaos checks, the rest: kill the api, RabbitMQ, Redis and Postgres during traffic | Temporal, the worker and a consumer copy are done |
+| 7.4 | Chaos checks, the rest: kill the api, RabbitMQ, Redis and Postgres during traffic | Temporal, the worker and a consumer copy are done | **Done 5 Dec: drills 4 to 7 (Redis, RabbitMQ, Postgres, api kill). Found and fixed: a Redis outage made every request wait 10 s (now 1.5 s cut-off), and a Postgres outage answered 400 or after 17 s (now 503 with Retry-After).**
 | 7.5 | ~~Backup and restore drill~~ | **Done 5 December 2026:** `npm run db:restore-drill` dumps the live database, restores it into a scratch one and compares every table (48 tables, 222,101 rows matched). See [Backup and restore](../operations/runbooks/backup-and-restore.md) |
-| 7.6 | Secrets inventory and rotation plan (including the Temporal key); PII and log redaction review | Retention and the audit trail are documented |
+| 7.6 | Secrets inventory and rotation plan (including the Temporal key); PII and log redaction review | Retention and the audit trail are documented | **Done 5 Dec: [Secrets and personal data](../operations/secrets-and-pii.md); personal data added to log redaction with a test. Rotating the Temporal key is still yours.**
 | 7.7 | API deprecation: remove the legacy route aliases on a published date | First find the aliases and who still calls them |
 | 7.8 | ADRs still missing: "local only", and "fully event-driven" as one record | ADRs 0001 to 0007 exist |
 | 8.4 | Fulfillment on Temporal | Needs phase 9 |
@@ -408,7 +408,7 @@ Read-only audit of fault isolation, independent scaling, database connections, m
 | 7.3 | Load-test baseline (checkout, feeds, search) and a recorded capacity limit | todo |
 | 7.4 | Chaos checks: kill worker, jobs, api, broker, Redis during traffic | todo |
 | 7.5 | Backup and restore drill for the database | todo |
-| 7.6 | Secrets inventory and rotation plan; PII and log redaction review; data retention and account deletion policy | todo |
+| 7.6 | Secrets inventory and rotation plan; PII and log redaction review; data retention and account deletion policy | todo | **Done 5 Dec: [Secrets and personal data](../operations/secrets-and-pii.md); personal data added to log redaction with a test. Rotating the Temporal key is still yours.**
 | 7.7 | API deprecation: remove the legacy route aliases on a published date | todo |
 | 7.8 | ADRs for the decisions in this plan (event model, layout, naming, hosting, Temporal) | todo |
 

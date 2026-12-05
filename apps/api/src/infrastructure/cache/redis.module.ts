@@ -17,10 +17,13 @@ export * from './redis.constants';
         const redisUrl = configService.getOrThrow<string>('REDIS_URL');
 
         const client = new Redis(redisUrl, {
-          maxRetriesPerRequest: 3,
+          // Fail fast: when Redis is down a request must fall back (cache miss, per-instance rate
+          // counters) in about a second, not wait ten for a command that cannot be answered.
+          maxRetriesPerRequest: 1,
           enableOfflineQueue: true,
           connectTimeout: 10000,
-          commandTimeout: 10000,
+          commandTimeout:
+            Number(configService.get('REDIS_COMMAND_TIMEOUT_MS')) || 1500,
           keepAlive: 10000,
           enableReadyCheck: true,
           lazyConnect: false,

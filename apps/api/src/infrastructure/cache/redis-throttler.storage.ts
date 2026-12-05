@@ -49,6 +49,17 @@ export class RedisThrottlerStorage implements ThrottlerStorage {
     const redisKey = `ratelimit:${throttlerName}:${key}`;
     const blockSeconds = Math.ceil(blockDuration / 1000);
 
+    // Not connected: use the per-instance counters at once instead of waiting for a command to time out.
+    if (this.redis.status && this.redis.status !== 'ready') {
+      return this.incrementEmergencyCounter(
+        `${throttlerName}:${key}`,
+        ttl,
+        limit,
+        blockDuration,
+        Date.now(),
+      );
+    }
+
     try {
       const [totalHitsRaw, timeToExpireRaw] = (await this.redis.eval(
         RedisThrottlerStorage.RATE_LIMIT_SCRIPT,

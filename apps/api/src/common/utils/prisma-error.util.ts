@@ -11,6 +11,32 @@ export interface PrismaErrorResponse {
   message: string;
 }
 
+/** Prisma codes that mean the database could not be reached or a connection could not be had in time. */
+const DATABASE_UNAVAILABLE_CODES = new Set([
+  'P1001', // cannot reach the server
+  'P1002', // server reached but timed out
+  'P1008', // operation timed out
+  'P1017', // server closed the connection
+  'P2024', // timed out getting a connection from the pool
+]);
+
+const DATABASE_UNAVAILABLE_MESSAGE =
+  /ECONNREFUSED|ECONNRESET|ETIMEDOUT|EAI_AGAIN|Connection terminated|timeout exceeded when trying to connect|Can't reach database server|the database system is (starting up|shutting down)/i;
+
+/**
+ * True when the error says the database is down or unreachable (not that the request was wrong), so
+ * the caller can answer 503 and the client can retry, instead of a 400 or 500 that looks like a bug.
+ */
+export function isDatabaseUnavailable(error: unknown): boolean {
+  if (error instanceof Prisma.PrismaClientInitializationError) return true;
+  if (error instanceof Prisma.PrismaClientKnownRequestError) {
+    return DATABASE_UNAVAILABLE_CODES.has(error.code);
+  }
+  return (
+    error instanceof Error && DATABASE_UNAVAILABLE_MESSAGE.test(error.message)
+  );
+}
+
 export function getPrismaErrorDetail(
   error: Prisma.PrismaClientKnownRequestError,
 ): PrismaErrorResponse {
@@ -45,6 +71,15 @@ export function getPrismaErrorDetail(
         message,
       };
     }
+    case 'P1001':
+    case 'P1002':
+    case 'P1008':
+    case 'P1017':
+    case 'P2024':
+      return {
+        status: HttpStatus.SERVICE_UNAVAILABLE,
+        message: 'The service is temporarily unavailable. Please try again.',
+      };
     case 'P2021':
     case 'P2022':
       // Missing tables/columns are deployment or schema drift errors, not

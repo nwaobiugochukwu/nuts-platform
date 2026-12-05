@@ -31,3 +31,38 @@ describe('pinoLoggerConfig mixin', () => {
     });
   });
 });
+
+describe('log redaction', () => {
+  const redactedPaths = () => {
+    const http = pinoLoggerConfig().pinoHttp as {
+      redact: { paths: string[]; remove: boolean };
+    };
+    return http.redact;
+  };
+
+  it('removes credentials, tokens and one-time codes from request logs', () => {
+    const { paths, remove } = redactedPaths();
+    expect(remove).toBe(true);
+    expect(paths).toEqual(
+      expect.arrayContaining([
+        'req.headers.authorization',
+        'req.headers.cookie',
+        'req.body.password',
+        'req.body.refreshToken',
+        'req.body.otp',
+      ]),
+    );
+  });
+
+  it('removes the personal data a request body can carry', () => {
+    expect(redactedPaths().paths).toEqual(
+      expect.arrayContaining([
+        'req.body.email',
+        'req.body.phone',
+        'req.body.fullName',
+        'req.body.street',
+        'req.body.shippingAddress',
+      ]),
+    );
+  });
+});

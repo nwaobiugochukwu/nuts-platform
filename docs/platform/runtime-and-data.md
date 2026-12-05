@@ -44,7 +44,7 @@ Governs how the NestJS API communicates with PostgreSQL, manages connection life
   - *How NUTS Solved It:* The checked-in environment example separates runtime `DATABASE_URL` from migration `DIRECT_URL`. The actual host and ports come from the configured database provider; when a transaction pooler is used at runtime, point migrations at a direct/session connection.
 
 ### Current backend configuration
-- **Runtime PostgreSQL Pool:** `@prisma/adapter-pg` owns the API process pool. `DB_CONNECTION_LIMIT` defaults to 15 in code; `DB_IDLE_TIMEOUT_MS` defaults to 300,000 ms; `DB_POOL_TIMEOUT` defaults to 30 seconds. The pool enables TCP keepalive. The checked-in example overrides some defaults, so deployed values must be read from deployment configuration.
+- **Runtime PostgreSQL Pool:** `@prisma/adapter-pg` owns the API process pool. `DB_CONNECTION_LIMIT` defaults to 15 in code; `DB_IDLE_TIMEOUT_MS` defaults to 300,000 ms; `DB_POOL_TIMEOUT` defaults to 5 seconds. The pool enables TCP keepalive. The checked-in example overrides some defaults, so deployed values must be read from deployment configuration.
 - **Migration URL:** `DIRECT_URL` is provided separately in the example for migration tooling when the runtime URL points to a transaction pooler. Pooler host/port details are provider-specific rather than a fixed in-repository topology.
 
 ### Application interaction

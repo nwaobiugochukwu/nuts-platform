@@ -1,6 +1,6 @@
 # Resilience drills
 
-Three checks that prove the stack survives the failures it is built for. Run them on the local stack (`npm run dev`) after changing queues, consumers, workflows or the process layout. Last run: 4 December 2026, all passed.
+Seven checks that prove the stack survives the failures it is built for. Run them on the local stack (`npm run dev`) after changing queues, consumers, workflows or the process layout. Last run: 4 December 2026, all passed.
 
 ## 1. Temporal server restarts while a workflow is waiting
 
@@ -51,3 +51,44 @@ Same as drill 1, but run `docker restart nuts-dev-workflows` about 8 seconds in 
 **Pass:** work done equals the number of distinct messages, skipped equals the number of repeats, and nothing is left in the queues.
 
 **Result (4 Dec 2026):** 80 distinct messages produced 80 runs (43 and 37 across the two copies) and all 20 repeats were skipped. With one copy killed mid-burst, 300 of 300 messages were processed (279 and 21) and every queue ended empty. The guard behind this is `ProcessedEventService.runOnce` (a claim row per consumer and message id), described in [Dead letters and failed events](dead-letters.md).
+
+## 4. Redis stops during traffic (5 December 2026)
+
+**Proves:** a cache outage degrades to the database quickly and recovers by itself.
+
+```bash
+docker stop nuts-dev-redis      # probe categories, products, campaigns, the starter shelf, /health/ready
+docker start nuts-dev-redis
+```
+
+**Found:** before the fix every request waited about 10 s (the Redis command timeout) and the first pass
+returned the data only after that wait. **Fixed:** commands are cut off after 1.5 s
+(`REDIS_COMMAND_TIMEOUT_MS`), rate limiting counts per process at once when Redis is not ready.
+**Result:** reads answered in 17 to 200 ms with Redis down, `/health/ready` answered 503 (by design) and returned to 200 within
+10 s of Redis starting.
+
+## 5. RabbitMQ stops during traffic (5 December 2026)
+
+**Proves:** writes never wait on the broker and no event is lost.
+
+```bash
+docker stop nuts-dev-rabbitmq   # sign in, add to the cart, clear the cart; count outbox_events by status
+docker start nuts-dev-rabbitmq
+```
+
+**Result:** every request succeeded; one event stayed `PENDING` while the broker was down; the events program logged
+"relay paused", reconnected about 35 s after the broker returned, bound its 32 consumers and the event became `PUBLISHED`.
+
+## 6. Postgres stops during traffic (5 December 2026)
+
+**Proves:** a database outage is reported as "try again", not as a bug, and recovery needs no restart.
+
+**Found:** the first run answered after 7 to 17 s and one route answered 400 (an unmapped connection error).
+**Fixed:** connection failures and pool timeouts (`P1001`, `P1002`, `P1008`, `P1017`, `P2024`, driver messages)
+answer 503 with `Retry-After: 5`; the pool wait defaults to 5 s (`DB_POOL_TIMEOUT`).
+**Result:** cached reads answered in about 50 ms, database reads answered 503 in 4 to 10 s (a local `.env` still set the pool wait to 15), and all routes were 200 again within seconds of Postgres being healthy.
+
+## 7. The api process is killed (5 December 2026)
+
+`pkill -9` on the api's Node process: the process manager restarted it and `/health/ready` answered 200 again
+15 s later. The events and workflows programs were not affected.

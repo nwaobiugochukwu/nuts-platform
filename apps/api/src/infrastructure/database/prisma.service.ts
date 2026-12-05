@@ -122,7 +122,7 @@ export class PrismaService
      * This prevents requests from hanging indefinitely when the database is
      * unavailable or the pool is exhausted.
      */
-    const connectionTimeoutMs = getNumber('DB_POOL_TIMEOUT', 30, 1) * 1_000;
+    const connectionTimeoutMs = getNumber('DB_POOL_TIMEOUT', 5, 1) * 1_000;
 
     /**
      * Server-side limits, set on every pooled connection so one bad query cannot hold a
