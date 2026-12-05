@@ -5,6 +5,7 @@ import { orderService,paymentService } from "@/api";
 import { getApiErrorMessage } from "@/api/core/error";
 import { CustomerLayout } from "@/components/layout/CustomerLayout";
 import { ConfirmDialog } from "@/components/modal/ConfirmDialog";
+import { OrderParcelTimeline } from "@/components/domain/fulfillment/OrderParcelTimeline";
 import { OrderStatusBadge } from "@/components/domain/order/OrderItemSnapshot";
 import { WriteReviewDialog } from "@/components/domain/review/WriteReviewDialog";
 import { Button } from "@/components/ui/button";
@@ -436,6 +437,12 @@ export default function OrderDetailPage() {
             </div>
           </div>
         </div>
+
+        {!isCancelled && order.status !== "PENDING" && (
+          <div className="mt-4 sm:mt-6">
+            <OrderParcelTimeline orderId={order.id} />
+          </div>
+        )}
 
         {/* Content Split: Items & Summary */}
         <div className="grid grid-cols-1 gap-5 sm:gap-8 lg:grid-cols-3">

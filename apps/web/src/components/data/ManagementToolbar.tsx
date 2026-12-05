@@ -24,6 +24,7 @@ export function ManagementToolbar({
   isLoading,
   actions,
   className,
+  hideSearch = false,
 }: {
   value: string;
   onChange: (value: string) => void;
@@ -40,6 +41,8 @@ export function ManagementToolbar({
   isLoading?: boolean;
   actions?: ReactNode;
   className?: string;
+  /** For lists that are filtered by status only. */
+  hideSearch?: boolean;
 }) {
   const hasActiveFilters = Boolean(value || filterValue || secondaryFilterValue);
 
@@ -47,6 +50,7 @@ export function ManagementToolbar({
     <div className={cn("flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between", className)}>
       <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2.5">
         {/* Search input with icons */}
+        {!hideSearch && (
         <div className="relative min-w-0 w-full flex-1 max-w-md sm:min-w-[240px]">
           <Search className="pointer-events-none absolute left-3.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground/70" />
           <Input
@@ -69,6 +73,7 @@ export function ManagementToolbar({
             </button>
           )}
         </div>
+        )}
 
         {/* Primary Filter */}
         {onFilterChange && filters.length > 0 && (

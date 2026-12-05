@@ -100,6 +100,16 @@ export const SCHEDULED_JOBS = [
     description: 'Remove expired voucher reservations',
   },
   {
+    name: 'fulfillment-late-handovers',
+    cron: '*/15 * * * *',
+    timezone: 'UTC',
+    taskQueue: 'nuts-default',
+    overlap: 'SKIP',
+    timeoutMinutes: 5,
+    description:
+      'Mark vendor handovers that are past their due time as late, so the hub and the vendor see them',
+  },
+  {
     name: 'product-affinity-rebuild',
     cron: '17 * * * *',
     timezone: 'UTC',

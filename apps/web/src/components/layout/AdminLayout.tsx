@@ -12,6 +12,7 @@ import {
   Tag,
   UserCheck,
   Users,
+  Warehouse,
 } from "lucide-react";
 import type { ReactNode } from "react";
 import { AdminHeader } from "./AdminHeader";
@@ -39,6 +40,7 @@ const NAV_GROUPS: PanelNavigationGroup[] = [
       { href: "/admin/product", label: "Products", icon: Package },
       { href: "/admin/category", label: "Categories", icon: Layers },
       { href: "/admin/order", label: "Orders", icon: ShoppingCart },
+      { href: "/admin/hub", label: "Hub", icon: Warehouse },
       { href: "/admin/discount", label: "Discounts", icon: Tag },
     ],
   },

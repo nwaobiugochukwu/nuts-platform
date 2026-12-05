@@ -40,6 +40,7 @@ import { ProductsModule } from './modules/products/products.module';
 import { CategoriesModule } from './modules/categories/categories.module';
 import { CartModule } from './modules/cart/cart.module';
 import { OrdersModule } from './modules/orders/orders.module';
+import { FulfillmentModule } from './modules/fulfillment/fulfillment.module';
 import { DiscountsModule } from './modules/discounts/discounts.module';
 import { PaymentsModule } from './modules/payments/payments.module';
 import { WalletsModule } from './modules/wallets/wallets.module';
@@ -102,6 +103,7 @@ import { RecommendationsModule } from './modules/recommendations/recommendations
     CategoriesModule,
     CartModule,
     OrdersModule,
+    FulfillmentModule,
     DiscountsModule,
     PaymentsModule,
     WalletsModule,

@@ -30,6 +30,7 @@ import { AuditModule } from '@api/modules/audit/audit.module';
 import { CartConsumersModule } from '@api/modules/cart/cart-consumers.module';
 import { NotificationsConsumersModule } from '@api/modules/notifications/notifications-consumers.module';
 import { OpsAlertsConsumersModule } from '@api/modules/notifications/ops-alerts-consumers.module';
+import { FulfillmentConsumersModule } from '@api/modules/fulfillment/fulfillment-consumers.module';
 import { OrdersConsumersModule } from '@api/modules/orders/orders-consumers.module';
 import { PaymentsConsumersModule } from '@api/modules/payments/payments-consumers.module';
 import { PlatformConsumersModule } from '@api/modules/platform/platform-consumers.module';
@@ -43,6 +44,7 @@ import { WalletsConsumersModule } from '@api/modules/wallets/wallets-consumers.m
 /** Every consumer wiring module, by domain. The compiler rejects a domain with no module. */
 export const CONSUMER_MODULES: Record<ConsumerDomain, Type<unknown>> = {
   orders: OrdersConsumersModule,
+  fulfillment: FulfillmentConsumersModule,
   payments: PaymentsConsumersModule,
   wallets: WalletsConsumersModule,
   notifications: NotificationsConsumersModule,
