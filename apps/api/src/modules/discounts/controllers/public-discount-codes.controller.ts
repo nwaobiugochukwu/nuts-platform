@@ -17,6 +17,8 @@ export class PublicDiscountCodesController {
 
   @Get('campaigns')
   @OptionalAuth()
+  // Per viewer (first-order and used offers differ), so never in a shared cache.
+  @Header('Cache-Control', 'private, max-age=30')
   @ApiOperation({
     summary:
       'Get active platform-wide discount campaigns for storefront announcement banner',

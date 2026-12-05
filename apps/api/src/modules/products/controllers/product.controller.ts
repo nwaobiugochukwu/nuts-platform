@@ -47,6 +47,7 @@ export class ProductController {
    */
   @ModerateThrottle()
   @Get()
+  @Header('Cache-Control', 'public, max-age=30, stale-while-revalidate=120')
   @ApiOperation({
     summary: 'List and search products',
     description:
