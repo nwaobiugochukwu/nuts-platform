@@ -324,6 +324,12 @@ export class CsrfMiddleware implements NestMiddleware {
       return true;
     }
 
+    // 2b. Browser page timings (navigator.sendBeacon cannot add the CSRF header). The route only adds
+    // one sample to a histogram and the origin is verified above.
+    if (/\/telemetry\/web-vitals$/.test(cleanPath)) {
+      return true;
+    }
+
     // 3. Referral code validation (unauthenticated public pre-check during registration)
     if (/\/(account|users)?\/?referral\/validate($|\/.*)/.test(cleanPath)) {
       return true;

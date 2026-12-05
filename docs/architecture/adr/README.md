@@ -8,6 +8,7 @@ This directory records consequential architecture choices and their validation h
 - [ADR 0002: Hub-consolidated fulfillment with distance-priced, tracked delivery in Lagos](0002-hub-consolidated-fulfillment-and-lagos-delivery.md) — accepted, not yet implemented.
 - [ADR 0003: Independent processes under PM2, an asynchronous audit pipeline and Temporal for durable workflows](0003-process-model-audit-pipeline-and-durable-workflows.md) — proposed, not yet implemented.
 - [ADR 0004: Operational safety and environment parity](0004-operational-safety-and-environment-parity.md) — accepted; implemented on the release branch, not yet merged or deployed.
+- [ADR 0008: Stay on NestJS's Express adapter](0008-stay-on-the-express-adapter.md) — accepted; measured about 30% more throughput on Fastify, not worth porting the security and payment layers.
 
 The [template](0000-template.md) is available for new decisions.
 

@@ -1,6 +1,9 @@
 "use client";
 
 import { recommendationService } from "@/api";
+import type { PublicProductDealDto } from "@/api/dto/discount";
+import type { ProductCardDto } from "@/api/dto/product";
+import { RelatedShelfSkeletonGrid } from "@/components/domain/product/detail/RelatedShelfSkeleton";
 import { RecommendationProductCard } from "@/components/domain/product/RecommendationProductCard";
 import { Button } from "@/components/ui/button";
 import { useBatchProductDeals } from "@/hooks/use-product-deals";
@@ -11,7 +14,17 @@ import { useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 
 /** "You may also like": products bought with, or similar to, this one. */
-export function RelatedProductsShelf({ productId }: { productId?: string }) {
+export function RelatedProductsShelf({
+  productId,
+  initialProducts,
+  initialDeals,
+}: {
+  productId?: string;
+  /** The shelf the server drew the page with, so it is there on first paint. */
+  initialProducts?: ProductCardDto[];
+  /** The deals for those products as a guest sees them (see `useBatchProductDeals`). */
+  initialDeals?: Record<string, PublicProductDealDto>;
+}) {
   const recommendationSessionId = useRecommendationSessionId();
   const [relatedRequestId, setRelatedRequestId] = useState("");
 
@@ -20,6 +33,7 @@ export function RelatedProductsShelf({ productId }: { productId?: string }) {
     queryFn: async () =>
       productId ? (await recommendationService.related(productId)).data : [],
     enabled: Boolean(productId),
+    initialData: initialProducts && initialProducts.length > 0 ? initialProducts : undefined,
     staleTime: 1000 * 60 * 5,
   });
   const relatedProducts = useMemo(
@@ -30,7 +44,7 @@ export function RelatedProductsShelf({ productId }: { productId?: string }) {
     () => relatedProducts.map(({ id }) => id),
     [relatedProducts],
   );
-  const { data: relatedDealsMap } = useBatchProductDeals(relatedProductIds);
+  const { data: relatedDealsMap } = useBatchProductDeals(relatedProductIds, initialDeals);
 
   // A new request id for every product, so impressions and clicks are attributed to the right shelf view.
   useEffect(() => {
@@ -63,21 +77,7 @@ export function RelatedProductsShelf({ productId }: { productId?: string }) {
         </div>
       </div>
 
-      {productId && relatedProductsQuery.isPending && (
-        <div
-          className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-5 lg:grid-cols-4"
-          role="status"
-        >
-          <span className="sr-only">Loading similar products</span>
-          {Array.from({ length: 4 }, (_, index) => (
-            <div key={index} className="animate-pulse">
-              <div className="aspect-[3/4] rounded-2xl bg-muted" />
-              <div className="mt-3 h-4 w-3/4 rounded bg-muted" />
-              <div className="mt-2 h-4 w-1/3 rounded bg-muted" />
-            </div>
-          ))}
-        </div>
-      )}
+      {productId && relatedProductsQuery.isPending && <RelatedShelfSkeletonGrid />}
 
       {relatedProductsQuery.isError && (
         <div className="rounded-xl border border-border bg-card px-4 py-5 text-center">

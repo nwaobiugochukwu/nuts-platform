@@ -13,6 +13,20 @@ test('buildRoutes always includes the fixed pages and adds the dynamic ones it h
   }
 });
 
+test('screens behind a sign-in are visited too, with a well-formed id for the detail pages', () => {
+  const routes = buildRoutes();
+  for (const route of ['/order', '/wallet', '/account', '/vendor/product', '/admin/product', '/auth/admin/login']) {
+    assert.ok(routes.includes(route), route);
+  }
+  assert.ok(routes.some((r) => /^\/order\/[0-9a-f-]{36}$/.test(r)));
+});
+
+test('--storefront-only leaves out the vendor and admin screens but keeps the signed-in storefront', () => {
+  const routes = buildRoutes({ storefrontOnly: true });
+  assert.ok(routes.includes('/order') && routes.includes('/wallet'));
+  assert.ok(!routes.some((r) => r.startsWith('/vendor/product') || r.startsWith('/admin')));
+});
+
 test('a child category is only visited together with its parent', () => {
   assert.ok(!buildRoutes({ childSlug: 'shoes' }).some((r) => r.includes('shoes')));
 });

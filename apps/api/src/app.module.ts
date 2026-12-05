@@ -54,6 +54,7 @@ import { SearchModule } from './modules/search/search.module';
 import { UploadModule } from './modules/upload/upload.module';
 import { SecurityModule } from './modules/security/security.module';
 import { HealthModule } from './modules/health/health.module';
+import { TelemetryModule } from './modules/telemetry/telemetry.module';
 import { AnnouncementsModule } from './modules/announcements/announcements.module';
 import { PlatformModule } from './modules/platform/platform.module';
 import { StaffModule } from './modules/staff/staff.module';
@@ -116,6 +117,7 @@ import { RecommendationsModule } from './modules/recommendations/recommendations
     UploadModule,
     SecurityModule,
     HealthModule,
+    TelemetryModule,
     CacheWarmupModule,
     StaffModule,
     PlatformModule,

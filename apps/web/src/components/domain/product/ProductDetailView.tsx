@@ -4,7 +4,9 @@ import { productService } from "@/api";
 import type { RecommendationAttribution } from "@/api/services/analytics";
 import type { AddedFromType } from "@/api/dto/cart";
 import type { CategoryResponseDto } from "@/api/dto/category";
+import type { ProductDealWithVouchers, PublicProductDealDto } from "@/api/dto/discount";
 import type {
+  ProductCardDto,
   PublicProductResponseDto,
   PublicVariantSummaryDto,
 } from "@/api/dto/product";
@@ -32,6 +34,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Heart, LayoutDashboard, Minus, Plus, Share2, Shield, Star, Truck } from "lucide-react";
 import Link from "@/components/navigation/AppLink";
 import { useEffect, useMemo, useState } from "react";
+import type { ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 
@@ -47,6 +50,12 @@ export interface ProductDetailViewProps {
   fullPath?: string;
   initialProduct?: PublicProductResponseDto;
   initialReviews?: { data: ReviewResponseDto[]; meta?: ProductReviewsMetaDto } | null;
+  /** What the server loaded for the rest of the page, so nothing waits on a request after it loads. */
+  /** The related shelf streamed in by the server; when absent the view draws its own shelf. */
+  relatedSlot?: ReactNode;
+  initialRelated?: ProductCardDto[];
+  initialDeal?: ProductDealWithVouchers | null;
+  initialRelatedDeals?: Record<string, PublicProductDealDto>;
   categories?: CategoryResponseDto[];
   /** When true, renders without the outer CustomerLayout wrapper (for embedding inside another layout page) */
   noLayout?: boolean;
@@ -59,6 +68,10 @@ export function ProductDetailView({
   fullPath,
   initialProduct,
   initialReviews,
+  relatedSlot,
+  initialRelated,
+  initialDeal,
+  initialRelatedDeals,
   categories,
   noLayout = false,
 }: ProductDetailViewProps) {
@@ -545,7 +558,7 @@ export function ProductDetailView({
           </div>
 
           {/* Interactive Deals & Voucher Dock */}
-          <ProductVoucherDock productId={p.id} />
+          <ProductVoucherDock productId={p.id} initialDeal={initialDeal} />
 
           {/* Variants Selector (if applicable) */}
           <ProductVariantSelector
@@ -662,7 +675,14 @@ export function ProductDetailView({
           initialReviews={initialReviews}
         />
 
-        <RelatedProductsShelf productId={product?.id} />
+        {relatedSlot ?? (
+          <RelatedProductsShelf
+            key={product?.id}
+            productId={product?.id}
+            initialProducts={initialRelated}
+            initialDeals={initialRelatedDeals}
+          />
+        )}
 
       </div>
   );

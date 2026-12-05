@@ -216,3 +216,33 @@ groups:
         labels: { severity: warning }
         annotations:
           summary: "Transaction {{ $labels.name }} p95 is above 2 s"
+
+  # How long customers wait for the pages they open. These need some traffic to mean anything, so
+  # each rule also requires a minimum request rate. They are the trigger for the next speed steps:
+  # the recommendation rule firing is the signal to build the precomputed "bought together" table.
+  - name: nuts-api-latency
+    rules:
+      - alert: RecommendationReadsSlow
+        expr: |
+          histogram_quantile(0.95,
+            sum by (route, le) (rate(nuts_http_request_duration_seconds_bucket{route=~"/api/v1/recommendations/.*", status=~"2.."}[10m]))) > 0.5
+          and on (route)
+          sum by (route) (rate(nuts_http_request_duration_seconds_count{route=~"/api/v1/recommendations/.*"}[10m])) > 0.05
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $labels.route }} p95 is above 0.5 s"
+          description: The personalised shelves and related products are slow. If the cache is warm the cause is the purchase lookup behind them; build the precomputed `product_affinity` table (roadmap B10).
+
+      - alert: CatalogueReadsSlow
+        expr: |
+          histogram_quantile(0.95,
+            sum by (route, le) (rate(nuts_http_request_duration_seconds_bucket{route=~"/api/v1/(discover|categories|public/discounts/.*|products.*|vendors.*)", status=~"2.."}[10m]))) > 0.3
+          and on (route)
+          sum by (route) (rate(nuts_http_request_duration_seconds_count{route=~"/api/v1/(discover|categories|public/discounts/.*|products.*|vendors.*)"}[10m])) > 0.05
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $labels.route }} p95 is above 0.3 s"
+          description: A public catalogue read is slow. Check that its cache is being hit (`npm run smoke:timing`) and read the slowest queries with `npm run db:slow-queries`.
+

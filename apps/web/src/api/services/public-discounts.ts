@@ -1,4 +1,5 @@
 import { publicApi, userApi } from "@/api/core/client";
+import { dealBatchDelay } from "@/lib/deal-batch-timing";
 import type {
   ProductDealWithVouchers,
   ProductVoucherSummaryDto,
@@ -34,8 +35,6 @@ let batchFirstQueuedAt: number | undefined;
 const productDealRequests = new Map<string, ProductDealRequest>();
 const productDealCache = new Map<string, CachedProductDeal>();
 const PRODUCT_DEAL_CACHE_MS = 180_000;
-const PRODUCT_DEAL_BATCH_DEBOUNCE_MS = 400;
-const PRODUCT_DEAL_BATCH_MAX_WAIT_MS = 1500;
 
 async function flushProductDealBatch() {
   if (batchFlushTimer) {
@@ -121,9 +120,7 @@ function queueBatchProductDeals(
     if (!batchFirstQueuedAt) {
       batchFirstQueuedAt = now;
     }
-    const elapsed = now - batchFirstQueuedAt;
-    const remainingMax = Math.max(50, PRODUCT_DEAL_BATCH_MAX_WAIT_MS - elapsed);
-    const delay = Math.min(PRODUCT_DEAL_BATCH_DEBOUNCE_MS, remainingMax);
+    const delay = dealBatchDelay(now - batchFirstQueuedAt);
 
     if (batchFlushTimer) clearTimeout(batchFlushTimer);
     batchFlushTimer = setTimeout(() => {

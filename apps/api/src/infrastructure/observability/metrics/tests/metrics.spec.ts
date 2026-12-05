@@ -72,6 +72,24 @@ describe('MetricsService', () => {
     expect(text).toContain('nuts_process_cpu_user_seconds_total');
   });
 
+  it('keeps browser timings (milliseconds) apart from layout shift (a score), per screen', async () => {
+    const metrics = build();
+    metrics.observeWebVital('LCP', 'product', 1800);
+    metrics.observeWebVital('INP', 'checkout', 90);
+    metrics.observeWebVital('CLS', 'product', 0.07);
+
+    const text = await metrics.render();
+    expect(text).toMatch(
+      /nuts_web_vital_ms_count\{[^}]*metric="LCP"[^}]*route="product"[^}]*\} 1/,
+    );
+    expect(text).toMatch(
+      /nuts_web_vital_ms_count\{[^}]*metric="INP"[^}]*route="checkout"[^}]*\} 1/,
+    );
+    expect(text).toMatch(/nuts_web_cls_count\{[^}]*route="product"[^}]*\} 1/);
+    // A layout-shift score must never land in the millisecond histogram.
+    expect(text).not.toMatch(/nuts_web_vital_ms_count\{[^}]*metric="CLS"/);
+  });
+
   it('reports zero oldest age when nothing is pending', async () => {
     const text = await build({ pending: 0, oldest: null }).render();
     expect(text).toMatch(/nuts_outbox_oldest_pending_age_seconds\{[^}]*\} 0/);

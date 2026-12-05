@@ -1,5 +1,10 @@
 import { DiscountCodeScope, DiscountCodeType } from '@prisma/client';
-import { PublicPromotionsService } from '../services/public-promotions.service';
+import {
+  PRODUCT_OFFERS_CACHE_SECONDS,
+  PublicPromotionsService,
+  cacheSecondsUntilFirstExpiry,
+  hasExpired,
+} from '../services/public-promotions.service';
 
 type Code = Record<string, unknown>;
 
@@ -362,5 +367,112 @@ describe('PublicPromotionsService product deals', () => {
         ['used', true],
       ]);
     });
+  });
+
+  describe('offers only show while their campaign is running', () => {
+    const inMinutes = (m: number) => new Date(Date.now() + m * 60_000);
+
+    it('an offer that has expired since it was cached disappears from the answer, used or not', async () => {
+      const store = new Map<string, unknown>();
+      const cache = {
+        get: jest.fn((key: string) => Promise.resolve(store.get(key))),
+        set: jest.fn((key: string, value: unknown) => {
+          store.set(key, value);
+          return Promise.resolve();
+        }),
+      };
+      setup('10000', [
+        code({
+          id: 'ending',
+          code: 'ENDING',
+          value: '30',
+          expiresAt: inMinutes(1),
+        }),
+        code({ id: 'ongoing', code: 'ONGOING', value: '10' }),
+      ]);
+      service = new PublicPromotionsService(
+        prisma,
+        firstOrder as never,
+        cache as never,
+      );
+
+      const before = await service.getProductDeals(['p-1'], undefined, {
+        includeVouchers: true,
+      });
+      expect(before['p-1'].allVouchers?.map((v) => v.id)).toEqual([
+        'ending',
+        'ongoing',
+      ]);
+
+      // Two minutes later, with the same cached entry: nothing fired when the offer ended.
+      jest.useFakeTimers({ now: Date.now() + 2 * 60_000 });
+      try {
+        const after = await service.getProductDeals(['p-1'], undefined, {
+          includeVouchers: true,
+        });
+        expect(after['p-1'].allVouchers?.map((v) => v.id)).toEqual(['ongoing']);
+        expect(after['p-1'].bestDiscount?.id).toBe('ongoing');
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
+    it('is cached no longer than until the first offer on the product expires', async () => {
+      const cache = {
+        get: jest.fn().mockResolvedValue(undefined),
+        set: jest.fn().mockResolvedValue(undefined),
+      };
+      setup('3000', [code({ expiresAt: inMinutes(1) })]);
+      service = new PublicPromotionsService(
+        prisma,
+        firstOrder as never,
+        cache as never,
+      );
+
+      await service.getProductDeals(['p-1']);
+
+      const seconds = cache.set.mock.calls[0][2] as number;
+      expect(seconds).toBeLessThanOrEqual(60);
+      expect(seconds).toBeGreaterThan(0);
+    });
+  });
+});
+
+describe('offer cache helpers', () => {
+  const now = Date.parse('2026-12-05T12:00:00Z');
+
+  it('hasExpired treats no expiry as running and an expiry at or before now as ended', () => {
+    expect(hasExpired(null, now)).toBe(false);
+    expect(hasExpired(undefined, now)).toBe(false);
+    expect(hasExpired(new Date(now + 1000), now)).toBe(false);
+    expect(hasExpired(new Date(now), now)).toBe(true);
+    expect(hasExpired('2026-12-05T11:59:59Z', now)).toBe(true);
+  });
+
+  it('keeps the usual lifetime when nothing expires soon', () => {
+    expect(cacheSecondsUntilFirstExpiry([], now)).toBe(
+      PRODUCT_OFFERS_CACHE_SECONDS,
+    );
+    expect(
+      cacheSecondsUntilFirstExpiry(
+        [{ expiresAt: null }, { expiresAt: new Date(now + 3_600_000) }],
+        now,
+      ),
+    ).toBe(PRODUCT_OFFERS_CACHE_SECONDS);
+  });
+
+  it('shortens it to the first expiry and never goes below one second', () => {
+    expect(
+      cacheSecondsUntilFirstExpiry(
+        [
+          { expiresAt: new Date(now + 45_000) },
+          { expiresAt: new Date(now + 90_000) },
+        ],
+        now,
+      ),
+    ).toBe(45);
+    expect(
+      cacheSecondsUntilFirstExpiry([{ expiresAt: new Date(now - 5000) }], now),
+    ).toBe(1);
   });
 });

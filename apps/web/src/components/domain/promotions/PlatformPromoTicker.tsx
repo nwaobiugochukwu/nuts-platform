@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Check, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Clock, Copy, Sparkles, Tag } from "lucide-react";
 import { usePlatformPromos } from "@/hooks/use-product-deals";
+import { usePromosFromLayout } from "@/hooks/use-promos-context";
 import type { PublicPlatformPromoDto } from "@/api/dto/discount";
 import { useDiscountStore } from "@/zustand/discount";
 import { useClaimVoucher } from "@/hooks/use-claim-voucher";
@@ -143,7 +144,9 @@ export function PlatformPromoTicker({
 }: {
   initialPromos?: PublicPlatformPromoDto[];
 } = {}) {
-  const { data: rawPromos, isError } = usePlatformPromos(initialPromos);
+  const fromLayout = usePromosFromLayout();
+  const startingPromos = initialPromos && initialPromos.length > 0 ? initialPromos : fromLayout;
+  const { data: rawPromos, isError } = usePlatformPromos(startingPromos);
   const promos = useMemo(() => {
     if (Array.isArray(rawPromos)) return rawPromos;
     if (
@@ -156,8 +159,8 @@ export function PlatformPromoTicker({
     }
     // No usable client data (still loading, or the refresh failed): keep showing the
     // server-rendered campaigns that are safe for any viewer rather than a blank bar.
-    return (initialPromos ?? []).filter((promo) => !promo.isFirstOrderOnly);
-  }, [rawPromos, initialPromos]);
+    return startingPromos.filter((promo) => !promo.isFirstOrderOnly);
+  }, [rawPromos, startingPromos]);
 
   const { claim } = useClaimVoucher();
   const claimedCodes = useDiscountStore((state) => state.claimedCodes);

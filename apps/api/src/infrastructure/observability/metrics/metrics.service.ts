@@ -35,6 +35,8 @@ export class MetricsService implements OnModuleDestroy {
   readonly registry = new Registry();
 
   private readonly httpDuration: Histogram<'method' | 'route' | 'status'>;
+  private readonly webVitalMs: Histogram<'metric' | 'route'>;
+  private readonly webCls: Histogram<'route'>;
   private readonly txDuration: Histogram<'name' | 'outcome'>;
   private readonly txRetries: Counter<'name'>;
   private readonly consumerMessages: Counter<'queue' | 'outcome'>;
@@ -58,6 +60,22 @@ export class MetricsService implements OnModuleDestroy {
       buckets: LATENCY_BUCKETS,
       registers: [this.registry],
     });
+    // What visitors' browsers report (see TelemetryController): milliseconds for the timings, a score for layout shift.
+    this.webVitalMs = new Histogram({
+      name: 'nuts_web_vital_ms',
+      help: 'Browser timings reported by the storefront (LCP, FCP, INP, TTFB) in milliseconds, by screen',
+      labelNames: ['metric', 'route'],
+      buckets: [100, 200, 400, 800, 1200, 1800, 2500, 3000, 4000, 6000, 10000],
+      registers: [this.registry],
+    });
+    this.webCls = new Histogram({
+      name: 'nuts_web_cls',
+      help: 'Cumulative layout shift reported by the storefront, by screen',
+      labelNames: ['route'],
+      buckets: [0.01, 0.05, 0.1, 0.15, 0.25, 0.5, 1],
+      registers: [this.registry],
+    });
+
     this.txDuration = new Histogram({
       name: 'nuts_db_transaction_duration_seconds',
       help: 'Database transaction duration by name and outcome',
@@ -121,6 +139,11 @@ export class MetricsService implements OnModuleDestroy {
       { method, route, status: statusClass(status) },
       seconds,
     );
+  }
+
+  observeWebVital(metric: string, route: string, value: number): void {
+    if (metric === 'CLS') this.webCls.observe({ route }, value);
+    else this.webVitalMs.observe({ metric, route }, value);
   }
 
   observeTransaction(

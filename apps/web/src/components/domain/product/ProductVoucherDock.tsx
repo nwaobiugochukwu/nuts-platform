@@ -7,10 +7,12 @@ import { useProductDeal } from "@/hooks/use-product-deals";
 import { useDiscountStore } from "@/zustand/discount";
 import { useClaimVoucher } from "@/hooks/use-claim-voucher";
 import { formatPrice } from "@/lib/util";
-import type { ProductVoucherSummaryDto } from "@/api/dto/discount";
+import type { ProductDealWithVouchers, ProductVoucherSummaryDto } from "@/api/dto/discount";
 
 interface ProductVoucherDockProps {
   productId: string;
+  /** The deal the server drew the page with (the guest view), so the panel is there on first paint. */
+  initialDeal?: ProductDealWithVouchers | null;
 }
 
 /**
@@ -18,8 +20,8 @@ interface ProductVoucherDockProps {
  * more must be spent) are worked out by the server with the rules checkout uses, so nothing here
  * does discount maths and the page can never disagree with the price that is charged.
  */
-export function ProductVoucherDock({ productId }: ProductVoucherDockProps) {
-  const { data: dealData, isLoading } = useProductDeal(productId);
+export function ProductVoucherDock({ productId, initialDeal }: ProductVoucherDockProps) {
+  const { data: dealData, isLoading } = useProductDeal(productId, initialDeal);
   const { claim } = useClaimVoucher();
   const claimedCodes = useDiscountStore((state) => state.claimedCodes);
   const appliedDiscounts = useDiscountStore((state) => state.appliedDiscounts);

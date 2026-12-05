@@ -2,6 +2,7 @@ import { cookies, headers } from "next/headers";
 import { Inter } from "next/font/google";
 import { PaystackScript } from "@/components/domain/payments/PaystackScript";
 import { RouteProgressBar } from "@/components/feedback/RouteProgressBar";
+import { WebVitalsReporter } from "@/components/feedback/WebVitalsReporter";
 import { Provider } from "@/provider";
 import type { Metadata, Viewport } from "next";
 import { Suspense } from "react";
@@ -161,6 +162,7 @@ export default async function RootLayout({
         />
         <Suspense fallback={null}>
           <RouteProgressBar />
+          <WebVitalsReporter />
         </Suspense>
         <Suspense fallback={null}>
           <PaystackScript />

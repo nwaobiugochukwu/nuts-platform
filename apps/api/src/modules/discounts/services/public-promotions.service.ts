@@ -175,6 +175,7 @@ export class PublicPromotionsService {
     if (ids.length === 0) return {};
 
     const offers = await this.loadProductOffers(ids);
+    const now = Date.now();
 
     const hasPriorOrders = await this.firstOrder.hasPriorOrders(userId);
     const voucherIds = new Set<string>();
@@ -189,6 +190,9 @@ export class PublicPromotionsService {
       // Used-up vouchers stay in the list (flagged) so the product page can say "Used", but never
       // count towards the best or unlockable deal.
       const allVouchers = offer.allVouchers
+        // A cached answer can outlive an offer that has since expired (nothing fires when time passes),
+        // so every offer is checked against the clock again as the answer is read.
+        .filter((voucher) => !hasExpired(voucher.expiresAt, now))
         .filter((voucher) => !hasPriorOrders || !voucher.isFirstOrderOnly)
         .map((voucher) =>
           exhausted.has(voucher.id) ? { ...voucher, usedByYou: true } : voucher,
@@ -291,12 +295,38 @@ export class PublicPromotionsService {
         void this.cacheService.set(
           `discounts:deal:v6:${product.id}`,
           entry,
-          180,
+          cacheSecondsUntilFirstExpiry(allVouchers, Date.now()),
         );
       }
     }
     return offers;
   }
+}
+
+/** How long an offer list may be cached: the usual 3 minutes, but never past the first offer to expire. */
+export const PRODUCT_OFFERS_CACHE_SECONDS = 180;
+
+export function hasExpired(
+  expiresAt: Date | string | null | undefined,
+  nowMs: number,
+): boolean {
+  if (!expiresAt) return false;
+  return new Date(expiresAt).getTime() <= nowMs;
+}
+
+export function cacheSecondsUntilFirstExpiry(
+  vouchers: Array<{ expiresAt?: Date | string | null }>,
+  nowMs: number,
+): number {
+  let seconds = PRODUCT_OFFERS_CACHE_SECONDS;
+  for (const voucher of vouchers) {
+    if (!voucher.expiresAt) continue;
+    const left = Math.floor(
+      (new Date(voucher.expiresAt).getTime() - nowMs) / 1000,
+    );
+    seconds = Math.min(seconds, left);
+  }
+  return Math.max(1, seconds);
 }
 
 /** What is cached for a product: its price and every valid offer on it, for any viewer. */

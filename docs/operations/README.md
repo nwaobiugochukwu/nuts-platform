@@ -12,6 +12,7 @@ This directory documents production operations that can be established from repo
 - [Dead letters and failed events](runbooks/dead-letters.md) — outbox dead rows, the dead-letter queue, how retries work, alerts and replay.
 - [Release and recovery](runbooks/release-and-recovery.md) — repository-backed release flow, checks, and recovery boundaries.
 - [Backup and restore](runbooks/backup-and-restore.md) — take a backup of the development database, prove it restores, and bring it back; what it does not cover.
+- [Browser checks](runbooks/browser-checks.md) — the things only a browser can confirm (about 30 minutes): sign-in and push, the product page, scrolling, search, checkout, the split screens and Grafana.
 - [Resilience drills](runbooks/resilience-drills.md) — restart Temporal or the worker mid-workflow, run two copies of the consumers; how to repeat them and the last results.
 
 ## Current automation and known gaps
