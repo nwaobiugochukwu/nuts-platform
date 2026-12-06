@@ -5,7 +5,11 @@
   NotFoundException,
 } from '@nestjs/common';
 
-import { Prisma } from '@prisma/client';
+import { Prisma, StockMovementReason } from '@prisma/client';
+import {
+  applyStockChange,
+  setStockTo,
+} from '@api/modules/inventory/utils/stock-ledger.util';
 
 import {
   CacheKeys,
@@ -27,6 +31,9 @@ import { UpdateVariantStockDto } from '../dto/update-variant-stock.dto';
 import { UpdateVariantDto } from '../dto/update-variant.dto';
 import { claimStockAdjustment } from '../utils/stock-adjustment-claim.util';
 import { publishStockChange } from '../utils/stock-events.util';
+
+/** Who is changing a variant, so the stock ledger can say. */
+type VariantActor = { type: 'admin' | 'vendor'; id?: string };
 
 @Injectable()
 export class ProductVariantsService {
@@ -306,7 +313,11 @@ export class ProductVariantsService {
   // CREATE
   // ---------------------------------------------------------------------------
 
-  async createVariant(productId: string, dto: CreateVariantDto) {
+  async createVariant(
+    productId: string,
+    dto: CreateVariantDto,
+    actor: VariantActor = { type: 'admin' },
+  ) {
     const product = await this.prisma.product.findFirst({
       where: {
         id: productId,
@@ -337,10 +348,22 @@ export class ProductVariantsService {
               productId,
               options: normalizedOptions as unknown as Prisma.InputJsonValue,
               optionsKey,
-              stock: dto.stock,
+              stock: 0,
               images: dto.images ?? [],
             },
           });
+          // Opening stock is a ledger line like any other change.
+          if ((dto.stock ?? 0) > 0) {
+            await applyStockChange(ctx.tx, {
+              productId,
+              variantId: row.id,
+              quantity: dto.stock,
+              reason: StockMovementReason.PRODUCT_CREATED,
+              actorType: actor.type,
+              ...(actor.id ? { actorId: actor.id } : {}),
+            });
+            row.stock = dto.stock;
+          }
           await this.publishVariantFact(
             ctx,
             DomainEvents.PRODUCT_VARIANT_ADDED,
@@ -371,7 +394,11 @@ export class ProductVariantsService {
   // UPDATE
   // ---------------------------------------------------------------------------
 
-  async updateVariant(id: string, dto: UpdateVariantDto) {
+  async updateVariant(
+    id: string,
+    dto: UpdateVariantDto,
+    actor: VariantActor = { type: 'admin' },
+  ) {
     const existing = await this.prisma.productVariant.findFirst({
       where: {
         id,
@@ -397,15 +424,12 @@ export class ProductVariantsService {
       data.optionsKey = this.buildOptionsKey(normalizedOptions);
     }
 
-    if (dto.stock !== undefined) {
-      data.stock = dto.stock;
-    }
-
     if (dto.images !== undefined) {
       data.images = dto.images;
     }
 
-    if (Object.keys(data).length === 0) {
+    // A stock value is applied through the ledger below, so it counts as a field to update.
+    if (Object.keys(data).length === 0 && dto.stock === undefined) {
       throw new BadRequestException('No fields were provided for update');
     }
 
@@ -418,6 +442,22 @@ export class ProductVariantsService {
             },
             data,
           });
+          // An exact stock typed in is one ledger line for the difference (the row is locked first).
+          if (dto.stock !== undefined) {
+            const set = await setStockTo(ctx.tx, {
+              productId: existing.productId,
+              variantId: id,
+              target: dto.stock,
+              reason:
+                actor.type === 'vendor'
+                  ? StockMovementReason.VENDOR_SET
+                  : StockMovementReason.ADMIN_ADJUSTMENT,
+              actorType: actor.type,
+              ...(actor.id ? { actorId: actor.id } : {}),
+            });
+            if (set.status === 'applied') row.stock = set.newStock;
+            else if (set.status === 'unchanged') row.stock = set.stock;
+          }
           await this.publishVariantFact(
             ctx,
             DomainEvents.PRODUCT_VARIANT_CHANGED,
@@ -507,49 +547,34 @@ export class ProductVariantsService {
           return { updated: current, replayed: true };
         }
 
-        /**
-         * Atomic stock update.
-         *
-         * For a negative adjustment of -5:
-         *
-         * stock >= 5
-         *
-         * must be true at the time PostgreSQL performs
-         * the UPDATE.
-         */
-        const result = await tx.productVariant.updateMany({
-          where: {
-            id,
-            isDeleted: false,
-            ...(dto.quantity < 0
-              ? {
-                  stock: {
-                    gte: Math.abs(dto.quantity),
-                  },
-                }
-              : {}),
-          },
-          data: {
-            stock: {
-              increment: dto.quantity,
-            },
-          },
+        // The change goes through the stock ledger: one guarded update (never below zero) and one
+        // immutable line saying who changed it and why. A repeat with the same request id is recorded once.
+        const change = await applyStockChange(tx, {
+          productId: variant.productId,
+          variantId: id,
+          quantity: dto.quantity,
+          reason: author
+            ? StockMovementReason.VENDOR_SET
+            : StockMovementReason.ADMIN_ADJUSTMENT,
+          actorType: author ? 'vendor' : 'admin',
+          ...(author ? { actorId: author } : {}),
+          note: dto.description?.trim() || 'Manual stock adjustment',
+          ...(dto.requestId
+            ? { idempotencyKey: `adjust:${id}:${dto.requestId}` }
+            : {}),
         });
 
-        if (result.count !== 1) {
-          if (dto.quantity < 0) {
-            throw new BadRequestException(
-              'Insufficient stock for this adjustment',
-            );
+        if (change.status !== 'applied') {
+          if (change.status === 'missing') {
+            throw new NotFoundException('Product variant not found');
           }
-
-          throw new NotFoundException('Product variant not found');
+          throw new BadRequestException(
+            'Insufficient stock for this adjustment',
+          );
         }
 
         const updatedVariant = await tx.productVariant.findUniqueOrThrow({
-          where: {
-            id,
-          },
+          where: { id },
           select: {
             id: true,
             productId: true,
@@ -558,30 +583,7 @@ export class ProductVariantsService {
             updatedAt: true,
           },
         });
-
-        /**
-         * Because:
-         *
-         * newStock = oldStock + adjustment
-         *
-         * oldStock = newStock - adjustment
-         *
-         * we can derive the exact previous quantity
-         * from the committed update.
-         */
-        const oldStockQuantity = updatedVariant.stock - dto.quantity;
-
-        await tx.stockHistory.create({
-          data: {
-            adjustment: dto.quantity,
-            oldStockQuantity,
-            newStockQuantity: updatedVariant.stock,
-            description: dto.description?.trim() || 'Manual stock adjustment',
-            productId: updatedVariant.productId,
-            variantId: updatedVariant.id,
-            createdBy: author,
-          },
-        });
+        const oldStockQuantity = change.oldStock;
 
         // Written with the change: stock.adjusted and (by the single low-stock rule) low stock, out of stock or restocked.
         await publishStockChange(ctx, {
@@ -705,11 +707,11 @@ export class ProductVariantsService {
   // ---------------------------------------------------------------------------
 
   async create(productId: string, dto: CreateVariantDto) {
-    return this.createVariant(productId, dto);
+    return this.createVariant(productId, dto, { type: 'admin' });
   }
 
   async update(id: string, dto: UpdateVariantDto) {
-    return this.updateVariant(id, dto);
+    return this.updateVariant(id, dto, { type: 'admin' });
   }
 
   async deactivate(id: string) {
@@ -826,7 +828,7 @@ export class ProductVariantsService {
       );
     }
 
-    return this.createVariant(productId, dto);
+    return this.createVariant(productId, dto, { type: 'vendor', id: vendorId });
   }
 
   async updateForVendor(vendorId: string, id: string, dto: UpdateVariantDto) {
@@ -847,7 +849,7 @@ export class ProductVariantsService {
       );
     }
 
-    return this.updateVariant(id, dto);
+    return this.updateVariant(id, dto, { type: 'vendor', id: vendorId });
   }
 
   async deactivateForVendor(vendorId: string, id: string) {

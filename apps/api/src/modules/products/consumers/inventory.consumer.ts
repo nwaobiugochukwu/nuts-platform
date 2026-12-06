@@ -1,9 +1,14 @@
 ﻿import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
+import { StockMovementReason } from '@prisma/client';
+import {
+  applyStockChange,
+  setStockTo,
+  type StockChangeResult,
+} from '@api/modules/inventory/utils/stock-ledger.util';
 import { PrismaService } from '../../../infrastructure/database/prisma.service';
 import { TransactionRunnerService } from '@api/infrastructure/database/transaction-runner.service';
 import { RABBITMQ_QUEUES } from '../../../infrastructure/messaging/rabbitmq/rabbitmq.constants';
 import { RabbitMQService } from '../../../infrastructure/messaging/rabbitmq/rabbitmq.service';
-import { getErrorCode } from '@api/common/utils/error-details.util';
 import { ProcessedEventService } from '../../../infrastructure/messaging/idempotency/processed-event.service';
 import { publishStockChange } from '../utils/stock-events.util';
 
@@ -36,73 +41,70 @@ export class InventoryConsumer implements OnModuleInit {
         await this.processed.runOnce(
           'inventory',
           message?.properties?.messageId as string | undefined,
-          () => this.applyAdjustment(payload),
+          () =>
+            this.applyAdjustment(
+              payload,
+              message?.properties?.messageId as string | undefined,
+            ),
         );
       },
     );
   }
 
   /**
-   * Adds the adjustment with an atomic increment inside one transaction, so two adjustments to
-   * the same product (two worker replicas, or two messages in flight) both count. Stock never
-   * goes below zero: a result under zero is corrected to zero while the row lock is still held.
-   * A failure is thrown, so the queue retries it instead of losing the adjustment.
+   * Applies the adjustment through the stock ledger inside one transaction, so two adjustments to the same
+   * item (two worker replicas, or two messages in flight) both count and each leaves an explained ledger
+   * line. Stock never goes below zero: a reduction larger than what is there takes the stock to zero
+   * instead. A failure is thrown, so the queue retries it instead of losing the adjustment.
    */
-  private async applyAdjustment(payload: InventoryQueuePayload): Promise<void> {
-    const createdAt = payload.timestamp
-      ? new Date(payload.timestamp)
-      : new Date();
+  private async applyAdjustment(
+    payload: InventoryQueuePayload,
+    messageId?: string,
+  ): Promise<void> {
+    const reason = payload.reason || 'Inventory adjustment';
+    const variantId = payload.variantId ?? null;
 
     const result = await this.transactions.run(
       async (ctx) => {
         const tx = ctx.tx;
-        let raw: number;
-        let lowStockThreshold: number | undefined;
-        try {
-          const updated = await tx.product.update({
-            where: { id: payload.productId },
-            data: { stock: { increment: payload.adjustment } },
-            select: { stock: true, lowStockThreshold: true },
+        const base = {
+          productId: payload.productId,
+          variantId,
+          reason: StockMovementReason.ADMIN_ADJUSTMENT,
+          actorType: 'system' as const,
+          actorId: payload.createdBy ?? 'rabbitmq-inventory-worker',
+          note: reason,
+        };
+
+        let change: StockChangeResult | { status: 'unchanged'; stock: number } =
+          await applyStockChange(tx, {
+            ...base,
+            quantity: payload.adjustment,
+            ...(messageId ? { idempotencyKey: `inventory:${messageId}` } : {}),
           });
-          raw = updated.stock;
-          lowStockThreshold = updated.lowStockThreshold;
-        } catch (err: unknown) {
-          if (getErrorCode(err) === 'P2025') return null; // the product no longer exists
-          throw err;
+        if (change.status === 'insufficient') {
+          change = await setStockTo(tx, { ...base, target: 0 });
         }
-        const newStock = Math.max(0, raw);
-        if (newStock !== raw) {
-          await tx.product.update({
-            where: { id: payload.productId },
-            data: { stock: newStock },
-          });
-        }
-        const oldStock = raw - payload.adjustment;
-        await tx.stockHistory.create({
-          data: {
-            productId: payload.productId,
-            variantId: payload.variantId ?? null,
-            adjustment: payload.adjustment,
-            oldStockQuantity: oldStock,
-            newStockQuantity: newStock,
-            description: payload.reason || 'Inventory adjustment',
-            createdBy: payload.createdBy ?? 'rabbitmq-inventory-worker',
-            createdAt,
-          },
+        if (change.status === 'missing') return null; // the product or variant no longer exists
+        if (change.status !== 'applied') return null; // repeated message, or nothing to change
+
+        const product = await tx.product.findUnique({
+          where: { id: payload.productId },
+          select: { lowStockThreshold: true },
         });
         // Same transaction as the stock change: stock.adjusted plus whatever the low-stock rule says.
         await publishStockChange(ctx, {
           productId: payload.productId,
-          variantId: payload.variantId,
-          oldStock,
-          newStock,
-          lowStockThreshold,
-          reason: payload.reason || 'Inventory adjustment',
+          variantId,
+          oldStock: change.oldStock,
+          newStock: change.newStock,
+          lowStockThreshold: product?.lowStockThreshold,
+          reason,
           actor: payload.createdBy
             ? { type: 'user', id: payload.createdBy }
             : undefined,
         });
-        return { oldStock, newStock };
+        return { oldStock: change.oldStock, newStock: change.newStock };
       },
       { name: 'inventory.apply-adjustment' },
     );

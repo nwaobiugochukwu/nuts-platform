@@ -30,8 +30,15 @@ describe('InventoryConsumer', () => {
       wakeRelay: jest.fn(),
     };
     tx = {
-      product: { update: jest.fn() },
-      stockHistory: { create: jest.fn().mockResolvedValue({}) },
+      // The stock ledger: one guarded update, then one ledger line.
+      $executeRaw: jest.fn().mockResolvedValue(1),
+      $queryRaw: jest.fn(),
+      product: { findUnique: jest.fn().mockResolvedValue(null) },
+      productVariant: { findUnique: jest.fn().mockResolvedValue(null) },
+      stockHistory: {
+        create: jest.fn().mockResolvedValue({}),
+        findUnique: jest.fn().mockResolvedValue(null),
+      },
     };
     prisma = {
       $transaction: jest.fn((work: (t: unknown) => Promise<unknown>) =>
@@ -59,9 +66,17 @@ describe('InventoryConsumer', () => {
     });
   }
 
-  /** The product row after the increment: what Postgres returns from the atomic update. */
-  const stockAfterIncrement = (stock: number, lowStockThreshold = 5) =>
-    tx.product.update.mockResolvedValueOnce({ stock, lowStockThreshold });
+  /** What the guarded update returns (old and new stock), and the product's low-stock threshold. */
+  const ledgerResult = (
+    oldStock: number,
+    newStock: number,
+    lowStockThreshold = 5,
+  ) => {
+    tx.$queryRaw.mockResolvedValueOnce([
+      { productId: 'p1', oldStock, newStock },
+    ]);
+    tx.product.findUnique.mockResolvedValue({ lowStockThreshold });
+  };
 
   it('ignores a message without a product id', async () => {
     await handle({ adjustment: 5 });
@@ -71,36 +86,31 @@ describe('InventoryConsumer', () => {
   });
 
   it('ignores an adjustment for a product that no longer exists', async () => {
-    tx.product.update.mockRejectedValueOnce(
-      Object.assign(new Error('not found'), { code: 'P2025' }),
-    );
+    tx.$queryRaw.mockResolvedValueOnce([]); // nothing was updated, and the product is not there
 
     await handle({ productId: 'p1', adjustment: 5 });
 
     expect(tx.stockHistory.create).not.toHaveBeenCalled();
   });
 
-  it('adds the adjustment with an atomic increment and writes the history in the same transaction', async () => {
-    stockAfterIncrement(7); // was 10, adjusted by -3
+  it('applies the adjustment through the stock ledger and writes the line in the same transaction', async () => {
+    ledgerResult(10, 7); // was 10, adjusted by -3
 
-    await handle({
-      productId: 'p1',
-      variantId: 'v1',
-      adjustment: -3,
-      reason: 'Order shipped',
-      createdBy: 'admin-1',
-      timestamp: '2026-11-01T10:00:00.000Z',
-    });
+    await handle(
+      {
+        productId: 'p1',
+        variantId: 'v1',
+        adjustment: -3,
+        reason: 'Order shipped',
+        createdBy: 'admin-1',
+      },
+      'm-1',
+    );
 
     expect(prisma.$transaction).toHaveBeenCalledTimes(1);
-    expect(tx.product.update).toHaveBeenCalledTimes(1);
-    expect(tx.product.update).toHaveBeenCalledWith({
-      where: { id: 'p1' },
-      data: { stock: { increment: -3 } },
-      select: { stock: true, lowStockThreshold: true },
-    });
+    expect(tx.$queryRaw).toHaveBeenCalledTimes(1);
     expect(tx.stockHistory.create).toHaveBeenCalledWith({
-      data: {
+      data: expect.objectContaining({
         productId: 'p1',
         variantId: 'v1',
         adjustment: -3,
@@ -108,27 +118,34 @@ describe('InventoryConsumer', () => {
         newStockQuantity: 7,
         description: 'Order shipped',
         createdBy: 'admin-1',
-        createdAt: new Date('2026-11-01T10:00:00.000Z'),
-      },
+        reason: 'ADMIN_ADJUSTMENT',
+        idempotencyKey: 'inventory:m-1',
+      }),
     });
   });
 
-  it('never lets stock go below zero, correcting it inside the same transaction', async () => {
-    stockAfterIncrement(-8); // was 2, adjusted by -10
+  it('never lets stock go below zero: a larger reduction takes it to zero, recorded as the difference', async () => {
+    tx.$queryRaw
+      .mockResolvedValueOnce([]) // the guarded update refuses -10 from 2
+      .mockResolvedValueOnce([{ stock: 2 }]) // the row is locked and read
+      .mockResolvedValueOnce([{ productId: 'p1', oldStock: 2, newStock: 0 }]);
+    tx.product.findUnique.mockResolvedValue({
+      stock: 2,
+      isActive: true,
+      isDeleted: false,
+      lowStockThreshold: 5,
+    });
 
     await handle({ productId: 'p1', adjustment: -10 });
 
-    expect(tx.product.update).toHaveBeenLastCalledWith({
-      where: { id: 'p1' },
-      data: { stock: 0 },
-    });
     const data = tx.stockHistory.create.mock.calls[0][0].data;
+    expect(data.adjustment).toBe(-2);
     expect(data.oldStockQuantity).toBe(2);
     expect(data.newStockQuantity).toBe(0);
   });
 
   it('fills in a default reason and author', async () => {
-    stockAfterIncrement(2);
+    ledgerResult(1, 2);
 
     await handle({ productId: 'p1', adjustment: 1 });
 
@@ -142,7 +159,7 @@ describe('InventoryConsumer', () => {
     const types = () => published().map((e: { type: string }) => e.type);
 
     it('publishes stock.adjusted with the old and new stock', async () => {
-      stockAfterIncrement(7);
+      ledgerResult(10, 7);
       await handle({
         productId: 'p1',
         variantId: 'v1',
@@ -177,7 +194,7 @@ describe('InventoryConsumer', () => {
     ])(
       'from %i adjusted by %i (threshold %i)',
       async (old, adjustment, threshold, extra) => {
-        stockAfterIncrement(old + adjustment, threshold);
+        ledgerResult(old, old + adjustment, threshold);
         await handle({ productId: 'p1', adjustment });
         expect(types()).toEqual(['stock.adjusted', ...extra]);
       },

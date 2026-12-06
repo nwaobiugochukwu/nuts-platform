@@ -91,6 +91,7 @@ describe('OrderCheckoutService', () => {
   beforeEach(() => {
     stock = { p1: 10, 'var-1': 10, p2: 10 };
     tx = {
+      $executeRaw: jest.fn().mockResolvedValue(1),
       $queryRaw: jest.fn((sql: Prisma.Sql) => {
         const text = sql.strings.join('?');
         if (text.includes('FROM "carts"'))
@@ -98,13 +99,14 @@ describe('OrderCheckoutService', () => {
         const id = sql.values.find((v) => typeof v === 'string') as string;
         const qty = sql.values.find((v) => typeof v === 'number') as number;
         if (text.includes('UPDATE')) {
-          if ((stock[id] ?? 0) < qty) return Promise.resolve([]);
-          stock[id] -= qty;
+          // The ledger adds a signed quantity and refuses to go below zero.
+          if ((stock[id] ?? 0) + qty < 0) return Promise.resolve([]);
+          stock[id] += qty;
           return Promise.resolve([
             {
               id,
               productId: 'p1',
-              oldStock: stock[id] + qty,
+              oldStock: stock[id] - qty,
               newStock: stock[id],
             },
           ]);
@@ -140,7 +142,10 @@ describe('OrderCheckoutService', () => {
       orderItem: { createMany: jest.fn() },
       orderStatusHistory: { create: jest.fn() },
       payment: { create: jest.fn() },
-      stockHistory: { createMany: jest.fn() },
+      stockHistory: {
+        create: jest.fn().mockResolvedValue({}),
+        findUnique: jest.fn().mockResolvedValue(null),
+      },
       product: { findUnique: jest.fn() },
       productVariant: { findUnique: jest.fn() },
     };
@@ -343,15 +348,20 @@ describe('OrderCheckoutService', () => {
       await checkout();
 
       expect(stock.p1).toBe(8);
-      expect(tx.stockHistory.createMany).toHaveBeenCalledWith({
-        data: [
-          expect.objectContaining({
-            productId: 'p1',
-            adjustment: -2,
-            description: 'Stock deducted during checkout',
-          }),
-        ],
+      expect(tx.stockHistory.create).toHaveBeenCalledTimes(1);
+      expect(tx.stockHistory.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({
+          productId: 'p1',
+          adjustment: -2,
+          reason: 'ORDER_PLACED',
+          orderId: expect.any(String),
+          description: 'Stock deducted during checkout',
+        }),
       });
+      // The ledger line names the very order that was created.
+      expect(tx.order.create.mock.calls[0][0].data.id).toBe(
+        tx.stockHistory.create.mock.calls[0][0].data.orderId,
+      );
       expect(tx.shippingAddress.create).toHaveBeenCalledWith({
         data: expect.objectContaining({
           userId: 'u-1',
@@ -468,7 +478,7 @@ describe('OrderCheckoutService', () => {
 
         await expect(checkout()).rejects.toThrow(message);
         expect(tx.order.create).not.toHaveBeenCalled();
-        expect(tx.stockHistory.createMany).not.toHaveBeenCalled();
+        expect(tx.stockHistory.create).not.toHaveBeenCalled();
       },
     );
 
@@ -655,7 +665,7 @@ describe('OrderCheckoutService', () => {
 
       expect(error).toBeInstanceOf(InsufficientStockException);
       expect(tx.order.create).not.toHaveBeenCalled();
-      expect(tx.stockHistory.createMany).not.toHaveBeenCalled();
+      expect(tx.stockHistory.create).not.toHaveBeenCalled();
       const detail = JSON.stringify((error as any).getResponse());
       expect(detail).toContain('Red Shoe');
       expect(detail).toContain('Blue Shoe');
@@ -680,12 +690,10 @@ describe('OrderCheckoutService', () => {
       await checkout();
 
       expect(stock['var-1']).toBe(8);
-      expect(tx.stockHistory.createMany.mock.calls[0][0].data[0]).toMatchObject(
-        {
-          productId: 'p1',
-          variantId: 'var-1',
-        },
-      );
+      expect(tx.stockHistory.create.mock.calls[0][0].data).toMatchObject({
+        productId: 'p1',
+        variantId: 'var-1',
+      });
     });
   });
 
@@ -703,7 +711,7 @@ describe('OrderCheckoutService', () => {
 
       expect(result.id).toBe('ord-100');
       expect(tx.order.create).not.toHaveBeenCalled();
-      expect(tx.stockHistory.createMany).not.toHaveBeenCalled();
+      expect(tx.stockHistory.create).not.toHaveBeenCalled();
     });
 
     it('treats the other request’s win of a simultaneous race as the answer', async () => {

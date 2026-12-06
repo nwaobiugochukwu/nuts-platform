@@ -100,6 +100,16 @@ export const SCHEDULED_JOBS = [
     description: 'Remove expired voucher reservations',
   },
   {
+    name: 'stock-ledger-check',
+    cron: '20 3 * * *',
+    timezone: 'UTC',
+    taskQueue: 'nuts-default',
+    overlap: 'SKIP',
+    timeoutMinutes: 10,
+    description:
+      'Prove every stock number equals the sum of its ledger lines; any difference raises an alert',
+  },
+  {
     name: 'fulfillment-late-drop-offs',
     cron: '*/15 * * * *',
     timezone: 'UTC',

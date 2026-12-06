@@ -86,6 +86,31 @@ enum DiscountClaimStatus {
   RELEASED
 }
 
+/// Why a quantity changed. The stock ledger only accepts these, so every number can be explained.
+enum StockMovementReason {
+  OPENING_BALANCE
+  LEGACY
+  PRODUCT_CREATED
+  VENDOR_SET
+  ADMIN_ADJUSTMENT
+  ORDER_PLACED
+  ORDER_CANCELLED
+  ORDER_EXPIRED
+  ORDER_REFUNDED
+  STOCK_IN
+  COUNT_CORRECTION
+  DAMAGE
+  LOSS
+  FOUND
+  RETURN_RESTOCK
+}
+
+/// Where stock physically is: still with the vendor, or counted at the NUTS hub.
+enum StockPool {
+  VENDOR
+  HUB
+}
+
 /// What an admin account may do. FULL is every admin screen; HUB is the hub console only (check in, pack, send out).
 enum AdminScope {
   FULL
@@ -1034,8 +1059,10 @@ model WalletTransaction {
   @@map("wallet_transactions")
 }
 
+/// The stock ledger: one immutable line per change to a quantity. A product's (or variant's) stock is always
+/// the sum of its lines; a nightly check proves it. Mistakes are fixed by a new line, never an edit.
 model StockHistory {
-  id               String   @id @default(uuid())
+  id               String              @id @default(uuid())
   adjustment       Int
   oldStockQuantity Int
   newStockQuantity Int
@@ -1043,7 +1070,15 @@ model StockHistory {
   productId        String
   variantId        String?
   createdBy        String?
-  createdAt        DateTime @default(now())
+  createdAt        DateTime            @default(now())
+  reason           StockMovementReason @default(LEGACY)
+  pool             StockPool           @default(VENDOR)
+  /// The order that caused it, when one did.
+  orderId          String?
+  /// Makes a retry or a repeated message harmless: the same key is only ever recorded once.
+  idempotencyKey   String?             @unique
+  /// Who made the change: user, vendor, admin or system.
+  actorType        String?
 
   product Product         @relation(fields: [productId], references: [id], onDelete: Cascade)
   variant ProductVariant? @relation(fields: [variantId], references: [id])

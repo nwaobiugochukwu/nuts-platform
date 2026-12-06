@@ -88,6 +88,12 @@ docker start nuts-dev-rabbitmq
 answer 503 with `Retry-After: 5`; the pool wait defaults to 5 s (`DB_POOL_TIMEOUT`).
 **Result:** cached reads answered in about 50 ms, database reads answered 503 in 4 to 10 s (a local `.env` still set the pool wait to 15), and all routes were 200 again within seconds of Postgres being healthy.
 
+## 8. Buyers race for the last units (6 December 2026)
+
+**Proves:** stock can never be oversold, and a repeated message changes stock once. `npm run drill:stock --prefix apps/api` inside the api container, against the real database and the real ledger code.
+
+**Result:** with 3 units and 10 buyers at once, exactly 3 got one and 7 were refused, stock ended at exactly zero; the same idempotency key sent 8 times at once was applied once; the units were put back through the ledger and the quantity still equalled the sum of its lines.
+
 ## 7. The api process is killed (5 December 2026)
 
 `pkill -9` on the api's Node process: the process manager restarted it and `/health/ready` answered 200 again

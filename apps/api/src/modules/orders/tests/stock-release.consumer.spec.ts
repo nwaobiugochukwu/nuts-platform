@@ -47,11 +47,17 @@ describe('StockReleaseConsumer', () => {
       },
       orderItem: {
         findMany: jest.fn().mockResolvedValue([
-          { productId: 'p1', variantId: null, quantity: 2 },
-          { productId: 'p2', variantId: 'var-2', quantity: 1 },
+          { id: 'oi-1', productId: 'p1', variantId: null, quantity: 2 },
+          { id: 'oi-2', productId: 'p2', variantId: 'var-2', quantity: 1 },
         ]),
       },
-      stockHistory: { createMany: jest.fn() },
+      stockHistory: {
+        create: jest.fn().mockResolvedValue({}),
+        findUnique: jest.fn().mockResolvedValue(null),
+      },
+      $executeRaw: jest.fn().mockResolvedValue(1),
+      product: { findUnique: jest.fn().mockResolvedValue(null) },
+      productVariant: { findUnique: jest.fn().mockResolvedValue(null) },
       $queryRaw: jest.fn(),
     };
     tx.$queryRaw.mockImplementation(() =>
@@ -82,16 +88,17 @@ describe('StockReleaseConsumer', () => {
       data: { stockRestored: true },
     });
     expect(tx.$queryRaw).toHaveBeenCalledTimes(2);
-    expect(tx.stockHistory.createMany).toHaveBeenCalledTimes(1);
-    expect(tx.stockHistory.createMany.mock.calls[0][0].data).toHaveLength(2);
+    expect(tx.stockHistory.create).toHaveBeenCalledTimes(2);
+    expect(tx.stockHistory.create.mock.calls[0][0].data).toMatchObject({
+      orderId: 'ord-1',
+      adjustment: expect.any(Number),
+    });
   });
 
   it('publishes stock.released for every line, in the same transaction as the restore', async () => {
     tx.$queryRaw
-      .mockResolvedValueOnce([{ id: 'p1', oldStock: 3, newStock: 5 }])
-      .mockResolvedValueOnce([
-        { id: 'var-2', productId: 'p2', oldStock: 0, newStock: 1 },
-      ]);
+      .mockResolvedValueOnce([{ productId: 'p1', oldStock: 3, newStock: 5 }])
+      .mockResolvedValueOnce([{ productId: 'p2', oldStock: 0, newStock: 1 }]);
 
     await handle(
       event('order.cancelled', { orderId: 'ord-1', previousStatus: 'PENDING' }),
@@ -118,7 +125,7 @@ describe('StockReleaseConsumer', () => {
 
   it('publishes nothing when the restore fails (the retry does the whole job)', async () => {
     runner.discardOnRollback = true;
-    tx.stockHistory.createMany.mockRejectedValue(new Error('boom'));
+    tx.stockHistory.create.mockRejectedValue(new Error('boom'));
 
     await expect(
       handle(
@@ -151,16 +158,18 @@ describe('StockReleaseConsumer', () => {
 
   it('describes a refund restore and a cancellation restore differently in the stock history', async () => {
     await handle(event('order.refunded', { orderId: 'ord-1' }));
-    expect(
-      tx.stockHistory.createMany.mock.calls[0][0].data[0].description,
-    ).toBe('Stock restored after Paystack refund processed');
+    expect(tx.stockHistory.create.mock.calls[0][0].data).toMatchObject({
+      description: 'Stock restored after Paystack refund processed',
+      reason: 'ORDER_REFUNDED',
+    });
 
     stockRestored = false;
-    tx.stockHistory.createMany.mockClear();
+    tx.stockHistory.create.mockClear();
     await handle(event('order.cancelled', { orderId: 'ord-1' }, 'e-2'));
-    expect(
-      tx.stockHistory.createMany.mock.calls[0][0].data[0].description,
-    ).toBe('Stock restored after order cancellation');
+    expect(tx.stockHistory.create.mock.calls[0][0].data).toMatchObject({
+      description: 'Stock restored after order cancellation',
+      reason: 'ORDER_CANCELLED',
+    });
   });
 
   it('restores once for a redelivered event (skipped by event id)', async () => {
@@ -169,7 +178,7 @@ describe('StockReleaseConsumer', () => {
     harness.consumers.length = 0;
     await handle(event('order.cancelled', { orderId: 'ord-1' }));
 
-    expect(tx.stockHistory.createMany).toHaveBeenCalledTimes(1);
+    expect(tx.stockHistory.create).toHaveBeenCalledTimes(2);
   });
 
   it('restores once even when two different events arrive for the same order (the claim is the guard)', async () => {
@@ -177,7 +186,7 @@ describe('StockReleaseConsumer', () => {
     await handle(event('order.refunded', { orderId: 'ord-1' }, 'e-2'));
 
     expect(tx.order.updateMany).toHaveBeenCalledTimes(2);
-    expect(tx.stockHistory.createMany).toHaveBeenCalledTimes(1);
+    expect(tx.stockHistory.create).toHaveBeenCalledTimes(2);
     expect(tx.$queryRaw).toHaveBeenCalledTimes(2);
   });
 
@@ -187,7 +196,7 @@ describe('StockReleaseConsumer', () => {
     await handle(event('order.expired', { orderId: 'ord-1' }));
 
     expect(tx.orderItem.findMany).not.toHaveBeenCalled();
-    expect(tx.stockHistory.createMany).not.toHaveBeenCalled();
+    expect(tx.stockHistory.create).not.toHaveBeenCalled();
   });
 
   it('restores nothing for a cancellation from a status that holds no reserved stock', async () => {
@@ -196,7 +205,7 @@ describe('StockReleaseConsumer', () => {
     );
 
     expect(runner.runs).toEqual([]);
-    expect(tx.stockHistory.createMany).not.toHaveBeenCalled();
+    expect(tx.stockHistory.create).not.toHaveBeenCalled();
   });
 
   it('a failure rolls back the claim and goes back to the queue, so the retry restores the stock', async () => {
@@ -216,7 +225,7 @@ describe('StockReleaseConsumer', () => {
     await expect(handle(raw)).rejects.toMatchObject({
       name: 'PermanentConsumerError',
     });
-    expect(tx.stockHistory.createMany).not.toHaveBeenCalled();
+    expect(tx.stockHistory.create).not.toHaveBeenCalled();
   });
 
   it('consumes in the worker program, on its own queue', async () => {

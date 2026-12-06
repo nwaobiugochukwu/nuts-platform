@@ -46,6 +46,7 @@
     "test:cov": "jest --coverage",
     "test:debug": "cross-env NODE_OPTIONS=--inspect-brk jest --runInBand",
     "test:e2e": "jest --config ./src/jest-e2e.json",
+    "drill:stock": "node scripts/stock-race-drill.mjs",
     "migrate:deploy": "prisma migrate deploy --schema=../../packages/database/schema.prisma",
     "migrate:status": "prisma migrate status --schema=../../packages/database/schema.prisma",
     "migrate:dev": "prisma migrate dev --schema=../../packages/database/schema.prisma",

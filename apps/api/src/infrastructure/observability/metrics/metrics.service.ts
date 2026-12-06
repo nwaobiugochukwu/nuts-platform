@@ -1,4 +1,11 @@
-import { Injectable, Logger, OnModuleDestroy, Optional } from '@nestjs/common';
+import {
+  Inject,
+  Injectable,
+  Logger,
+  OnModuleDestroy,
+  Optional,
+} from '@nestjs/common';
+import type Redis from 'ioredis';
 import { OutboxStatus } from '@prisma/client';
 import {
   Counter,
@@ -8,6 +15,11 @@ import {
   collectDefaultMetrics,
 } from 'prom-client';
 import { PrismaService } from '../../database/prisma.service';
+import { REDIS_CLIENT } from '../../cache/redis.constants';
+import {
+  STOCK_LEDGER_CHECK_KEY,
+  type StockLedgerCheckSummary,
+} from './stock-ledger-check.constants';
 import { onConsumerOutcome } from '../../messaging/rabbitmq/consumer-outcome.util';
 import { CircuitBreakerService } from '../../resilience/circuit-breaker.service';
 import { RabbitMQService } from '../../messaging/rabbitmq/rabbitmq.service';
@@ -49,6 +61,7 @@ export class MetricsService implements OnModuleDestroy {
     private readonly rabbitmq: RabbitMQService,
     @Optional() private readonly heartbeat?: HeartbeatService,
     @Optional() private readonly breakers?: CircuitBreakerService,
+    @Optional() @Inject(REDIS_CLIENT) private readonly redis?: Redis,
   ) {
     this.registry.setDefaultLabels({ role: currentProcessRole() });
     collectDefaultMetrics({ register: this.registry, prefix: 'nuts_' });
@@ -171,6 +184,17 @@ export class MetricsService implements OnModuleDestroy {
    * Prometheus scrapes, so they are always current and cost nothing between
    * scrapes. Each one fails soft: a missing broker must never break scraping.
    */
+  private async readLedgerCheck(): Promise<StockLedgerCheckSummary | null> {
+    if (!this.redis) return null;
+    try {
+      const raw = await this.redis.get(STOCK_LEDGER_CHECK_KEY);
+      return raw ? (JSON.parse(raw) as StockLedgerCheckSummary) : null;
+    } catch (error) {
+      this.logSoft('stock ledger check result', error);
+      return null;
+    }
+  }
+
   private registerCollectedGauges(): void {
     const registers = [this.registry];
 
@@ -204,6 +228,24 @@ export class MetricsService implements OnModuleDestroy {
         } catch (error) {
           this.logSoft('outbox dead count', error);
         }
+      },
+    });
+    // The nightly stock ledger check runs in the workflows program and leaves its result in Redis; the
+    // programs that are scraped read it here. 0 mismatches is healthy; the timestamp is 0 until it first runs.
+    const ledgerMismatches = new Gauge({
+      name: 'nuts_stock_ledger_mismatches',
+      help: 'Products and variants whose stock does not equal the sum of their ledger lines, from the last nightly check (0 is healthy)',
+      registers,
+      collect: async () => {
+        ledgerMismatches.set((await this.readLedgerCheck())?.mismatches ?? 0);
+      },
+    });
+    const ledgerCheckedAt = new Gauge({
+      name: 'nuts_stock_ledger_checked_timestamp_seconds',
+      help: 'When the stock ledger check last finished (unix seconds; 0 if it has not run)',
+      registers,
+      collect: async () => {
+        ledgerCheckedAt.set((await this.readLedgerCheck())?.checkedAt ?? 0);
       },
     });
     const breakerState = new Gauge({

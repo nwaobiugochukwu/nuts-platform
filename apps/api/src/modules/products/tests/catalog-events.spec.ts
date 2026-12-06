@@ -58,7 +58,12 @@ describe('ProductsService publishes catalog facts in the same transaction', () =
           .mockResolvedValue([{ id: 'img-1' }, { id: 'img-2' }]),
         deleteMany: jest.fn().mockResolvedValue({ count: 2 }),
       },
-      stockHistory: { create: jest.fn() },
+      stockHistory: {
+        create: jest.fn(),
+        findUnique: jest.fn().mockResolvedValue(null),
+      },
+      $executeRaw: jest.fn().mockResolvedValue(1),
+      $queryRaw: jest.fn(),
       processedEvent: { createMany: jest.fn().mockResolvedValue({ count: 1 }) },
     };
     prisma = {
@@ -120,6 +125,58 @@ describe('ProductsService publishes catalog facts in the same transaction', () =
       });
     });
 
+    it('creates a product at zero and records its opening stock as a ledger line', async () => {
+      tx.product.create.mockResolvedValue(fullProduct({ stock: 0 }));
+      tx.$queryRaw.mockResolvedValue([
+        { productId: 'p1', oldStock: 0, newStock: 25 },
+      ]);
+
+      await service.create({
+        name: 'Premium Almonds',
+        categoryId: 'cat-1',
+        vendorId: 'vendor-1',
+        stock: 25,
+      } as never);
+
+      expect(tx.product.create.mock.calls[0][0].data.stock).toBe(0);
+      expect(tx.stockHistory.create.mock.calls[0][0].data).toMatchObject({
+        productId: 'p1',
+        variantId: null,
+        adjustment: 25,
+        reason: 'PRODUCT_CREATED',
+        actorType: 'admin',
+      });
+    });
+
+    it('a vendor-created product records its opening stock as the vendor’s', async () => {
+      tx.product.create.mockResolvedValue(fullProduct({ stock: 0 }));
+      tx.$queryRaw.mockResolvedValue([
+        { productId: 'p1', oldStock: 0, newStock: 8 },
+      ]);
+
+      await service.createForVendor('vendor-1', {
+        name: 'Premium Almonds',
+        categoryId: 'cat-1',
+        stock: 8,
+      } as never);
+
+      expect(tx.stockHistory.create.mock.calls[0][0].data).toMatchObject({
+        reason: 'PRODUCT_CREATED',
+        actorType: 'vendor',
+        createdBy: 'vendor-1',
+      });
+    });
+
+    it('records no stock line for a product created with none', async () => {
+      tx.product.create.mockResolvedValue(fullProduct({ stock: 0 }));
+      await service.create({
+        name: 'Premium Almonds',
+        categoryId: 'cat-1',
+        vendorId: 'vendor-1',
+      } as never);
+      expect(tx.stockHistory.create).not.toHaveBeenCalled();
+    });
+
     it('publishes nothing when the insert fails', async () => {
       tx.product.create.mockRejectedValue(new Error('boom'));
       await expect(
@@ -137,6 +194,10 @@ describe('ProductsService publishes catalog facts in the same transaction', () =
         options: [{ name: 'Size', value: 'L' }],
         stock: 3,
       };
+      tx.productVariant.create.mockResolvedValue({ id: 'v-new' });
+      tx.$queryRaw.mockResolvedValue([
+        { productId: 'p1', oldStock: 0, newStock: 3 },
+      ]);
       await service.create({
         name: 'Tee',
         categoryId: 'cat-1',
@@ -145,10 +206,48 @@ describe('ProductsService publishes catalog facts in the same transaction', () =
         variants: [variant, variant],
       } as never);
       expect(tx.productVariant.create).toHaveBeenCalledTimes(1);
+      // The opening stock is a ledger line naming the variant, not a number written to the row.
+      expect(tx.stockHistory.create).toHaveBeenCalledTimes(1);
+      expect(tx.stockHistory.create.mock.calls[0][0].data).toMatchObject({
+        variantId: 'v-new',
+        adjustment: 3,
+        reason: 'PRODUCT_CREATED',
+      });
     });
   });
 
   describe('update', () => {
+    it('a product that becomes a variant product gives up its own stock through the ledger, not by overwriting it', async () => {
+      prisma.product.findFirst.mockResolvedValue(
+        fullProduct({ hasVariants: false, stock: 12 }),
+      );
+      // The row is locked and read (12), then taken to zero.
+      tx.$queryRaw
+        .mockResolvedValueOnce([{ stock: 12 }])
+        .mockResolvedValueOnce([
+          { productId: 'p1', oldStock: 12, newStock: 0 },
+        ]);
+
+      await service.update('p1', { hasVariants: true } as never);
+
+      expect(tx.stockHistory.create.mock.calls[0][0].data).toMatchObject({
+        productId: 'p1',
+        adjustment: -12,
+        reason: 'COUNT_CORRECTION',
+      });
+      expect(tx.product.update.mock.calls[0][0].data).not.toHaveProperty(
+        'stock',
+      );
+    });
+
+    it('leaves the stock alone when an update does not change whether it has variants', async () => {
+      await service.update('p1', { description: 'New' });
+      expect(tx.stockHistory.create).not.toHaveBeenCalled();
+      expect(tx.product.update.mock.calls[0][0].data).not.toHaveProperty(
+        'stock',
+      );
+    });
+
     it('publishes product.updated only when nothing special changed', async () => {
       await service.update('p1', { description: 'New' });
       expect(types(runner)).toEqual(['product.updated']);
@@ -296,6 +395,9 @@ describe('ProductsService publishes catalog facts in the same transaction', () =
         stock: oldStock + quantity,
         updatedAt: new Date(),
       });
+      tx.$queryRaw.mockResolvedValue([
+        { productId: 'p1', oldStock, newStock: oldStock + quantity },
+      ]);
       await service.updateStock('p1', quantity, 'admin-1', 'Recount');
     };
 
@@ -411,7 +513,12 @@ describe('ProductVariantsService publishes variant and stock facts in the same t
         updateMany: jest.fn().mockResolvedValue({ count: 1 }),
         findUniqueOrThrow: jest.fn(),
       },
-      stockHistory: { create: jest.fn() },
+      stockHistory: {
+        create: jest.fn(),
+        findUnique: jest.fn().mockResolvedValue(null),
+      },
+      $executeRaw: jest.fn().mockResolvedValue(1),
+      $queryRaw: jest.fn(),
       processedEvent: { createMany: jest.fn().mockResolvedValue({ count: 1 }) },
     };
     prisma = {
@@ -444,6 +551,9 @@ describe('ProductVariantsService publishes variant and stock facts in the same t
   });
 
   it('createVariant publishes product.variant_added', async () => {
+    tx.$queryRaw.mockResolvedValue([
+      { productId: 'p1', oldStock: 0, newStock: 3 },
+    ]);
     await service.createVariant('p1', {
       options: [{ name: 'Size', value: 'L' }],
       stock: 3,
@@ -454,6 +564,11 @@ describe('ProductVariantsService publishes variant and stock facts in the same t
         payload: { productId: 'p1', variantId: 'v1' },
       }),
     ]);
+    expect(tx.stockHistory.create.mock.calls[0][0].data).toMatchObject({
+      variantId: 'v1',
+      adjustment: 3,
+      reason: 'PRODUCT_CREATED',
+    });
   });
 
   it('createVariant publishes nothing when the insert fails', async () => {
@@ -506,6 +621,9 @@ describe('ProductVariantsService publishes variant and stock facts in the same t
         isActive: true,
         updatedAt: new Date(),
       });
+      tx.$queryRaw.mockResolvedValue([
+        { productId: 'p1', oldStock, newStock: oldStock + quantity },
+      ]);
       await service.updateStock('v1', { quantity }, 'vendor-1');
     };
 

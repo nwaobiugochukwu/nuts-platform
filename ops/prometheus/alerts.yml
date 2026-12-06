@@ -257,3 +257,22 @@ groups:
         annotations:
           summary: "{{ $labels.route }} p95 is above 0.5 s"
           description: A per-viewer read (cart, discount preview, campaigns, vendor dashboard) is slow. See docs/architecture/api-latency-budgets.md for the class budget and `npm run db:slow-queries` for the statement.
+
+  # Inventory: every stock number must equal the sum of its ledger lines (see the delivery and inventory design).
+  - name: nuts-inventory
+    rules:
+      - alert: StockLedgerMismatch
+        expr: max(nuts_stock_ledger_mismatches) > 0
+        for: 0m
+        labels: { severity: critical }
+        annotations:
+          summary: Some stock numbers do not match their ledger lines
+          description: The nightly check found quantities that cannot be explained by the ledger. The workflows log lists the ids (`stock.ledger_mismatch`). Fix with a correcting ledger line, never an edit, and find the code path that wrote the quantity directly.
+
+      - alert: StockLedgerCheckStale
+        expr: max(nuts_stock_ledger_checked_timestamp_seconds) > 0 and time() - max(nuts_stock_ledger_checked_timestamp_seconds) > 129600
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: The nightly stock ledger check has not run for 36 hours
+          description: Check the `stock-ledger-check` schedule in Temporal and the workflows program.

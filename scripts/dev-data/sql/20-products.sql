@@ -86,7 +86,8 @@ WITH ins AS (
                                                 'Ready to ship from {city}.',
                                                 'Fast dispatch to Lagos, Abuja and Port Harcourt.'], 'pe' || p.n), '{city}', p.place),
          p.sku, p.slug, p.has_var, p.price,
-         COALESCE((SELECT sum(v.stock)::int FROM dd_var v WHERE v.product_n = p.n), p.stock_base),
+         -- A product with variants holds no stock itself; its variants do (the app enforces this, and so does a database constraint).
+         CASE WHEN p.has_var THEN 0 ELSE p.stock_base END,
          CASE WHEN p.n % 20 = 0 THEN 10 WHEN p.n % 20 = 1 THEN 3 ELSE 5 END,
          NOT p.is_inactive, p.is_deleted,
          pg_temp.ago(p.age_days), pg_temp.ago(LEAST(p.age_days, 1 + pg_temp.hf('pu' || p.n) * p.age_days * 0.6)),

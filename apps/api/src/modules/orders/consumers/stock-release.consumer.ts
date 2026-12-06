@@ -1,4 +1,4 @@
-import { restoreOrderStock } from '@api/common/utils/restore-order-stock.util';
+import { restoreOrderStock } from '@api/modules/inventory/utils/restore-order-stock.util';
 import { TransactionRunnerService } from '@api/infrastructure/database/transaction-runner.service';
 import { DomainEvents } from '@api/infrastructure/messaging/events/domain-events.constants';
 import { parseEnvelope } from '@api/infrastructure/messaging/events/event-envelope.util';
@@ -7,7 +7,7 @@ import { PermanentConsumerError } from '@api/infrastructure/messaging/rabbitmq/c
 import { RABBITMQ_QUEUES } from '@api/infrastructure/messaging/rabbitmq/rabbitmq.constants';
 import { RabbitMQService } from '@api/infrastructure/messaging/rabbitmq/rabbitmq.service';
 import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
-import { OrderStatus } from '@prisma/client';
+import { OrderStatus, StockMovementReason } from '@prisma/client';
 import { STOCK_RESTORE_FROM_STATUSES } from '../constants/order-status.constants';
 
 const HANDLED_TYPES = [
@@ -77,10 +77,18 @@ export class StockReleaseConsumer implements OnModuleInit {
       return;
     }
 
+    const reason =
+      type === DomainEvents.ORDER_REFUNDED
+        ? StockMovementReason.ORDER_REFUNDED
+        : type === DomainEvents.ORDER_EXPIRED
+          ? StockMovementReason.ORDER_EXPIRED
+          : StockMovementReason.ORDER_CANCELLED;
     const description =
       type === DomainEvents.ORDER_REFUNDED
         ? 'Stock restored after Paystack refund processed'
-        : 'Stock restored after order cancellation';
+        : type === DomainEvents.ORDER_EXPIRED
+          ? 'Stock restored after the order expired unpaid'
+          : 'Stock restored after order cancellation';
 
     await this.transactions.run(
       async (ctx) => {
@@ -94,9 +102,20 @@ export class StockReleaseConsumer implements OnModuleInit {
 
         const items = await tx.orderItem.findMany({
           where: { orderId },
-          select: { productId: true, variantId: true, quantity: true },
+          select: {
+            id: true,
+            productId: true,
+            variantId: true,
+            quantity: true,
+          },
         });
-        const restored = await restoreOrderStock(tx, items, description);
+        const restored = await restoreOrderStock(
+          tx,
+          orderId,
+          items,
+          reason,
+          description,
+        );
         // Written with the restore: a failed publish rolls the restore (and its claim) back, so the retry does both.
         for (const row of restored) {
           await ctx.publish({
@@ -106,7 +125,7 @@ export class StockReleaseConsumer implements OnModuleInit {
             payload: {
               productId: row.productId,
               ...(row.variantId ? { variantId: row.variantId } : {}),
-              quantity: row.adjustment,
+              quantity: row.quantity,
               orderId,
             },
           });

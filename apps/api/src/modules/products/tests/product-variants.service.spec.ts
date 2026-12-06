@@ -20,8 +20,12 @@ const mockPrisma = {
     delete: jest.fn(),
     updateMany: jest.fn(),
   },
+  // The stock ledger: guarded updates and one ledger line per change.
+  $executeRaw: jest.fn().mockResolvedValue(1),
+  $queryRaw: jest.fn(),
   stockHistory: {
     create: jest.fn(),
+    findUnique: jest.fn().mockResolvedValue(null),
   },
 };
 
@@ -99,7 +103,10 @@ describe('ProductVariantsService', () => {
     it('should create and return a product variant', async () => {
       mockPrisma.product.findFirst.mockResolvedValue(mockProduct);
       mockPrisma.productVariant.findMany.mockResolvedValue([]);
-      mockPrisma.productVariant.create.mockResolvedValue(mockVariant);
+      mockPrisma.productVariant.create.mockResolvedValue({ ...mockVariant });
+      mockPrisma.$queryRaw.mockResolvedValue([
+        { productId: 'prod-456', oldStock: 0, newStock: 10 },
+      ]);
 
       const result = await service.create('prod-456', {
         options: [{ name: 'Size', value: 'Large' }],
@@ -108,11 +115,24 @@ describe('ProductVariantsService', () => {
       });
 
       expect(result.id).toBe('variant-123');
+      // The variant starts at zero; its opening stock is a ledger line.
       expect(mockPrisma.productVariant.create).toHaveBeenCalledWith(
         expect.objectContaining({
-          data: expect.objectContaining({ productId: 'prod-456' }) as unknown,
+          data: expect.objectContaining({
+            productId: 'prod-456',
+            stock: 0,
+          }) as unknown,
         }),
       );
+      expect(
+        mockPrisma.stockHistory.create.mock.calls[0][0].data,
+      ).toMatchObject({
+        variantId: 'variant-123',
+        adjustment: 10,
+        reason: 'PRODUCT_CREATED',
+        actorType: 'admin',
+      });
+      expect(result.stock).toBe(10);
       // The cache is cleared by the cache-invalidation consumer, from product.variant_added.
       expect(mockCacheService.del).not.toHaveBeenCalled();
       expect(mockCacheService.invalidateProductCache).not.toHaveBeenCalled();
@@ -154,7 +174,10 @@ describe('ProductVariantsService', () => {
     it('should create a variant when the vendor owns the product', async () => {
       mockPrisma.product.findFirst.mockResolvedValue(mockProduct);
       mockPrisma.productVariant.findMany.mockResolvedValue([]);
-      mockPrisma.productVariant.create.mockResolvedValue(mockVariant);
+      mockPrisma.productVariant.create.mockResolvedValue({ ...mockVariant });
+      mockPrisma.$queryRaw.mockResolvedValue([
+        { productId: 'prod-456', oldStock: 0, newStock: 10 },
+      ]);
 
       const result = await service.createForVendor('vendor-123', 'prod-456', {
         options: [{ name: 'Size', value: 'Large' }],
@@ -162,6 +185,13 @@ describe('ProductVariantsService', () => {
       });
 
       expect(result.id).toBe('variant-123');
+      expect(
+        mockPrisma.stockHistory.create.mock.calls[0][0].data,
+      ).toMatchObject({
+        reason: 'PRODUCT_CREATED',
+        actorType: 'vendor',
+        createdBy: 'vendor-123',
+      });
     });
 
     it('should throw NotFoundException when vendor does not own product', async () => {
@@ -182,18 +212,33 @@ describe('ProductVariantsService', () => {
       mockPrisma.productVariant.findMany.mockResolvedValue([]);
       mockPrisma.productVariant.update.mockResolvedValue({
         ...mockVariant,
-        stock: 20,
       });
+      // The row is locked and read (10), then the difference is applied.
+      mockPrisma.$queryRaw
+        .mockResolvedValueOnce([{ stock: 10 }])
+        .mockResolvedValueOnce([
+          { productId: 'prod-456', oldStock: 10, newStock: 20 },
+        ]);
 
       const result = await service.update('variant-123', { stock: 20 });
 
       expect(result.stock).toBe(20);
-      expect(mockPrisma.productVariant.update).toHaveBeenCalledWith(
-        expect.objectContaining({
-          where: { id: 'variant-123' },
-          data: expect.objectContaining({ stock: 20 }) as unknown,
-        }),
-      );
+      // An exact stock value is never written to the row; it is one ledger line for the difference.
+      const written = mockPrisma.productVariant.update.mock.calls[0][0] as {
+        where: unknown;
+        data: Record<string, unknown>;
+      };
+      expect(written.where).toEqual({ id: 'variant-123' });
+      expect(written.data).not.toHaveProperty('stock');
+      expect(
+        mockPrisma.stockHistory.create.mock.calls[0][0].data,
+      ).toMatchObject({
+        variantId: 'variant-123',
+        adjustment: 10,
+        oldStockQuantity: 10,
+        newStockQuantity: 20,
+        reason: 'ADMIN_ADJUSTMENT',
+      });
     });
   });
 });

@@ -4,8 +4,12 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { Prisma } from '@prisma/client';
+import { Prisma, StockMovementReason } from '@prisma/client';
 
+import {
+  applyStockChange,
+  setStockTo,
+} from '@api/modules/inventory/utils/stock-ledger.util';
 import { CacheService } from '@api/infrastructure/cache/cache.service';
 import { PrismaService } from '@api/infrastructure/database/prisma.service';
 import {
@@ -126,7 +130,7 @@ export class ProductsService {
                * A variant product does not maintain product-level stock.
                * Its stock is calculated from its variants.
                */
-              stock: dto.hasVariants ? 0 : (dto.stock ?? 0),
+              stock: 0,
 
               price: dto.price ?? 0,
 
@@ -152,7 +156,19 @@ export class ProductsService {
           });
 
           if (dto.hasVariants && dto.variants && dto.variants.length > 0) {
-            await this.createInitialVariants(tx, product.id, dto.variants);
+            await this.createInitialVariants(tx, product.id, dto.variants, {
+              type: 'admin',
+            });
+          }
+          // Opening stock is a ledger line like any other change (a product with variants holds none itself).
+          if (!dto.hasVariants && (dto.stock ?? 0) > 0) {
+            await applyStockChange(tx, {
+              productId: product.id,
+              quantity: dto.stock ?? 0,
+              reason: StockMovementReason.PRODUCT_CREATED,
+              actorType: 'admin',
+            });
+            product.stock = dto.stock ?? 0;
           }
 
           const freshProduct =
@@ -224,7 +240,7 @@ export class ProductsService {
               description: dto.description,
 
               hasVariants: dto.hasVariants ?? false,
-              stock: dto.hasVariants ? 0 : (dto.stock ?? 0),
+              stock: 0,
               price: dto.price ?? 0,
 
               sku: dto.sku,
@@ -249,7 +265,21 @@ export class ProductsService {
           });
 
           if (dto.hasVariants && dto.variants && dto.variants.length > 0) {
-            await this.createInitialVariants(tx, product.id, dto.variants);
+            await this.createInitialVariants(tx, product.id, dto.variants, {
+              type: 'vendor',
+              id: vendorId,
+            });
+          }
+          // Opening stock is a ledger line like any other change (a product with variants holds none itself).
+          if (!dto.hasVariants && (dto.stock ?? 0) > 0) {
+            await applyStockChange(tx, {
+              productId: product.id,
+              quantity: dto.stock ?? 0,
+              reason: StockMovementReason.PRODUCT_CREATED,
+              actorType: 'vendor',
+              actorId: vendorId,
+            });
+            product.stock = dto.stock ?? 0;
           }
 
           const freshProduct =
@@ -655,84 +685,39 @@ export class ProductsService {
           }
 
           /*
-           * The UPDATE is guarded when decreasing stock.
-           *
-           * This prevents:
-           *
-           * currentStock = 2
-           * quantity = -5
-           *
-           * from ever producing -3.
-           *
-           * The database performs the increment/decrement atomically.
+           * The change goes through the stock ledger: one guarded update (stock can never go below
+           * zero) and one immutable ledger line saying who changed it and why, in this transaction.
+           * A repeat with the same request id is recorded once.
            */
-          const updatedCount = await tx.product.updateMany({
-            where: {
-              id,
-              isDeleted: false,
-
-              ...(quantity < 0
-                ? {
-                    stock: {
-                      gte: -quantity,
-                    },
-                  }
-                : {}),
-            },
-
-            data: {
-              stock: {
-                increment: quantity,
-              },
-            },
+          const change = await applyStockChange(tx, {
+            productId: id,
+            quantity,
+            reason: userId
+              ? StockMovementReason.ADMIN_ADJUSTMENT
+              : StockMovementReason.VENDOR_SET,
+            actorType: userId ? 'admin' : 'vendor',
+            ...(userId ? { actorId: userId } : {}),
+            note:
+              description ??
+              (quantity > 0
+                ? 'Manual stock adjustment'
+                : 'Manual stock reduction'),
+            ...(requestId
+              ? { idempotencyKey: `adjust:${id}:${requestId}` }
+              : {}),
           });
 
-          if (updatedCount.count !== 1) {
+          if (change.status !== 'applied') {
             throw new BadRequestException(
               `Insufficient stock: cannot apply ${quantity} to the current stock level`,
             );
           }
 
-          /*
-           * This SELECT occurs inside the same transaction after the atomic
-           * update. The returned stock is therefore the value produced by
-           * this adjustment.
-           */
           const updated = await tx.product.findUniqueOrThrow({
-            where: {
-              id,
-            },
-            select: {
-              id: true,
-              slug: true,
-              stock: true,
-              updatedAt: true,
-            },
+            where: { id },
+            select: { id: true, slug: true, stock: true, updatedAt: true },
           });
-
-          /*
-           * Deriving oldStock from the resulting value + adjustment avoids
-           * relying on a stale pre-transaction read.
-           *
-           * newStock = oldStock + quantity
-           * oldStock = newStock - quantity
-           */
-          const oldStock = updated.stock - quantity;
-
-          await tx.stockHistory.create({
-            data: {
-              productId: id,
-              adjustment: quantity,
-              oldStockQuantity: oldStock,
-              newStockQuantity: updated.stock,
-              description:
-                description ??
-                (quantity > 0
-                  ? 'Manual stock adjustment'
-                  : 'Manual stock reduction'),
-              createdBy: userId,
-            },
-          });
+          const oldStock = change.oldStock;
 
           /*
            * The facts are written with the change, so a failed publish rolls the adjustment back
@@ -868,22 +853,12 @@ export class ProductsService {
      * ---------------------------------------------------------------------- */
 
     /*
-     * Once a product becomes a variant product, its direct stock must be zero.
+     * Once a product becomes a variant product, its direct stock must be zero. That is done through the
+     * stock ledger inside the update transaction below (a database constraint backs the rule); an
+     * existing variant product already holds none.
      */
-    if (dto.hasVariants === true && !existing.hasVariants) {
-      data.stock = 0;
-    }
-
-    /*
-     * Prevent accidentally leaving product-level stock active when an existing
-     * variant product remains a variant product.
-     */
-    if (
-      dto.hasVariants === true ||
-      (dto.hasVariants === undefined && existing.hasVariants)
-    ) {
-      data.stock = 0;
-    }
+    const becomesVariantProduct =
+      dto.hasVariants === true && !existing.hasVariants;
 
     /* ------------------------------------------------------------------------
      * Slug
@@ -982,6 +957,15 @@ export class ProductsService {
                 payload: { imageId: image.id, productId: id },
               });
             }
+          }
+          if (becomesVariantProduct) {
+            await setStockTo(tx, {
+              productId: id,
+              target: 0,
+              reason: StockMovementReason.COUNT_CORRECTION,
+              actorType: 'admin',
+              note: 'The product now has variants, which hold its stock',
+            });
           }
           const row = await tx.product.update({
             where: {
@@ -1471,6 +1455,7 @@ export class ProductsService {
     tx: Prisma.TransactionClient,
     productId: string,
     variants: CreateVariantDto[],
+    actor: { type: 'admin' | 'vendor'; id?: string },
   ): Promise<void> {
     // A failed statement would abort the whole transaction, so duplicates are skipped up front.
     const seenKeys = new Set<string>();
@@ -1499,17 +1484,28 @@ export class ProductsService {
       if (seenKeys.has(optionsKey)) continue;
       seenKeys.add(optionsKey);
 
-      await tx.productVariant.create({
+      const created = await tx.productVariant.create({
         data: {
           productId,
           options: normalized,
           optionsKey,
-          stock: Math.max(0, Number(variant.stock) || 0),
+          stock: 0,
           images: Array.isArray(variant.images)
             ? variant.images.filter(Boolean)
             : [],
         },
       });
+      const opening = Math.max(0, Math.floor(Number(variant.stock) || 0));
+      if (opening > 0) {
+        await applyStockChange(tx, {
+          productId,
+          variantId: created.id,
+          quantity: opening,
+          reason: StockMovementReason.PRODUCT_CREATED,
+          actorType: actor.type,
+          ...(actor.id ? { actorId: actor.id } : {}),
+        });
+      }
     }
   }
 

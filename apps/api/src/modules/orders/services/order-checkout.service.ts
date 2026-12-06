@@ -6,6 +6,7 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { OrderStatus, PaymentStatus, Prisma } from '@prisma/client';
+import { randomUUID } from 'crypto';
 import { customAlphabet } from 'nanoid';
 import { CHECKOUT_IDEMPOTENCY_TTL_HOURS } from '@api/common/constants/checkout.constants';
 import { PrismaService } from '@api/infrastructure/database/prisma.service';
@@ -275,9 +276,12 @@ export class OrderCheckoutService {
           cart,
           totalAmount,
         );
-        await deductStock(tx, userId, cart, this.logger);
+        // The order's id is chosen first so every ledger line of the stock taken names its order.
+        const orderId = randomUUID();
+        await deductStock(tx, userId, cart, orderId, this.logger);
 
         return this.createOrder(ctx, {
+          orderId,
           userId,
           idempotencyKey,
           cart,
@@ -575,6 +579,7 @@ export class OrderCheckoutService {
   private async createOrder(
     ctx: TransactionContext,
     input: CheckoutDiscounts & {
+      orderId: string;
       userId: string;
       idempotencyKey: string;
       cart: CheckoutCart;
@@ -583,6 +588,7 @@ export class OrderCheckoutService {
     },
   ): Promise<OrderWithItems> {
     const {
+      orderId,
       userId,
       idempotencyKey,
       cart,
@@ -603,6 +609,7 @@ export class OrderCheckoutService {
 
     const order = await tx.order.create({
       data: {
+        id: orderId,
         orderNumber,
         userId,
         cartId: cart.id,

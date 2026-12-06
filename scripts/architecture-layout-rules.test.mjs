@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  checkFileName, checkClassName, checkModuleEntry, checkConsumerLocation, checkSpecLocation, checkAlias, checkLoadingScreens, checkSingleRoutePaths, expectedClassName, parseFileName, pascal,
+  checkFileName, checkClassName, checkModuleEntry, checkConsumerLocation, checkSpecLocation, checkAlias, checkLoadingScreens, checkSingleRoutePaths, checkStockWrites, expectedClassName, parseFileName, pascal,
 } from "./architecture-layout-rules.mjs";
 
 test("accepts <kebab-name>.<allowed-kind>.ts and rejects the rest", () => {
@@ -90,4 +90,13 @@ test("a route decorator with a list of paths is reported", () => {
   assert.deepEqual(checkSingleRoutePaths("@Controller('orders')\n@Get(':id')"), []);
   assert.equal(checkSingleRoutePaths("@Get(['a', 'b'])").length, 1);
   assert.equal(checkSingleRoutePaths("@Controller( ['x','y'] )").length, 1);
+});
+
+test("a direct change to a stock quantity is reported; reading or the ledger call is not", () => {
+  assert.deepEqual(checkStockWrites("const stock = product.stock; await applyStockChange(tx, change);"), []);
+  assert.equal(checkStockWrites("tx.product.update({ data: { stock: { increment: 2 } } })").length, 1);
+  assert.equal(checkStockWrites("data.stock = 0;").length, 1);
+  assert.equal(checkStockWrites('UPDATE "products" SET "stock" = "stock" - 1 WHERE id = 1').length, 1);
+  assert.equal(checkStockWrites('UPDATE "product_variants"\n SET "stock" = "stock" + 2').length, 1);
+  assert.deepEqual(checkStockWrites('UPDATE "orders" SET "status" = 1'), []);
 });

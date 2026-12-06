@@ -16,6 +16,7 @@ This directory documents production operations that can be established from repo
 - [Browser checks](runbooks/browser-checks.md) — the things only a browser can confirm (about 30 minutes): sign-in and push, the product page, scrolling, search, checkout, the split screens and Grafana.
 - [Resilience drills](runbooks/resilience-drills.md) — restart Temporal or the worker mid-workflow, run two copies of the consumers, stop Redis, RabbitMQ or Postgres under traffic, kill the api; how to repeat them and the last results.
 - [Dependency outages](runbooks/dependency-outages.md) — what customers see and what to do when Redis, RabbitMQ, Postgres, Brevo, Paystack or a migration goes wrong.
+- [Stock ledger](runbooks/stock-ledger.md) — how stock numbers are kept explainable, the nightly check and its alerts, how to fix a mismatch.
 - [Service level objectives](slos.md) — the targets, the recording rules behind them, how alerts are tuned and what to do when one is missed.
 
 ## Current automation and known gaps

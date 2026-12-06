@@ -12,6 +12,7 @@ import { WebhookInboxService } from '@api/modules/payments/services/webhook-inbo
 import { ActivityRetentionJob } from '@api/modules/tracking/jobs/activity-retention.job';
 import { ProductAffinityService } from '@api/modules/recommendations/services/product-affinity.service';
 import { FulfillmentService } from '@api/modules/fulfillment/services/fulfillment.service';
+import { StockLedgerCheckService } from '@api/modules/inventory/services/stock-ledger-check.service';
 
 interface JobHandler {
   /** The provider that owns the job. */
@@ -56,6 +57,10 @@ export const SCHEDULED_JOB_HANDLERS = {
   'voucher-claim-cleanup': {
     provider: VoucherClaimCleanupJob,
     method: 'purge',
+  },
+  'stock-ledger-check': {
+    provider: StockLedgerCheckService,
+    method: 'verify',
   },
   'fulfillment-late-drop-offs': {
     provider: FulfillmentService,

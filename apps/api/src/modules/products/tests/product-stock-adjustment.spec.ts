@@ -61,7 +61,9 @@ describe('ProductsService.updateStock', () => {
           hasVariants: false,
           vendor: { storeSlug: 'shop' },
         }),
-        updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+        findUnique: jest
+          .fn()
+          .mockResolvedValue({ stock: 10, isActive: true, isDeleted: false }),
         findUniqueOrThrow: jest.fn().mockResolvedValue({
           id: 'p1',
           slug: 'shoe',
@@ -69,7 +71,15 @@ describe('ProductsService.updateStock', () => {
           updatedAt: new Date('2026-11-28T10:00:00.000Z'),
         }),
       },
-      stockHistory: { create: jest.fn() },
+      // The stock ledger: one guarded update, then one ledger line.
+      $executeRaw: jest.fn().mockResolvedValue(1),
+      $queryRaw: jest
+        .fn()
+        .mockResolvedValue([{ productId: 'p1', oldStock: 10, newStock: 15 }]),
+      stockHistory: {
+        create: jest.fn(),
+        findUnique: jest.fn().mockResolvedValue(null),
+      },
       processedEvent: { createMany: jest.fn().mockResolvedValue({ count: 1 }) },
     };
     cache = {
@@ -88,44 +98,58 @@ describe('ProductsService.updateStock', () => {
   it('adds the stock, records the change and who made it, and leaves the shared cache to the consumer', async () => {
     const result = await service.updateStock('p1', 5, 'admin-1', 'Recount');
 
-    expect(tx.product.updateMany).toHaveBeenCalledWith({
-      where: { id: 'p1', isDeleted: false },
-      data: { stock: { increment: 5 } },
-    });
+    expect(tx.$queryRaw).toHaveBeenCalledTimes(1);
     expect(tx.stockHistory.create).toHaveBeenCalledWith({
-      data: {
+      data: expect.objectContaining({
         productId: 'p1',
+        variantId: null,
         adjustment: 5,
         oldStockQuantity: 10,
         newStockQuantity: 15,
         description: 'Recount',
         createdBy: 'admin-1',
-      },
+        reason: 'ADMIN_ADJUSTMENT',
+        actorType: 'admin',
+      }),
     });
     expect(result).toMatchObject({ id: 'p1', stock: 15, inStock: true });
     expect(cache.delByPattern).not.toHaveBeenCalled();
   });
 
-  it('never takes more than is there: a reduction is guarded in the same statement', async () => {
+  it('never takes more than is there: the update itself refuses to go below zero, and nothing is recorded', async () => {
+    tx.$queryRaw.mockResolvedValue([
+      { productId: 'p1', oldStock: 10, newStock: 6 },
+    ]);
     await service.updateStock('p1', -4);
-    expect(tx.product.updateMany.mock.calls[0][0].where).toEqual({
-      id: 'p1',
-      isDeleted: false,
-      stock: { gte: 4 },
-    });
+    const sql = tx.$queryRaw.mock.calls[0][0] as { strings: string[] };
+    expect(sql.strings.join('?')).toContain('>= 0');
+    expect(tx.stockHistory.create).toHaveBeenCalledTimes(1);
 
-    tx.product.updateMany.mockResolvedValue({ count: 0 });
+    tx.stockHistory.create.mockClear();
+    tx.$queryRaw.mockResolvedValue([]);
     await expect(service.updateStock('p1', -400)).rejects.toThrow(
       BadRequestException,
     );
+    expect(tx.stockHistory.create).not.toHaveBeenCalled();
+  });
+
+  it('records a vendor’s change as a vendor change', async () => {
+    await service.updateStock('p1', 5);
+    expect(tx.stockHistory.create.mock.calls[0][0].data).toMatchObject({
+      reason: 'VENDOR_SET',
+      actorType: 'vendor',
+    });
   });
 
   it('applies an adjustment with an id once, recording the id in the same transaction', async () => {
     await service.updateStock('p1', 5, 'admin-1', undefined, REQUEST);
 
     expect(tx.processedEvent.createMany).toHaveBeenCalledTimes(1);
-    expect(tx.product.updateMany).toHaveBeenCalledTimes(1);
+    expect(tx.$queryRaw).toHaveBeenCalledTimes(1);
     expect(tx.stockHistory.create).toHaveBeenCalledTimes(1);
+    expect(tx.stockHistory.create.mock.calls[0][0].data.idempotencyKey).toBe(
+      `adjust:p1:${REQUEST}`,
+    );
   });
 
   it('does NOT apply a repeat of the same id: no change, no history, current stock returned, nothing cleared', async () => {
@@ -145,7 +169,7 @@ describe('ProductsService.updateStock', () => {
       REQUEST,
     );
 
-    expect(tx.product.updateMany).not.toHaveBeenCalled();
+    expect(tx.$queryRaw).not.toHaveBeenCalled();
     expect(tx.stockHistory.create).not.toHaveBeenCalled();
     expect(result).toMatchObject({ id: 'p1', stock: 15 });
     expect(cache.delByPattern).not.toHaveBeenCalled();
@@ -193,7 +217,9 @@ describe('ProductVariantsService.updateStock', () => {
     };
     tx = {
       productVariant: {
-        updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+        findUnique: jest
+          .fn()
+          .mockResolvedValue({ stock: 4, isActive: true, isDeleted: false }),
         findUniqueOrThrow: jest.fn().mockResolvedValue({
           id: 'v1',
           productId: 'p1',
@@ -202,7 +228,14 @@ describe('ProductVariantsService.updateStock', () => {
           updatedAt: new Date(),
         }),
       },
-      stockHistory: { create: jest.fn() },
+      $executeRaw: jest.fn().mockResolvedValue(1),
+      $queryRaw: jest
+        .fn()
+        .mockResolvedValue([{ productId: 'p1', oldStock: 4, newStock: 9 }]),
+      stockHistory: {
+        create: jest.fn(),
+        findUnique: jest.fn().mockResolvedValue(null),
+      },
       processedEvent: { createMany: jest.fn().mockResolvedValue({ count: 1 }) },
     };
     cache = {
@@ -234,6 +267,8 @@ describe('ProductVariantsService.updateStock', () => {
         newStockQuantity: 9,
         variantId: 'v1',
         createdBy: 'vendor-1',
+        reason: 'VENDOR_SET',
+        actorType: 'vendor',
       }),
     });
     expect(result).toMatchObject({ id: 'v1', stock: 9, inStock: true });
@@ -249,7 +284,7 @@ describe('ProductVariantsService.updateStock', () => {
       NotFoundException,
     );
 
-    tx.productVariant.updateMany.mockResolvedValue({ count: 0 });
+    tx.$queryRaw.mockResolvedValue([]);
     await expect(service.updateStock('v1', { quantity: -99 })).rejects.toThrow(
       /Insufficient stock/,
     );
@@ -263,7 +298,7 @@ describe('ProductVariantsService.updateStock', () => {
       requestId: REQUEST,
     });
 
-    expect(tx.productVariant.updateMany).not.toHaveBeenCalled();
+    expect(tx.$queryRaw).not.toHaveBeenCalled();
     expect(tx.stockHistory.create).not.toHaveBeenCalled();
     expect(result).toMatchObject({ id: 'v1', stock: 9 });
     expect(cache.delByPattern).not.toHaveBeenCalled();

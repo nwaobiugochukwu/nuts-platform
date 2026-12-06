@@ -133,3 +133,22 @@ export function checkSingleRoutePaths(source) {
     (m) => `@${m[1]}([...]) gives one handler several URLs; keep one canonical route`,
   );
 }
+
+/**
+ * Stock quantities change in one place only (modules/inventory), so every change is guarded and recorded in
+ * the ledger. Returns the ways a file outside that module writes a quantity directly: a raw `UPDATE` of
+ * the stock column, or Prisma's increment, decrement or set on `stock`, or an assignment to `data.stock`.
+ */
+export function checkStockWrites(source) {
+  const problems = [];
+  if (/UPDATE\s+"?(?:products|product_variants)"?[^;`]*?"stock"\s*=/is.test(source)) {
+    problems.push('raw UPDATE of a stock quantity; use the stock ledger (modules/inventory)');
+  }
+  if (/\bstock\s*:\s*\{\s*(?:increment|decrement|set)\b/.test(source)) {
+    problems.push('stock changed with increment, decrement or set; use the stock ledger (modules/inventory)');
+  }
+  if (/\bdata\.stock\s*=/.test(source)) {
+    problems.push('data.stock is assigned; use the stock ledger (modules/inventory)');
+  }
+  return problems;
+}
