@@ -21,6 +21,7 @@ import {
   AdminStaffResponseDto,
   CreateAdminStaffDto,
   QueryAdminStaffDto,
+  UpdateAdminStaffScopeDto,
   UpdateAdminStaffStatusDto,
 } from '../dto/admin-staff.dto';
 import { Audit } from '@api/modules/audit/decorators/audit.decorator';
@@ -63,6 +64,29 @@ export class AdminStaffController {
     return this.staffService.updateStaffStatus(
       targetAdminId,
       dto,
+      performingAdminId,
+    );
+  }
+
+  @Audit({
+    action: 'ADMIN_STAFF_SCOPE_CHANGED',
+    entity: 'Admin',
+    entityId: 'id',
+  })
+  @Patch(':id/scope')
+  @ApiOperation({
+    summary:
+      'Limit an admin account to the hub console, or give it full access',
+  })
+  @Message('Admin staff scope updated successfully')
+  async updateStaffScope(
+    @Param('id') targetAdminId: string,
+    @Body() dto: UpdateAdminStaffScopeDto,
+    @GetUser('id') performingAdminId: string,
+  ): Promise<AdminStaffResponseDto> {
+    return this.staffService.updateStaffScope(
+      targetAdminId,
+      dto.scope,
       performingAdminId,
     );
   }

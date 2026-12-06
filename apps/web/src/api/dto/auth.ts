@@ -5,6 +5,8 @@ export interface AuthUserDto {
   email: string;
   firstName: string | null;
   lastName: string | null;
+  /** Admins only: FULL for every admin screen, HUB for the hub console alone. */
+  scope?: "FULL" | "HUB";
 }
 
 export interface UserCapabilities {

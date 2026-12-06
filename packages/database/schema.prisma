@@ -86,6 +86,12 @@ enum DiscountClaimStatus {
   RELEASED
 }
 
+/// What an admin account may do. FULL is every admin screen; HUB is the hub console only (check in, pack, send out).
+enum AdminScope {
+  FULL
+  HUB
+}
+
 enum DeliveryStatus {
   AWAITING_ITEMS
   READY_TO_PACK
@@ -125,18 +131,19 @@ enum WalletTransactionReason {
 }
 
 model Admin {
-  id             String   @id @default(uuid())
-  email          String   @unique
+  id             String     @id @default(uuid())
+  email          String     @unique
   password       String
-  role           ROLE     @default(ADMIN)
-  isActive       Boolean  @default(true)
+  role           ROLE       @default(ADMIN)
+  scope          AdminScope @default(FULL)
+  isActive       Boolean    @default(true)
   refreshToken   String?
   refreshTokenId String?
-  tokenVersion   Int      @default(0)
+  tokenVersion   Int        @default(0)
   firstName      String?
   lastName       String?
-  createdAt      DateTime @default(now())
-  updatedAt      DateTime @updatedAt
+  createdAt      DateTime   @default(now())
+  updatedAt      DateTime   @updatedAt
 
   auditLogs          AuditLog[]
   orderStatusChanges OrderStatusHistory[]

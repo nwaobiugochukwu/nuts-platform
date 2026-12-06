@@ -10,6 +10,7 @@ import {
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { ROLE } from '@prisma/client';
 import { Message } from '@api/common/decorators/message.decorator';
+import { HubAccess } from '@api/common/decorators/hub-access.decorator';
 import { Roles } from '@api/common/decorators/role.decorator';
 import { Audit } from '@api/modules/audit/decorators/audit.decorator';
 import {
@@ -23,6 +24,7 @@ import { FulfillmentService } from '../services/fulfillment.service';
 @ApiTags('ADMIN - FULFILLMENT')
 @Controller('admin/fulfillment')
 @Roles(ROLE.ADMIN)
+@HubAccess()
 @ApiBearerAuth('JWT-auth')
 export class AdminFulfillmentController {
   constructor(private readonly fulfillment: FulfillmentService) {}

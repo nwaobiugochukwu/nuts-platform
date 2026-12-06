@@ -91,5 +91,6 @@ Nothing after step 6 starts until the nightly stock check passes on the developm
 | Step | State |
 |---|---|
 | 1. Design page | done 6 Dec |
-| 2. Rename and neutral customer timeline | done 6 Dec in code; the rename migration `20261206090000_rename_parcels_to_deliveries` must be applied to the development database (Docker was down when it was written) |
-| 3 onward | not started |
+| 2. Rename and neutral customer timeline | done 6 Dec; the rename migration is applied and the hub flow was re-run live under the new names |
+| 3. Hub-staff role | done 6 Dec: an admin account has a scope, `FULL` or `HUB`. A hub-only admin can use only routes marked `@HubAccess()` (the hub console and the admin sign-in, profile and sign-out) and gets 403 everywhere else, so a new admin screen is closed to them by default. Full admins create hub accounts and switch a scope on the staff page; a scope change signs the account out. `npm run db:demo-admin` creates `demo.admin@nuts.example` and `demo.hub@nuts.example` |
+| 4 onward | not started |

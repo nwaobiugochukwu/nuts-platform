@@ -1,6 +1,6 @@
 import { ExecutionContext, ForbiddenException } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
-import { ROLE } from '@prisma/client';
+import { AdminScope, ROLE } from '@prisma/client';
 import { RolesGuard } from '../roles.guard';
 
 describe('RolesGuard', () => {
@@ -58,5 +58,61 @@ describe('RolesGuard', () => {
         createContext({ role: ROLE.VENDOR }, '/api/v1/admin/auth/refresh'),
       ),
     ).toThrow(ForbiddenException);
+  });
+
+  describe('hub-only admins', () => {
+    const adminRoute = '/api/v1/admin/orders';
+    const guardFor = (hubAccess: boolean) =>
+      new RolesGuard({
+        getAllAndOverride: jest.fn((key: string) => {
+          if (key === 'roles') return [ROLE.ADMIN];
+          if (key === 'hubAccess') return hubAccess;
+          return false;
+        }),
+      } as unknown as Reflector);
+    const admin = (adminScope: AdminScope) => ({
+      role: ROLE.ADMIN,
+      adminScope,
+    });
+
+    it('refuses a hub-only admin on any admin route not marked for the hub', () => {
+      expect(() =>
+        guardFor(false).canActivate(
+          createContext(admin(AdminScope.HUB), adminRoute),
+        ),
+      ).toThrow(ForbiddenException);
+    });
+
+    it('lets a hub-only admin use a route marked for the hub', () => {
+      expect(
+        guardFor(true).canActivate(
+          createContext(
+            admin(AdminScope.HUB),
+            '/api/v1/admin/fulfillment/inbound',
+          ),
+        ),
+      ).toBe(true);
+    });
+
+    it('leaves a full admin unaffected, marked route or not', () => {
+      expect(
+        guardFor(false).canActivate(
+          createContext(admin(AdminScope.FULL), adminRoute),
+        ),
+      ).toBe(true);
+      expect(
+        guardFor(true).canActivate(
+          createContext(admin(AdminScope.FULL), adminRoute),
+        ),
+      ).toBe(true);
+    });
+
+    it('does not let a hub-only admin reach staff management', () => {
+      expect(() =>
+        guardFor(false).canActivate(
+          createContext(admin(AdminScope.HUB), '/api/v1/admin/staff'),
+        ),
+      ).toThrow(ForbiddenException);
+    });
   });
 });

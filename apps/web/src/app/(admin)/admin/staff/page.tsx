@@ -45,6 +45,7 @@ export default function AdminStaffPage() {
   const [newPassword, setNewPassword] = useState("");
   const [newFirstName, setNewFirstName] = useState("");
   const [newLastName, setNewLastName] = useState("");
+  const [newScope, setNewScope] = useState<"FULL" | "HUB">("FULL");
 
   const qc = useQueryClient();
   const debouncedSearch = useDebouncedValue(search.trim());
@@ -83,6 +84,7 @@ export default function AdminStaffPage() {
         password: newPassword,
         firstName: newFirstName.trim() || undefined,
         lastName: newLastName.trim() || undefined,
+        scope: newScope,
       }),
     onSuccess: (created) => {
       toast.success(`Admin staff ${created.email} created successfully`);
@@ -92,10 +94,24 @@ export default function AdminStaffPage() {
       setNewPassword("");
       setNewFirstName("");
       setNewLastName("");
+      setNewScope("FULL");
     },
     onError: (err) => {
       toast.error(getApiErrorMessage(err, "Failed to create admin staff member"));
     },
+  });
+
+  // Change what an account may use
+  const scopeMutation = useMutation({
+    mutationFn: ({ id, scope }: { id: string; scope: "FULL" | "HUB" }) =>
+      adminGovernanceService.updateStaffScope(id, scope),
+    onSuccess: (updated) => {
+      toast.success(
+        `${updated.email} can now use ${updated.scope === "HUB" ? "the hub console only" : "every admin screen"}. They must sign in again.`,
+      );
+      qc.invalidateQueries({ queryKey: queryKey.admin.staff });
+    },
+    onError: (err) => toast.error(getApiErrorMessage(err, "Failed to change access")),
   });
 
   // Toggle status mutation
@@ -140,6 +156,15 @@ export default function AdminStaffPage() {
       ),
     },
     {
+      key: "scope",
+      header: "Access",
+      render: (row) => (
+        <Badge variant="outline" className="text-xs">
+          {row.scope === "HUB" ? "Hub console only" : "Full access"}
+        </Badge>
+      ),
+    },
+    {
       key: "status",
       header: "Status",
       render: (row) => (
@@ -167,6 +192,17 @@ export default function AdminStaffPage() {
       className: "text-right",
       render: (row) => (
         <div className="flex justify-end gap-2">
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={scopeMutation.isPending}
+            onClick={() =>
+              scopeMutation.mutate({ id: row.id, scope: row.scope === "HUB" ? "FULL" : "HUB" })
+            }
+            className="text-xs h-8"
+          >
+            {row.scope === "HUB" ? "Give full access" : "Limit to hub"}
+          </Button>
           <Button
             size="sm"
             variant={row.isActive ? "destructive" : "outline"}
@@ -410,6 +446,19 @@ export default function AdminStaffPage() {
                   onChange={(e) => setNewLastName(e.target.value)}
                 />
               </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <Label htmlFor="staff-scope">Access</Label>
+              <select
+                id="staff-scope"
+                value={newScope}
+                onChange={(e) => setNewScope(e.target.value as "FULL" | "HUB")}
+                className="h-10 w-full rounded-md border border-border bg-card px-3 text-sm"
+              >
+                <option value="FULL">Full access (every admin screen)</option>
+                <option value="HUB">Hub console only (check in, pack, send out)</option>
+              </select>
             </div>
 
             <DialogFooter className="pt-2">

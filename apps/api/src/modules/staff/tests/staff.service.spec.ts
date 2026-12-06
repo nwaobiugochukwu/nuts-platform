@@ -16,6 +16,7 @@ describe('StaffService', () => {
     id: 'admin-1',
     email: 'ops@nuts.dev',
     role: 'ADMIN',
+    scope: 'FULL',
     isActive: true,
     firstName: 'System',
     lastName: 'Admin',
@@ -131,6 +132,77 @@ describe('StaffService', () => {
           password: 'SuperPassword123!',
         }),
       ).rejects.toThrow(ConflictException);
+    });
+  });
+
+  describe('scope', () => {
+    it('creates hub-only staff when asked, and full admins by default', async () => {
+      mockPrisma.admin.findUnique.mockResolvedValue(null);
+      mockPrisma.admin.create.mockResolvedValue({ ...baseAdmin, scope: 'HUB' });
+
+      await service.createStaff({
+        email: 'hub@nuts.dev',
+        password: 'P@ssword123!',
+        scope: 'HUB',
+      } as never);
+      expect(mockPrisma.admin.create.mock.calls[0][0].data.scope).toBe('HUB');
+
+      await service.createStaff({
+        email: 'ops2@nuts.dev',
+        password: 'P@ssword123!',
+      });
+      expect(mockPrisma.admin.create.mock.calls[1][0].data.scope).toBe('FULL');
+    });
+
+    it('changing a scope signs the account out so the new access applies', async () => {
+      mockPrisma.admin.findUnique.mockResolvedValue({
+        id: 'admin-2',
+        scope: 'FULL',
+      });
+      mockPrisma.admin.update.mockResolvedValue({
+        ...baseAdmin,
+        id: 'admin-2',
+        scope: 'HUB',
+      });
+
+      await service.updateStaffScope('admin-2', 'HUB', 'admin-1');
+
+      expect(mockPrisma.admin.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            scope: 'HUB',
+            refreshToken: null,
+            tokenVersion: { increment: 1 },
+          }),
+        }),
+      );
+    });
+
+    it('does nothing when the scope is already that value', async () => {
+      mockPrisma.admin.findUnique.mockResolvedValue({
+        id: 'admin-2',
+        scope: 'HUB',
+      });
+      mockPrisma.admin.findUniqueOrThrow = jest
+        .fn()
+        .mockResolvedValue({ ...baseAdmin, scope: 'HUB' });
+
+      await service.updateStaffScope('admin-2', 'HUB', 'admin-1');
+
+      expect(mockPrisma.admin.update).not.toHaveBeenCalled();
+    });
+
+    it('stops an admin limiting their own account', async () => {
+      await expect(
+        service.updateStaffScope('admin-1', 'HUB', 'admin-1'),
+      ).rejects.toBeInstanceOf(BadRequestException);
+    });
+
+    it('reports an unknown account', async () => {
+      mockPrisma.admin.findUnique.mockResolvedValue(null);
+      await expect(
+        service.updateStaffScope('nope', 'HUB', 'admin-1'),
+      ).rejects.toBeInstanceOf(NotFoundException);
     });
   });
 

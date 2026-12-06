@@ -1,7 +1,9 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { AdminScope } from '@prisma/client';
 import {
   IsBoolean,
   IsEmail,
+  IsEnum,
   IsNotEmpty,
   IsOptional,
   IsString,
@@ -29,6 +31,22 @@ export class CreateAdminStaffDto {
   @IsString()
   @IsOptional()
   lastName?: string;
+
+  @ApiPropertyOptional({
+    enum: AdminScope,
+    default: AdminScope.FULL,
+    description:
+      'HUB limits the account to the hub console (check in, pack, send out). FULL is every admin screen.',
+  })
+  @IsEnum(AdminScope)
+  @IsOptional()
+  scope?: AdminScope;
+}
+
+export class UpdateAdminStaffScopeDto {
+  @ApiProperty({ enum: AdminScope })
+  @IsEnum(AdminScope)
+  scope!: AdminScope;
 }
 
 export class UpdateAdminStaffStatusDto {
@@ -66,6 +84,9 @@ export class AdminStaffResponseDto {
 
   @ApiProperty()
   isActive!: boolean;
+
+  @ApiProperty({ enum: AdminScope })
+  scope!: AdminScope;
 
   @ApiPropertyOptional()
   firstName?: string | null;

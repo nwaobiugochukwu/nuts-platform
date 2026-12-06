@@ -206,12 +206,17 @@ export class AdminAuthService {
       ...(sessionId ? { sessionId } : {}),
     });
 
+    const account = await this.prisma.admin.findUnique({
+      where: { id: adminId },
+      select: { scope: true },
+    });
     return {
       user: {
         id: session.user.id,
         email: session.user.email,
         firstName: session.user.firstName ?? null,
         lastName: session.user.lastName ?? null,
+        scope: account?.scope ?? 'FULL',
       },
       tokens: session.tokens,
     };
@@ -293,12 +298,14 @@ export class AdminAuthService {
     email: string;
     firstName: string | null;
     lastName: string | null;
+    scope: 'FULL' | 'HUB';
   }): AdminAuthUserDto {
     return {
       id: admin.id,
       email: admin.email,
       firstName: admin.firstName,
       lastName: admin.lastName,
+      scope: admin.scope,
     };
   }
 }

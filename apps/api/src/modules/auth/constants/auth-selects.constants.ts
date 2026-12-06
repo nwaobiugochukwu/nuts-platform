@@ -69,6 +69,7 @@ export const ADMIN_AUTH_SELECT = {
   email: true,
   firstName: true,
   lastName: true,
+  scope: true,
   isActive: true,
   tokenVersion: true,
 } as const satisfies Prisma.AdminSelect;

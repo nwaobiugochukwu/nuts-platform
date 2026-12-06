@@ -5,7 +5,7 @@
   Optional,
   UnauthorizedException,
 } from '@nestjs/common';
-import { ROLE } from '@prisma/client';
+import { AdminScope, ROLE } from '@prisma/client';
 import type Redis from 'ioredis';
 import { PrismaService } from '@api/infrastructure/database/prisma.service';
 import { REDIS_CLIENT } from '@api/infrastructure/cache/redis.constants';
@@ -14,6 +14,7 @@ import type { AuthenticatedUser } from '../types/authenticated-user.types';
 import type { JwtPayload } from '../types/jwt-payload.types';
 
 type CachedAccountStamp = {
+  scope?: AdminScope;
   id: string;
   email: string;
   firstName: string | null;
@@ -176,7 +177,9 @@ export class AuthSessionService {
       try {
         const cached = await this.redis.get(stampKey);
         if (cached) {
-          return JSON.parse(cached) as CachedAccountStamp;
+          const stamp = JSON.parse(cached) as CachedAccountStamp;
+          // An admin stamp written before scopes existed has none: read the account again rather than guess.
+          if (role !== ROLE.ADMIN || stamp.scope) return stamp;
         }
       } catch (err) {
         this.logger.warn(`Redis stamp read error: ${(err as Error).message}`);
@@ -187,6 +190,7 @@ export class AuthSessionService {
     if (!account) return null;
 
     const stamp: CachedAccountStamp = {
+      ...('scope' in account ? { scope: account.scope as AdminScope } : {}),
       id: account.id,
       email: account.email,
       firstName: account.firstName,
@@ -297,6 +301,7 @@ export class AuthSessionService {
             firstName: true,
             lastName: true,
             role: true,
+            scope: true,
             isActive: true,
             tokenVersion: true,
           },
@@ -350,6 +355,7 @@ export class AuthSessionService {
       firstName: string | null;
       lastName: string | null;
       role: ROLE;
+      scope?: AdminScope;
     },
     sessionId?: string,
   ): AuthenticatedUser {
@@ -359,6 +365,9 @@ export class AuthSessionService {
       role: account.role,
       firstName: account.firstName,
       lastName: account.lastName,
+      ...(account.role === ROLE.ADMIN
+        ? { adminScope: account.scope ?? AdminScope.FULL }
+        : {}),
       ...(sessionId ? { sessionId } : {}),
     };
   }

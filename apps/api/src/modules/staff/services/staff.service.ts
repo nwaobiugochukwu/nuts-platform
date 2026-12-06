@@ -4,7 +4,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { Prisma, ROLE } from '@prisma/client';
+import { AdminScope, Prisma, ROLE } from '@prisma/client';
 import * as bcrypt from 'bcrypt';
 import { PrismaService } from '@api/infrastructure/database/prisma.service';
 import { TransactionRunnerService } from '@api/infrastructure/database/transaction-runner.service';
@@ -36,6 +36,7 @@ export const ADMIN_STAFF_SELECT = {
   id: true,
   email: true,
   role: true,
+  scope: true,
   isActive: true,
   firstName: true,
   lastName: true,
@@ -116,6 +117,7 @@ export class StaffService {
             email: normalizedEmail,
             password: hashedPassword,
             role: ROLE.ADMIN,
+            scope: dto.scope ?? AdminScope.FULL,
             firstName: dto.firstName?.trim() ?? null,
             lastName: dto.lastName?.trim() ?? null,
             isActive: true,
@@ -141,10 +143,57 @@ export class StaffService {
 
     auditDetails({
       entityId: staff.id,
-      payload: { email: staff.email, role: staff.role },
+      payload: { email: staff.email, role: staff.role, scope: staff.scope },
     });
 
     return staff;
+  }
+
+  /**
+   * Changes what an admin account may use. The account's sessions are revoked (token version +1) so it
+   * has to sign in again; the cached account stamp (about a minute) is the only delay.
+   */
+  async updateStaffScope(
+    targetAdminId: string,
+    scope: AdminScope,
+    performingAdminId: string,
+  ): Promise<AdminStaffResponseDto> {
+    if (targetAdminId === performingAdminId && scope !== AdminScope.FULL) {
+      throw new BadRequestException('You cannot limit your own admin account');
+    }
+    const admin = await this.prisma.admin.findUnique({
+      where: { id: targetAdminId },
+      select: { id: true, scope: true },
+    });
+    if (!admin) throw new NotFoundException('Admin staff not found');
+    if (admin.scope === scope) {
+      return this.prisma.admin.findUniqueOrThrow({
+        where: { id: targetAdminId },
+        select: ADMIN_STAFF_SELECT,
+      });
+    }
+
+    const updated = await this.prisma.admin.update({
+      where: { id: targetAdminId },
+      data: {
+        scope,
+        refreshToken: null,
+        refreshTokenId: null,
+        tokenVersion: { increment: 1 },
+      },
+      select: ADMIN_STAFF_SELECT,
+    });
+
+    auditDetails({
+      action: 'ADMIN_STAFF_SCOPE_CHANGED',
+      entityId: targetAdminId,
+      payload: {
+        email: updated.email,
+        previousScope: admin.scope,
+        newScope: scope,
+      },
+    });
+    return updated;
   }
 
   async updateStaffStatus(

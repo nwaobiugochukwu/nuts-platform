@@ -4,6 +4,8 @@ export interface AdminStaffMember {
   id: string;
   email: string;
   role: string;
+  /** FULL: every admin screen. HUB: the hub console only. */
+  scope: "FULL" | "HUB";
   isActive: boolean;
   firstName?: string | null;
   lastName?: string | null;
@@ -16,6 +18,7 @@ export interface CreateAdminStaffPayload {
   password: string;
   firstName?: string;
   lastName?: string;
+  scope?: "FULL" | "HUB";
 }
 
 export interface PlatformConfig {
@@ -60,6 +63,9 @@ export const adminGovernanceService = {
     return adminApi.post<AdminStaffMember>("/admin/staff", payload).then((res) => res.data);
   },
 
+  updateStaffScope(id: string, scope: "FULL" | "HUB") {
+    return adminApi.patch<AdminStaffMember>(`/admin/staff/${id}/scope`, { scope }).then((res) => res.data);
+  },
   updateStaffStatus(id: string, isActive: boolean) {
     return adminApi.patch<AdminStaffMember>(`/admin/staff/${id}/status`, { isActive }).then((res) => res.data);
   },

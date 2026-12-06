@@ -1,5 +1,10 @@
 "use client";
 
+import { adminAuthService } from "@/api";
+import { useQuery } from "@tanstack/react-query";
+import { usePathname, useRouter } from "next/navigation";
+import { useEffect } from "react";
+
 import {
   BarChart3,
   Layers,
@@ -53,14 +58,33 @@ const NAV_GROUPS: PanelNavigationGroup[] = [
   },
 ];
 
+/** What a hub-only account sees: the hub console and nothing else. */
+const HUB_ONLY_GROUPS: PanelNavigationGroup[] = [
+  { group: "Hub", items: [{ href: "/admin/hub", label: "Hub", icon: Warehouse }] },
+];
+
 export function AdminLayout({ children }: { children: ReactNode }) {
+  const router = useRouter();
+  const pathname = usePathname();
+  // The server refuses a hub-only account everywhere but the hub; this only keeps the screens in step.
+  const { data: me } = useQuery({
+    queryKey: ["admin", "me"],
+    staleTime: 5 * 60_000,
+    queryFn: async () => (await adminAuthService.me()).data,
+  });
+  const hubOnly = me?.scope === "HUB";
+
+  useEffect(() => {
+    if (hubOnly && !pathname.startsWith("/admin/hub")) router.replace("/admin/hub");
+  }, [hubOnly, pathname, router]);
+
   return (
     <PanelShell
       kind="Admin"
-      subtitle="Enterprise Command"
-      homeHref="/admin/analytic"
+      subtitle={hubOnly ? "Hub console" : "Enterprise Command"}
+      homeHref={hubOnly ? "/admin/hub" : "/admin/analytic"}
       navigationLabel="Admin sections"
-      groups={NAV_GROUPS}
+      groups={hubOnly ? HUB_ONLY_GROUPS : NAV_GROUPS}
       header={(openNavigation, isNavigationOpen) => (
         <AdminHeader onMobileMenuClick={openNavigation} mobileMenuOpen={isNavigationOpen} />
       )}

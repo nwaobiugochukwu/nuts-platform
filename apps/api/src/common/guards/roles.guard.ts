@@ -6,15 +6,17 @@
   Logger,
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
-import { ROLE } from '@prisma/client';
+import { AdminScope, ROLE } from '@prisma/client';
 import { IS_PUBLIC_KEY } from '@api/common/decorators/public.decorator';
 import { IS_OPTIONAL_AUTH_KEY } from '@api/common/decorators/optional-auth.decorator';
 import { ROLES_KEY } from '@api/common/decorators/role.decorator';
+import { HUB_ACCESS_KEY } from '@api/common/decorators/hub-access.decorator';
 
 type AuthUser = {
   id: string;
   email: string;
   role: ROLE;
+  adminScope?: AdminScope;
 };
 
 @Injectable()
@@ -55,6 +57,23 @@ export class RolesGuard implements CanActivate {
         throw new ForbiddenException(
           'Access denied: Administrator privileges required.',
         );
+      }
+
+      // Hub-only admins may use the routes marked @HubAccess() and nothing else.
+      if (user.adminScope === AdminScope.HUB) {
+        const hubAllowed = this.reflector.getAllAndOverride<boolean>(
+          HUB_ACCESS_KEY,
+          [context.getHandler(), context.getClass()],
+        );
+        if (!hubAllowed) {
+          this.logger.warn(
+            { event: 'authorization_denied', adminScope: user.adminScope },
+            'Hub-only admin used a route outside the hub console',
+          );
+          throw new ForbiddenException(
+            'Access denied: your account can only use the hub console.',
+          );
+        }
       }
     }
 

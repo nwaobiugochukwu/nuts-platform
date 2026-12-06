@@ -1,4 +1,4 @@
-import { ROLE } from '@prisma/client';
+import { AdminScope, ROLE } from '@prisma/client';
 
 export type AuthenticatedUser = {
   id: string;
@@ -7,4 +7,6 @@ export type AuthenticatedUser = {
   firstName: string | null;
   lastName: string | null;
   sessionId?: string;
+  /** Admins only: FULL for every admin screen, HUB for the hub console alone. */
+  adminScope?: AdminScope;
 };
