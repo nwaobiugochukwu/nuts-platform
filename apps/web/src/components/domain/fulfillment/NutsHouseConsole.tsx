@@ -1,5 +1,6 @@
 "use client";
 
+import { StockTable } from "@/components/domain/inventory/StockTable";
 import { adminFulfillmentService } from "@/api";
 import { getApiErrorMessage } from "@/api/core/error";
 import type { DropOffDto, NutsHouseDeliveryDto, NutsHouseDeliveryStage } from "@/api/dto/fulfillment";
@@ -12,13 +13,14 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { toast } from "sonner";
 
-type Tab = "inbound" | NutsHouseDeliveryStage;
+type Tab = "inbound" | "stock" | NutsHouseDeliveryStage;
 
 const TABS: { id: Tab; label: string }[] = [
   { id: "inbound", label: "Inbound" },
   { id: "READY_TO_PACK", label: "To pack" },
   { id: "PACKED", label: "To send out" },
   { id: "OUT_FOR_DELIVERY", label: "Out for delivery" },
+  { id: "stock", label: "Stock" },
 ];
 
 /** NUTS House console: check in what vendors bring, pack deliveries, send them out and mark them delivered. */
@@ -37,7 +39,7 @@ export function NutsHouseConsole() {
   });
   const deliveries = useQuery({
     queryKey: [...queryKey.admin.nutsHouse, "deliveries", tab],
-    enabled: tab !== "inbound",
+    enabled: tab !== "inbound" && tab !== "stock",
     staleTime: 15_000,
     queryFn: async () => (await adminFulfillmentService.deliveries(tab as NutsHouseDeliveryStage)).data,
   });
@@ -148,7 +150,7 @@ export function NutsHouseConsole() {
       key: "actions",
       header: "",
       render: (r) => {
-        if (tab === "inbound") return null;
+        if (tab === "inbound" || tab === "stock") return null;
         const next = ACTION[tab];
         return (
           <div className="flex justify-end">
@@ -180,7 +182,9 @@ export function NutsHouseConsole() {
         ))}
       </div>
 
-      {tab === "inbound" ? (
+      {tab === "stock" ? (
+        <StockTable viewer="admin" />
+      ) : tab === "inbound" ? (
         <DataTable
           columns={inboundColumns}
           data={inbound.data ?? []}

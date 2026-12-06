@@ -49,6 +49,8 @@ export interface ProductCardDto {
   discountPrice: number | null;
   thumbnail: string | null;
   stockStatus: string;
+  /** How many are left, only when stock is low; null otherwise. */
+  stockLeft?: number | null;
   hasVariants?: boolean;
   recommendationReason?: string;
   vendor: AdminVendorRefDto;

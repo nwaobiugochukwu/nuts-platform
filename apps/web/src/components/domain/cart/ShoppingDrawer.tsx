@@ -83,7 +83,7 @@ function CartLine({ item }: { item: CartItemResponseDto; cartAddedFrom?: unknown
           if (isLowStock) {
             return (
               <span className="mt-0.5 inline-block text-[11px] font-medium text-amber-600 dark:text-amber-400">
-                Only {inStock} left
+                Few left ({inStock})
               </span>
             );
           }

@@ -1,5 +1,6 @@
 "use client";
 
+import { stockLabel } from "@/lib/stock-label";
 import { getApiErrorMessage } from "@/api/core/error";
 import type { AddedFromType } from "@/api/dto/cart";
 import type { RecommendationAttribution } from "@/api/services/analytics";
@@ -170,7 +171,12 @@ export function ProductCard({
   const isOutOfStock = isCard
     ? stockStatus === "Out of stock" || stockStatus === "Inactive"
     : stock <= 0;
-  const isLowStock = isCard ? stockStatus === "Few items left" : stock > 0 && stock <= 5;
+  const lowLabel = stockLabel({
+    stockStatus,
+    stockLeft: isCard ? product.stockLeft : undefined,
+    stock: isCard ? undefined : stock,
+  });
+  const isLowStock = lowLabel.kind === "few";
   const hasVariants =
     Boolean(product.hasVariants) || (!isCard && (product.variants?.length ?? 0) > 0);
 
@@ -299,7 +305,7 @@ export function ProductCard({
           )}
           {isLowStock && (
             <span className="inline-flex items-center rounded-md bg-neutral-900/90 dark:bg-neutral-800 px-2 py-0.5 text-xs font-semibold text-white backdrop-blur-xs">
-              Few left
+              {lowLabel.text}
             </span>
           )}
         </div>

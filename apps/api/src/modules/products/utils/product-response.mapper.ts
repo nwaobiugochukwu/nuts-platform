@@ -81,6 +81,7 @@ export function toResponse(product: ProductWithCategory): ProductResponseDto {
   const { inStock, stockStatus } = getStockStatus(
     totalStock,
     product.isActive && !product.isDeleted,
+    product.lowStockThreshold,
   );
 
   const images = product.images.map((image) => ({
@@ -157,9 +158,10 @@ export function toCardResponse(
     product.variants,
   );
 
-  const { stockStatus } = getStockStatus(
+  const { stockStatus, stockLeft } = getStockStatus(
     totalStock,
     product.isActive && !product.isDeleted,
+    product.lowStockThreshold,
   );
 
   const coverImage =
@@ -176,6 +178,7 @@ export function toCardResponse(
     discountPrice: null,
     thumbnail: coverImage?.url ?? null,
     stockStatus,
+    stockLeft,
     categoryId: hierarchy.category?.id || product.categoryId || null,
     category: hierarchy.category?.id ? hierarchy.category : null,
     parentSubcategory: hierarchy.parentSubcategory || null,

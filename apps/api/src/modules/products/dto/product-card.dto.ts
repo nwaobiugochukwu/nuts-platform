@@ -102,6 +102,14 @@ export class ProductCardDto {
   })
   stockStatus!: string;
 
+  @ApiPropertyOptional({
+    description:
+      'How many are left, only when stock is low ("Few items left"); null otherwise',
+    nullable: true,
+    example: 3,
+  })
+  stockLeft?: number | null;
+
   @ApiProperty({
     description: 'Summary of the vendor (store owner)',
     type: VendorSummaryDto,

@@ -192,7 +192,7 @@ export function CartPageView({ initialCart, categories }: CartPageViewProps) {
                           if (isLowStock) {
                             return (
                               <span className="mt-1 inline-block text-xs font-medium text-amber-600 dark:text-amber-400">
-                                Only {inStock} left in stock
+                                Few left ({inStock})
                               </span>
                             );
                           }

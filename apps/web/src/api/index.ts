@@ -10,6 +10,7 @@ export * from "./services/cart";
 export * from "./services/category";
 export * from "./services/discount";
 export * from "./services/fulfillment";
+export * from "./services/inventory";
 export * from "./services/notifications";
 export * from "./services/order";
 export * from "./services/payment";

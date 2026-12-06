@@ -24,6 +24,7 @@ const PAGE_TITLES: Record<string, { title: string; subtitle: string }> = {
   "/vendor/analytic": { title: "Store analytics", subtitle: "Sales, engagement, and follower performance" },
   "/vendor/product": { title: "Product Catalog", subtitle: "Inventory listings, pricing, and stock controls" },
   "/vendor/order": { title: "Order Fulfillment", subtitle: "Customer purchases, shipments, and status tracking" },
+  "/vendor/stock": { title: "Stock", subtitle: "What is at NUTS House, what is with you, and every change behind it" },
   "/vendor/drop-off": { title: "NUTS House Drop-offs", subtitle: "Items you owe NUTS House, with deadlines" },
   "/vendor/wallet": { title: "Store Wallet", subtitle: "Available earnings, pending payouts, and settlements" },
   "/vendor/discount": { title: "Discount Coupons", subtitle: "Custom promotion codes, limits, and campaigns" },

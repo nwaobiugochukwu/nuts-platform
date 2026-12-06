@@ -1,5 +1,6 @@
 "use client";
 
+import { stockLabel } from "@/lib/stock-label";
 import { productService } from "@/api";
 import type { RecommendationAttribution } from "@/api/services/analytics";
 import type { AddedFromType } from "@/api/dto/cart";
@@ -306,6 +307,11 @@ export function ProductDetailView({
 
   const stock = selectedVariant?.stock ?? (p.hasVariants ? 0 : p.stock ?? 0);
   const isOutOfStock = stock <= 0;
+  // "In stock" or "Few left (3)": the exact number only when it is low.
+  const detailStock = stockLabel({
+    stockStatus: selectedVariant?.stockStatus ?? (p.hasVariants ? undefined : p.stockStatus),
+    stock,
+  });
   const isLiked = isInWishlist(p.id, selectedVariant?.id);
 
   const nextImage = () => {
@@ -549,10 +555,23 @@ export function ProductDetailView({
               <Truck className="h-4 w-4 shrink-0" />
               <span>Est. delivery time: 24 hours</span>
             </div>
-            {isOutOfStock && (
+            {isOutOfStock ? (
               <div className="flex items-center gap-2 text-xs sm:text-sm font-semibold text-rose-600 dark:text-rose-400">
                 <span className="h-2 w-2 rounded-full bg-rose-500 animate-pulse" />
                 <span>Out of stock</span>
+              </div>
+            ) : (
+              <div
+                className={`flex items-center gap-2 text-xs sm:text-sm font-semibold ${
+                  detailStock.kind === "few"
+                    ? "text-amber-600 dark:text-amber-500"
+                    : "text-emerald-600 dark:text-emerald-500"
+                }`}
+              >
+                <span
+                  className={`h-2 w-2 rounded-full ${detailStock.kind === "few" ? "bg-amber-500" : "bg-emerald-500"}`}
+                />
+                <span>{detailStock.text}</span>
               </div>
             )}
           </div>

@@ -50,6 +50,7 @@ export const queryKey = {
     product: ["vendor", "product"] as const,
     order: ["vendor", "order"] as const,
     dropOff: ["vendor", "dropOff"] as const,
+    stock: ["vendor", "stock"] as const,
     wallet: ["vendor", "wallet"] as const,
     discount: ["vendor", "discount"] as const,
     profile: ["vendor", "profile"] as const,
