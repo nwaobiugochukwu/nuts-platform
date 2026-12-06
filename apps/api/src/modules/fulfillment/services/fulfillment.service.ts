@@ -6,7 +6,13 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { randomBytes } from 'crypto';
-import { StoreDropOffStatus, DeliveryStatus, Prisma } from '@prisma/client';
+import {
+  StoreDropOffStatus,
+  DeliveryStatus,
+  Prisma,
+  StockMovementReason,
+  StockPool,
+} from '@prisma/client';
 import { PrismaService } from '@api/infrastructure/database/prisma.service';
 import { TransactionRunnerService } from '@api/infrastructure/database/transaction-runner.service';
 import { OrderStatusService } from '@api/modules/orders/services/order-status.service';
@@ -102,14 +108,34 @@ export class FulfillmentService {
       select: {
         id: true,
         delivery: { select: { id: true } },
-        orderItems: { select: { vendorId: true } },
+        orderItems: { select: { productId: true, vendorId: true } },
       },
     });
     if (!order) throw new NotFoundException('Order not found');
     if (order.delivery) return false;
+    if (order.orderItems.length === 0) return false;
 
-    const vendorIds = [...new Set(order.orderItems.map((i) => i.vendorId))];
-    if (vendorIds.length === 0) return false;
+    // A vendor owes NUTS House a drop-off only for stock the order took from the vendor's own pool. The order's
+    // ledger lines say which pool each unit came from; an order placed before the ledger has none, so every
+    // vendor on it owes a drop-off, as before.
+    const taken = await this.prisma.stockHistory.findMany({
+      where: { orderId, reason: StockMovementReason.ORDER_PLACED },
+      select: { productId: true, pool: true },
+    });
+    const vendorByProduct = new Map(
+      order.orderItems.map((item) => [item.productId, item.vendorId]),
+    );
+    const vendorIds =
+      taken.length === 0
+        ? [...new Set(order.orderItems.map((i) => i.vendorId))]
+        : [
+            ...new Set(
+              taken
+                .filter((line) => line.pool === StockPool.VENDOR)
+                .map((line) => vendorByProduct.get(line.productId))
+                .filter((id): id is string => Boolean(id)),
+            ),
+          ];
 
     try {
       await this.transactions.run(
@@ -118,16 +144,23 @@ export class FulfillmentService {
             data: {
               orderId,
               trackingToken: randomBytes(24).toString('hex'),
+              // Everything came from NUTS House's own stock: nothing to wait for.
+              status:
+                vendorIds.length === 0
+                  ? DeliveryStatus.READY_TO_PACK
+                  : DeliveryStatus.AWAITING_ITEMS,
             },
             select: { id: true },
           });
-          await ctx.tx.storeDropOff.createMany({
-            data: vendorIds.map((vendorId) => ({
-              deliveryId: delivery.id,
-              vendorId,
-              dueAt: dropOffDueAt(paidAt),
-            })),
-          });
+          if (vendorIds.length > 0) {
+            await ctx.tx.storeDropOff.createMany({
+              data: vendorIds.map((vendorId) => ({
+                deliveryId: delivery.id,
+                vendorId,
+                dueAt: dropOffDueAt(paidAt),
+              })),
+            });
+          }
         },
         { name: 'fulfillment.create-delivery' },
       );

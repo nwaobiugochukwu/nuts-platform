@@ -127,10 +127,11 @@ describe('InventoryConsumer', () => {
   it('never lets stock go below zero: a larger reduction takes it to zero, recorded as the difference', async () => {
     tx.$queryRaw
       .mockResolvedValueOnce([]) // the guarded update refuses -10 from 2
-      .mockResolvedValueOnce([{ stock: 2 }]) // the row is locked and read
+      .mockResolvedValueOnce([{ stock: 2, houseStock: 0 }]) // the row is locked and read
       .mockResolvedValueOnce([{ productId: 'p1', oldStock: 2, newStock: 0 }]);
     tx.product.findUnique.mockResolvedValue({
       stock: 2,
+      houseStock: 0,
       isActive: true,
       isDeleted: false,
       lowStockThreshold: 5,

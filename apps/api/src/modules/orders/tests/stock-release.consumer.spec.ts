@@ -54,6 +54,7 @@ describe('StockReleaseConsumer', () => {
       stockHistory: {
         create: jest.fn().mockResolvedValue({}),
         findUnique: jest.fn().mockResolvedValue(null),
+        findMany: jest.fn().mockResolvedValue([]),
       },
       $executeRaw: jest.fn().mockResolvedValue(1),
       product: { findUnique: jest.fn().mockResolvedValue(null) },

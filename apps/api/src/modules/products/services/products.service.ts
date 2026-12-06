@@ -8,7 +8,7 @@ import { Prisma, StockMovementReason } from '@prisma/client';
 
 import {
   applyStockChange,
-  setStockTo,
+  setStockToZero,
 } from '@api/modules/inventory/utils/stock-ledger.util';
 import { CacheService } from '@api/infrastructure/cache/cache.service';
 import { PrismaService } from '@api/infrastructure/database/prisma.service';
@@ -959,9 +959,8 @@ export class ProductsService {
             }
           }
           if (becomesVariantProduct) {
-            await setStockTo(tx, {
+            await setStockToZero(tx, {
               productId: id,
-              target: 0,
               reason: StockMovementReason.COUNT_CORRECTION,
               actorType: 'admin',
               note: 'The product now has variants, which hold its stock',

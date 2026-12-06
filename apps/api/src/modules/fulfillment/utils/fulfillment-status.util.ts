@@ -35,6 +35,8 @@ export function deliveryStatusFromDropOffs(
   ) {
     return current;
   }
+  // Nobody owes NUTS House anything (everything came from its own stock): ready to pack.
+  if (dropOffs.length === 0) return DeliveryStatus.READY_TO_PACK;
   const counting = dropOffs.filter(
     (h) => h.status !== StoreDropOffStatus.CANCELLED,
   );

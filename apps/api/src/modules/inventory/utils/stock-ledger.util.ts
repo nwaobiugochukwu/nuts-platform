@@ -6,8 +6,13 @@ import { Prisma, StockMovementReason, StockPool } from '@prisma/client';
  * the quantity and its explanation can never disagree. `scripts/check-architecture.mjs` fails the build if
  * any other file changes a quantity.
  *
+ * Two pools hold the stock of one product or variant: stock at NUTS House (`houseStock`, counted by NUTS
+ * House staff) and stock still with the vendor. `stock` is what a customer can buy: both together. The
+ * vendor's part is `stock - houseStock`. A change names the pool it applies to; an order takes from NUTS
+ * House first (see `allocateStockLines`).
+ *
  * Rules enforced here and by the database:
- * - a quantity never goes below zero (a guarded update, and a CHECK constraint behind it);
+ * - a pool never goes below zero (a guarded update, and CHECK constraints behind it);
  * - every change has a reason from a fixed list;
  * - a change carrying an idempotency key is recorded once, however many times it is attempted;
  * - several changes are applied in a fixed order, so concurrent callers cannot deadlock;
@@ -20,6 +25,7 @@ export interface StockChange {
   /** Positive adds stock, negative removes it. Never zero. */
   quantity: number;
   reason: StockMovementReason;
+  /** The pool the change applies to. Vendor stock unless it says NUTS_HOUSE. */
   pool?: StockPool;
   /** The order that caused it, when one did. */
   orderId?: string;
@@ -82,6 +88,21 @@ function assertValid(change: StockChange): void {
   }
 }
 
+/** How a pool's quantity is guarded, and what the update does to the two columns. */
+function poolSql(pool: StockPool, quantity: number) {
+  if (pool === StockPool.NUTS_HOUSE) {
+    return {
+      set: Prisma.sql`"stock" = "stock" + ${quantity}, "houseStock" = "houseStock" + ${quantity}`,
+      guard: Prisma.sql`"houseStock" + ${quantity} >= 0`,
+    };
+  }
+  return {
+    set: Prisma.sql`"stock" = "stock" + ${quantity}`,
+    // The vendor's part is stock minus houseStock.
+    guard: Prisma.sql`("stock" - "houseStock") + ${quantity} >= 0`,
+  };
+}
+
 /** Applies one change in the caller's transaction. See the rules at the top of this file. */
 export async function applyStockChange(
   tx: Prisma.TransactionClient,
@@ -89,6 +110,7 @@ export async function applyStockChange(
 ): Promise<StockChangeResult> {
   assertValid(change);
   const { quantity, purchasableOnly } = change;
+  const pool = change.pool ?? StockPool.VENDOR;
 
   if (change.idempotencyKey) {
     // Serialise attempts with the same key, then see whether it was already recorded.
@@ -102,9 +124,10 @@ export async function applyStockChange(
     if (seen) return { status: 'duplicate' };
   }
 
-  const guard = purchasableOnly
+  const active = purchasableOnly
     ? Prisma.sql`AND "isActive" = true AND "isDeleted" = false`
     : Prisma.empty;
+  const { set, guard } = poolSql(pool, quantity);
 
   let row:
     | {
@@ -120,10 +143,10 @@ export async function applyStockChange(
       Array<{ productId: string; oldStock: number; newStock: number }>
     >(Prisma.sql`
       UPDATE "product_variants"
-      SET "stock" = "stock" + ${quantity}, "updatedAt" = NOW()
+      SET ${set}, "updatedAt" = NOW()
       WHERE "id" = ${change.variantId}
-        AND "stock" + ${quantity} >= 0
-        ${guard}
+        AND ${guard}
+        ${active}
       RETURNING "productId", ("stock" - ${quantity}) AS "oldStock", "stock" AS "newStock"
     `);
     if (rows.length === 1) row = { ...rows[0], variantId: change.variantId };
@@ -132,16 +155,16 @@ export async function applyStockChange(
       Array<{ productId: string; oldStock: number; newStock: number }>
     >(Prisma.sql`
       UPDATE "products"
-      SET "stock" = "stock" + ${quantity}, "updatedAt" = NOW()
+      SET ${set}, "updatedAt" = NOW()
       WHERE "id" = ${change.productId}
-        AND "stock" + ${quantity} >= 0
-        ${guard}
+        AND ${guard}
+        ${active}
       RETURNING "id" AS "productId", ("stock" - ${quantity}) AS "oldStock", "stock" AS "newStock"
     `);
     if (rows.length === 1) row = { ...rows[0], variantId: null };
   }
 
-  if (!row) return explainRefusal(tx, change);
+  if (!row) return explainRefusal(tx, change, pool);
 
   await tx.stockHistory.create({
     data: {
@@ -152,7 +175,7 @@ export async function applyStockChange(
       newStockQuantity: row.newStock,
       description: change.note ?? STOCK_REASON_TEXT[change.reason],
       reason: change.reason,
-      pool: change.pool ?? StockPool.VENDOR,
+      pool,
       orderId: change.orderId ?? null,
       idempotencyKey: change.idempotencyKey ?? null,
       actorType: change.actorType ?? null,
@@ -169,25 +192,43 @@ export async function applyStockChange(
   };
 }
 
-/** Why a guarded update changed nothing: the row is not there, or it does not have enough. */
+/**
+ * Why a guarded update changed nothing: the row is not there, or the pool does not have enough.
+ * `available` is what the pool holds (or, for a purchase across both pools, what could be bought).
+ */
 async function explainRefusal(
   tx: Prisma.TransactionClient,
-  change: StockChange,
-): Promise<StockChangeResult> {
+  change: Pick<StockChange, 'productId' | 'variantId' | 'purchasableOnly'>,
+  scope: StockPool | 'total',
+): Promise<
+  { status: 'insufficient'; available: number } | { status: 'missing' }
+> {
+  const select = {
+    stock: true,
+    houseStock: true,
+    isActive: true,
+    isDeleted: true,
+  } as const;
   const row = change.variantId
     ? await tx.productVariant.findUnique({
         where: { id: change.variantId },
-        select: { stock: true, isActive: true, isDeleted: true },
+        select,
       })
     : await tx.product.findUnique({
         where: { id: change.productId },
-        select: { stock: true, isActive: true, isDeleted: true },
+        select,
       });
   if (!row) return { status: 'missing' };
   if (change.purchasableOnly && (!row.isActive || row.isDeleted)) {
     return { status: 'insufficient', available: 0 };
   }
-  return { status: 'insufficient', available: Math.max(0, row.stock) };
+  const held =
+    scope === 'total'
+      ? row.stock
+      : scope === StockPool.NUTS_HOUSE
+        ? row.houseStock
+        : row.stock - row.houseStock;
+  return { status: 'insufficient', available: Math.max(0, held) };
 }
 
 /**
@@ -210,21 +251,181 @@ export async function applyStockChanges(
   for (const { change, index } of ordered) {
     if (refused && options.stopAtFirstRefusal) {
       // Do not take another row lock: report what is there without locking it.
-      results[index] = await explainRefusal(tx, change);
+      results[index] = await explainRefusal(
+        tx,
+        change,
+        change.pool ?? StockPool.VENDOR,
+      );
       continue;
     }
     const result = await applyStockChange(tx, change);
     results[index] = result;
-    if (result.status === 'insufficient' || result.status === 'missing')
+    if (result.status === 'insufficient' || result.status === 'missing') {
       refused = true;
+    }
+  }
+  return results;
+}
+
+/** One line of an order: how many units of a product or variant to take, from NUTS House first. */
+export interface StockAllocationLine {
+  productId: string;
+  variantId?: string | null;
+  /** How many units to take (positive). */
+  quantity: number;
+  reason: StockMovementReason;
+  orderId?: string;
+  actorType?: StockChange['actorType'];
+  actorId?: string;
+  note?: string;
+  /** Becomes `<key>:house` and `<key>:vendor` on the ledger lines, so a repeat is recorded once. */
+  idempotencyKey?: string;
+  purchasableOnly?: boolean;
+}
+
+export type StockAllocationResult =
+  | {
+      status: 'applied';
+      productId: string;
+      variantId: string | null;
+      /** Units taken from NUTS House. */
+      fromHouse: number;
+      /** Units taken from the vendor's own stock: these need a store drop-off. */
+      fromVendor: number;
+      oldStock: number;
+      newStock: number;
+    }
+  | { status: 'duplicate' }
+  | { status: 'insufficient'; available: number }
+  | { status: 'missing' };
+
+/**
+ * Takes the units of one line, from NUTS House first and then from the vendor's own stock, as one or two
+ * ledger lines (one per pool). The row is locked first, so the split is worked out against the real
+ * quantities and two buyers cannot both be given the last unit.
+ */
+export async function allocateStockLine(
+  tx: Prisma.TransactionClient,
+  line: StockAllocationLine,
+): Promise<StockAllocationResult> {
+  if (!Number.isInteger(line.quantity) || line.quantity <= 0) {
+    throw new Error('A stock allocation needs a whole, positive quantity');
+  }
+  const rows = line.variantId
+    ? await tx.$queryRaw<
+        Array<{
+          stock: number;
+          houseStock: number;
+          isActive: boolean;
+          isDeleted: boolean;
+        }>
+      >(
+        Prisma.sql`SELECT "stock", "houseStock", "isActive", "isDeleted" FROM "product_variants" WHERE "id" = ${line.variantId} FOR UPDATE`,
+      )
+    : await tx.$queryRaw<
+        Array<{
+          stock: number;
+          houseStock: number;
+          isActive: boolean;
+          isDeleted: boolean;
+        }>
+      >(
+        Prisma.sql`SELECT "stock", "houseStock", "isActive", "isDeleted" FROM "products" WHERE "id" = ${line.productId} FOR UPDATE`,
+      );
+  if (rows.length !== 1) return { status: 'missing' };
+  const row = rows[0];
+  if (line.purchasableOnly && (!row.isActive || row.isDeleted)) {
+    return { status: 'insufficient', available: 0 };
+  }
+  const stock = Number(row.stock);
+  if (stock < line.quantity) {
+    return { status: 'insufficient', available: Math.max(0, stock) };
+  }
+
+  const fromHouse = Math.min(Number(row.houseStock), line.quantity);
+  const fromVendor = line.quantity - fromHouse;
+  const base = {
+    productId: line.productId,
+    variantId: line.variantId ?? null,
+    reason: line.reason,
+    ...(line.orderId ? { orderId: line.orderId } : {}),
+    ...(line.actorType ? { actorType: line.actorType } : {}),
+    ...(line.actorId ? { actorId: line.actorId } : {}),
+    ...(line.note ? { note: line.note } : {}),
+    ...(line.purchasableOnly ? { purchasableOnly: true } : {}),
+  };
+
+  let last: StockChangeResult | undefined;
+  let duplicate = false;
+  const take = async (pool: StockPool, units: number, suffix: string) => {
+    if (units === 0) return;
+    const result = await applyStockChange(tx, {
+      ...base,
+      pool,
+      quantity: -units,
+      ...(line.idempotencyKey
+        ? { idempotencyKey: `${line.idempotencyKey}:${suffix}` }
+        : {}),
+    });
+    if (result.status === 'duplicate') duplicate = true;
+    else last = result;
+  };
+  await take(StockPool.NUTS_HOUSE, fromHouse, 'house');
+  await take(StockPool.VENDOR, fromVendor, 'vendor');
+
+  if (duplicate) return { status: 'duplicate' };
+  if (last?.status === 'insufficient' || last?.status === 'missing') {
+    // Cannot happen while the row is locked; if it does, nothing must be half done.
+    throw new Error('Stock changed while it was being allocated');
+  }
+  return {
+    status: 'applied',
+    productId: line.productId,
+    variantId: line.variantId ?? null,
+    fromHouse,
+    fromVendor,
+    oldStock: stock,
+    newStock: stock - line.quantity,
+  };
+}
+
+/**
+ * Allocates several lines in the fixed lock order. Results come back in the order given. Once a line is
+ * refused the rest are only read, not locked, so the caller can report every shortfall in one answer.
+ */
+export async function allocateStockLines(
+  tx: Prisma.TransactionClient,
+  lines: readonly StockAllocationLine[],
+  options: { stopAtFirstRefusal?: boolean } = {},
+): Promise<StockAllocationResult[]> {
+  const indexed = lines.map((line, index) => ({ line, index }));
+  const ordered = [...indexed].sort((a, b) =>
+    lockKey(a.line).localeCompare(lockKey(b.line)),
+  );
+  const results: StockAllocationResult[] = new Array<StockAllocationResult>(
+    lines.length,
+  );
+  let refused = false;
+  for (const { line, index } of ordered) {
+    if (refused && options.stopAtFirstRefusal) {
+      // Reported as what is there; the caller compares it with what was asked for.
+      results[index] = await explainRefusal(tx, line, 'total');
+      continue;
+    }
+    const result = await allocateStockLine(tx, line);
+    results[index] = result;
+    if (result.status === 'insufficient' || result.status === 'missing') {
+      refused = true;
+    }
   }
   return results;
 }
 
 /**
- * Sets a quantity to an exact number (a vendor typing "40" into a stock field, or a product that becomes a
- * variant product and must hold none). The row is locked first, so the difference is worked out against
- * the real current quantity and two edits at once cannot both win; the difference is then one ledger line.
+ * Sets one pool of a product or variant to an exact number (a vendor typing "40" into their stock field, or a
+ * product that becomes a variant product and must hold none). The row is locked first, so the difference is
+ * worked out against the real current quantity and two edits at once cannot both win; the difference is then
+ * one ledger line. For a product that must hold none overall, use `setStockToZero`.
  */
 export async function setStockTo(
   tx: Prisma.TransactionClient,
@@ -234,16 +435,55 @@ export async function setStockTo(
     throw new Error('A stock target needs a whole number, zero or more');
   }
   const { target, ...change } = input;
+  const pool = change.pool ?? StockPool.VENDOR;
   const rows = change.variantId
-    ? await tx.$queryRaw<Array<{ stock: number }>>(
-        Prisma.sql`SELECT "stock" FROM "product_variants" WHERE "id" = ${change.variantId} FOR UPDATE`,
+    ? await tx.$queryRaw<Array<{ stock: number; houseStock: number }>>(
+        Prisma.sql`SELECT "stock", "houseStock" FROM "product_variants" WHERE "id" = ${change.variantId} FOR UPDATE`,
       )
-    : await tx.$queryRaw<Array<{ stock: number }>>(
-        Prisma.sql`SELECT "stock" FROM "products" WHERE "id" = ${change.productId} FOR UPDATE`,
+    : await tx.$queryRaw<Array<{ stock: number; houseStock: number }>>(
+        Prisma.sql`SELECT "stock", "houseStock" FROM "products" WHERE "id" = ${change.productId} FOR UPDATE`,
       );
   if (rows.length !== 1) return { status: 'missing' };
-  const current = Number(rows[0].stock);
+  const stock = Number(rows[0].stock);
+  const house = Number(rows[0].houseStock);
+  const current = pool === StockPool.NUTS_HOUSE ? house : stock - house;
   const quantity = target - current;
-  if (quantity === 0) return { status: 'unchanged', stock: current };
-  return applyStockChange(tx, { ...change, quantity });
+  if (quantity === 0) return { status: 'unchanged', stock };
+  return applyStockChange(tx, { ...change, pool, quantity });
+}
+
+/**
+ * Takes a product's whole stock to zero in both pools (a product that becomes a variant product holds none
+ * itself). Each pool's part is its own ledger line.
+ */
+export async function setStockToZero(
+  tx: Prisma.TransactionClient,
+  input: Omit<StockChange, 'quantity' | 'purchasableOnly' | 'pool'>,
+): Promise<{ status: 'unchanged' | 'applied' | 'missing' }> {
+  const rows = input.variantId
+    ? await tx.$queryRaw<Array<{ stock: number; houseStock: number }>>(
+        Prisma.sql`SELECT "stock", "houseStock" FROM "product_variants" WHERE "id" = ${input.variantId} FOR UPDATE`,
+      )
+    : await tx.$queryRaw<Array<{ stock: number; houseStock: number }>>(
+        Prisma.sql`SELECT "stock", "houseStock" FROM "products" WHERE "id" = ${input.productId} FOR UPDATE`,
+      );
+  if (rows.length !== 1) return { status: 'missing' };
+  const stock = Number(rows[0].stock);
+  const house = Number(rows[0].houseStock);
+  if (stock === 0) return { status: 'unchanged' };
+  if (house > 0) {
+    await applyStockChange(tx, {
+      ...input,
+      pool: StockPool.NUTS_HOUSE,
+      quantity: -house,
+    });
+  }
+  if (stock - house > 0) {
+    await applyStockChange(tx, {
+      ...input,
+      pool: StockPool.VENDOR,
+      quantity: -(stock - house),
+    });
+  }
+  return { status: 'applied' };
 }

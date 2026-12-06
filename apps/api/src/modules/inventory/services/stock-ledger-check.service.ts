@@ -9,11 +9,16 @@ import {
 } from '@api/infrastructure/observability/metrics/stock-ledger-check.constants';
 
 export interface StockLedgerMismatch {
-  kind: 'product' | 'variant' | 'variant-product';
+  kind:
+    | 'product'
+    | 'variant'
+    | 'variant-product'
+    | 'house-product'
+    | 'house-variant';
   id: string;
-  /** What the product or variant says it holds. */
+  /** What the product or variant says it holds (for a `house-` kind: the part at NUTS House). */
   stock: number;
-  /** What its ledger lines add up to (a product with variants must hold zero). */
+  /** What its ledger lines add up to (a product with variants must hold zero; a `house-` kind sums only NUTS House lines). */
   ledger: number;
 }
 
@@ -27,7 +32,8 @@ const EXAMPLES_LOGGED = 20;
 
 /**
  * The nightly proof that the stock numbers can be explained. For every product without variants and every
- * variant, the stock must equal the sum of its ledger lines; a product with variants must hold none itself.
+ * variant, the stock must equal the sum of its ledger lines, and the part at NUTS House must equal the sum of
+ * its NUTS House lines (so each pool is proved separately); a product with variants must hold none itself.
  * Any difference is a bug or a hand edit: it is logged with the ids and raised as a metric that alerts.
  * The check only reads.
  */
@@ -68,6 +74,22 @@ export class StockLedgerCheckService {
       SELECT 'variant-product', p."id", p."stock", 0
       FROM "products" p
       WHERE p."hasVariants" AND p."stock" <> 0
+      UNION ALL
+      SELECT 'house-product', p."id", p."houseStock", COALESCE(l.total, 0)::int
+      FROM "products" p
+      LEFT JOIN (
+        SELECT "productId", SUM("adjustment") AS total
+        FROM "stock_history" WHERE "variantId" IS NULL AND "pool" = 'NUTS_HOUSE' GROUP BY "productId"
+      ) l ON l."productId" = p."id"
+      WHERE p."houseStock" <> COALESCE(l.total, 0)
+      UNION ALL
+      SELECT 'house-variant', v."id", v."houseStock", COALESCE(l.total, 0)::int
+      FROM "product_variants" v
+      LEFT JOIN (
+        SELECT "variantId", SUM("adjustment") AS total
+        FROM "stock_history" WHERE "variantId" IS NOT NULL AND "pool" = 'NUTS_HOUSE' GROUP BY "variantId"
+      ) l ON l."variantId" = v."id"
+      WHERE v."houseStock" <> COALESCE(l.total, 0)
     `);
 
     const checked = await this.prisma.product.count();

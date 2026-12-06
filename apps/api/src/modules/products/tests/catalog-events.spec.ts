@@ -223,7 +223,7 @@ describe('ProductsService publishes catalog facts in the same transaction', () =
       );
       // The row is locked and read (12), then taken to zero.
       tx.$queryRaw
-        .mockResolvedValueOnce([{ stock: 12 }])
+        .mockResolvedValueOnce([{ stock: 12, houseStock: 0 }])
         .mockResolvedValueOnce([
           { productId: 'p1', oldStock: 12, newStock: 0 },
         ]);

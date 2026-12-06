@@ -5,16 +5,16 @@ import {
   type StockShortfallItem,
 } from '@api/common/errors/insufficient-stock.exception';
 import {
-  applyStockChanges,
-  type StockChange,
+  allocateStockLines,
+  type StockAllocationLine,
 } from '@api/modules/inventory/utils/stock-ledger.util';
 import type { CheckoutCart, TransactionClient } from './checkout-cart.util';
 import { variantLabel } from './order-response.mapper';
 
 /**
- * Takes the stock for every line of the cart through the stock ledger (one guarded update and one ledger
- * line per line, in a fixed order so concurrent checkouts cannot deadlock), or fails with every
- * unavailable line at once. Once one line is short the rest are only read, not locked, so the customer
+ * Takes the stock for every line of the cart through the stock ledger, from NUTS House first and then from
+ * the vendor's own stock (one ledger line per pool used), in a fixed order so concurrent checkouts cannot
+ * deadlock, or fails with every unavailable line at once. Once one line is short the rest are only read, not locked, so the customer
  * still hears about every shortfall in one answer.
  *
  * `orderId` is the id the order is about to be created with, so each ledger line names its order.
@@ -28,10 +28,10 @@ export async function deductStock(
 ): Promise<void> {
   const items = cart.cartItems;
 
-  const changes: StockChange[] = items.map((item) => ({
+  const lines: StockAllocationLine[] = items.map((item) => ({
     productId: item.productId,
     variantId: item.variantId ?? null,
-    quantity: -item.quantity,
+    quantity: item.quantity,
     reason: StockMovementReason.ORDER_PLACED,
     orderId,
     actorType: 'user',
@@ -41,7 +41,7 @@ export async function deductStock(
     idempotencyKey: `order:${orderId}:item:${item.id}`,
   }));
 
-  const results = await applyStockChanges(tx, changes, {
+  const results = await allocateStockLines(tx, lines, {
     stopAtFirstRefusal: true,
   });
 
@@ -49,13 +49,16 @@ export async function deductStock(
   results.forEach((result, index) => {
     if (result.status !== 'insufficient' && result.status !== 'missing') return;
     const item = items[index];
+    const available = result.status === 'insufficient' ? result.available : 0;
+    // After one line is short the others are only read, so a line with enough stock is not a shortfall.
+    if (available >= item.quantity) return;
     shortfalls.push({
       productId: item.productId,
       variantId: item.variantId ?? null,
       name: item.product.name,
       variantLabel: item.variant ? variantLabel(item.variant.options) : null,
       requested: item.quantity,
-      available: result.status === 'insufficient' ? result.available : 0,
+      available,
     });
   });
 

@@ -38,6 +38,7 @@ describe('FulfillmentService', () => {
         findUnique: jest.fn(),
         updateMany: jest.fn().mockResolvedValue({ count: 1 }),
       },
+      stockHistory: { findMany: jest.fn().mockResolvedValue([]) },
       storeDropOff: {
         findFirst: jest.fn(),
         findMany: jest.fn().mockResolvedValue([]),
@@ -60,16 +61,22 @@ describe('FulfillmentService', () => {
   describe('createForOrder', () => {
     const paid = new Date('2026-12-05T10:00:00Z');
 
-    it('creates one delivery and one drop-off per vendor, due 24 hours after payment', async () => {
+    const orderOf = (items: Array<[string, string]>) =>
       prisma.order.findUnique.mockResolvedValue({
         id: 'ord-1',
         delivery: null,
-        orderItems: [
-          { vendorId: 'v1' },
-          { vendorId: 'v1' },
-          { vendorId: 'v2' },
-        ],
+        orderItems: items.map(([productId, vendorId]) => ({
+          productId,
+          vendorId,
+        })),
       });
+
+    it('an order placed before the ledger (no ledger lines): one drop-off per vendor, due 24 hours after payment', async () => {
+      orderOf([
+        ['p1', 'v1'],
+        ['p2', 'v1'],
+        ['p3', 'v2'],
+      ]);
 
       const created = await service.createForOrder('ord-1', paid);
 
@@ -77,9 +84,59 @@ describe('FulfillmentService', () => {
       const deliveryData = tx.delivery.create.mock.calls[0][0].data;
       expect(deliveryData.orderId).toBe('ord-1');
       expect(deliveryData.trackingToken).toMatch(/^[0-9a-f]{48}$/);
+      expect(deliveryData.status).toBe('AWAITING_ITEMS');
       const dropOffs = tx.storeDropOff.createMany.mock.calls[0][0].data;
       expect(dropOffs.map((h: any) => h.vendorId)).toEqual(['v1', 'v2']);
       expect(dropOffs[0].dueAt.toISOString()).toBe('2026-12-06T10:00:00.000Z');
+    });
+
+    it('a vendor owes a drop-off only for stock the order took from the vendor’s own pool', async () => {
+      orderOf([
+        ['p1', 'v1'],
+        ['p2', 'v2'],
+      ]);
+      prisma.stockHistory.findMany.mockResolvedValue([
+        { productId: 'p1', pool: 'NUTS_HOUSE' }, // v1's item came from NUTS House
+        { productId: 'p2', pool: 'VENDOR' }, // v2's item must be dropped off
+      ]);
+
+      await service.createForOrder('ord-1', paid);
+
+      const dropOffs = tx.storeDropOff.createMany.mock.calls[0][0].data;
+      expect(dropOffs.map((h: any) => h.vendorId)).toEqual(['v2']);
+      expect(tx.delivery.create.mock.calls[0][0].data.status).toBe(
+        'AWAITING_ITEMS',
+      );
+    });
+
+    it('an order that took everything from NUTS House has no drop-offs and is ready to pack at once', async () => {
+      orderOf([
+        ['p1', 'v1'],
+        ['p2', 'v2'],
+      ]);
+      prisma.stockHistory.findMany.mockResolvedValue([
+        { productId: 'p1', pool: 'NUTS_HOUSE' },
+        { productId: 'p2', pool: 'NUTS_HOUSE' },
+      ]);
+
+      expect(await service.createForOrder('ord-1', paid)).toBe(true);
+
+      expect(tx.storeDropOff.createMany).not.toHaveBeenCalled();
+      expect(tx.delivery.create.mock.calls[0][0].data.status).toBe(
+        'READY_TO_PACK',
+      );
+    });
+
+    it('a line split across both pools makes the vendor owe a drop-off for the vendor part', async () => {
+      orderOf([['p1', 'v1']]);
+      prisma.stockHistory.findMany.mockResolvedValue([
+        { productId: 'p1', pool: 'NUTS_HOUSE' },
+        { productId: 'p1', pool: 'VENDOR' },
+      ]);
+
+      await service.createForOrder('ord-1', paid);
+
+      expect(tx.storeDropOff.createMany.mock.calls[0][0].data).toHaveLength(1);
     });
 
     it('does nothing when the order already has a delivery', async () => {
@@ -96,7 +153,7 @@ describe('FulfillmentService', () => {
       prisma.order.findUnique.mockResolvedValue({
         id: 'ord-1',
         delivery: null,
-        orderItems: [{ vendorId: 'v1' }],
+        orderItems: [{ productId: 'p1', vendorId: 'v1' }],
       });
       tx.delivery.create.mockRejectedValue(
         new Prisma.PrismaClientKnownRequestError('dup', {

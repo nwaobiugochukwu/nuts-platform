@@ -23,6 +23,8 @@ describe('OrderCheckoutService', () => {
   let service: OrderCheckoutService;
   /** Stock left per inventory id; absent means none. */
   let stock: Record<string, number>;
+  /** How much of each item's stock is counted at NUTS House (the rest is the vendor's). */
+  let house: Record<string, number>;
 
   const config = (revalidate = 'true') => ({
     getOrThrow: (key: string) =>
@@ -90,6 +92,7 @@ describe('OrderCheckoutService', () => {
 
   beforeEach(() => {
     stock = { p1: 10, 'var-1': 10, p2: 10 };
+    house = {};
     tx = {
       $executeRaw: jest.fn().mockResolvedValue(1),
       $queryRaw: jest.fn((sql: Prisma.Sql) => {
@@ -98,6 +101,24 @@ describe('OrderCheckoutService', () => {
           return Promise.resolve([{ id: 'cart-1' }]);
         const id = sql.values.find((v) => typeof v === 'string') as string;
         const qty = sql.values.find((v) => typeof v === 'number') as number;
+        // The allocation locks the row and reads both pools first (all stock here is vendor stock).
+        if (
+          text.includes('FOR UPDATE') &&
+          (text.includes('"products"') || text.includes('"product_variants"'))
+        ) {
+          return Promise.resolve(
+            id in stock
+              ? [
+                  {
+                    stock: stock[id],
+                    houseStock: house[id] ?? 0,
+                    isActive: true,
+                    isDeleted: false,
+                  },
+                ]
+              : [],
+          );
+        }
         if (text.includes('UPDATE')) {
           // The ledger adds a signed quantity and refuses to go below zero.
           if ((stock[id] ?? 0) + qty < 0) return Promise.resolve([]);
@@ -640,6 +661,52 @@ describe('OrderCheckoutService', () => {
   });
 
   describe('stock', () => {
+    it('takes from NUTS House first and the rest from the vendor, one ledger line per pool', async () => {
+      house.p1 = 1; // the line wants 2: one from NUTS House, one from the vendor
+
+      await checkout();
+
+      const lines = tx.stockHistory.create.mock.calls.map(
+        (c: any) => c[0].data,
+      );
+      expect(lines.map((l: any) => [l.pool, l.adjustment])).toEqual([
+        ['NUTS_HOUSE', -1],
+        ['VENDOR', -1],
+      ]);
+      expect(lines[0].orderId).toBe(lines[1].orderId);
+      expect(lines[0].idempotencyKey).toMatch(/:house$/);
+      expect(lines[1].idempotencyKey).toMatch(/:vendor$/);
+    });
+
+    it('does not list a line as short just because it was only read after another line failed', async () => {
+      stock.p1 = 0; // the first line (p1) is short; p2 has plenty
+      tx.cart.findMany.mockResolvedValue([
+        cartOf([
+          line(),
+          line({
+            id: 'ci-2',
+            productId: 'p2',
+            product: { ...line().product, id: 'p2', name: 'Blue Shoe' },
+          }),
+        ]),
+      ]);
+      tx.product.findUnique.mockImplementation(({ where }: any) =>
+        Promise.resolve({
+          stock: stock[where.id],
+          houseStock: 0,
+          isActive: true,
+          isDeleted: false,
+        }),
+      );
+
+      const error = await checkout().catch((e: unknown) => e);
+
+      expect(error).toBeInstanceOf(InsufficientStockException);
+      const detail = JSON.stringify((error as any).getResponse());
+      expect(detail).toContain('Red Shoe');
+      expect(detail).not.toContain('Blue Shoe');
+    });
+
     it('reports every line that is short, in one response, and takes nothing', async () => {
       stock.p1 = 1;
       stock.p2 = 0;

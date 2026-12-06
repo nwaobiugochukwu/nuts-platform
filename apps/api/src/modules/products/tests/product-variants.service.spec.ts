@@ -215,7 +215,7 @@ describe('ProductVariantsService', () => {
       });
       // The row is locked and read (10), then the difference is applied.
       mockPrisma.$queryRaw
-        .mockResolvedValueOnce([{ stock: 10 }])
+        .mockResolvedValueOnce([{ stock: 10, houseStock: 0 }])
         .mockResolvedValueOnce([
           { productId: 'prod-456', oldStock: 10, newStock: 20 },
         ]);

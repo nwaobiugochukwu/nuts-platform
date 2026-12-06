@@ -61,6 +61,12 @@ describe('deliveryStatusFromDropOffs', () => {
     }
   });
 
+  it('is ready to pack at once when nobody owes NUTS House anything (everything came from its own stock)', () => {
+    expect(deliveryStatusFromDropOffs(DeliveryStatus.AWAITING_ITEMS, [])).toBe(
+      DeliveryStatus.READY_TO_PACK,
+    );
+  });
+
   it('is cancelled when nothing counts any more', () => {
     expect(
       deliveryStatusFromDropOffs(DeliveryStatus.AWAITING_ITEMS, [

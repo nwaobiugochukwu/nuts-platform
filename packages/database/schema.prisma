@@ -371,7 +371,10 @@ model Product {
   slug              String
   hasVariants       Boolean   @default(false)
   price             Decimal   @default(0) @db.Decimal(10, 2)
+  /// What a customer can buy: the stock at NUTS House plus the stock still with the vendor.
   stock             Int       @default(0)
+  /// The part of `stock` counted at NUTS House. The vendor's part is stock minus this.
+  houseStock        Int       @default(0)
   lowStockThreshold Int       @default(5)
   isActive          Boolean   @default(true)
   isDeleted         Boolean   @default(false)
@@ -438,7 +441,10 @@ model ProductVariant {
   id         String    @id @default(uuid())
   options    Json      @default("[]")
   optionsKey String
+  /// What a customer can buy: the stock at NUTS House plus the stock still with the vendor.
   stock      Int       @default(0)
+  /// The part of `stock` counted at NUTS House. The vendor's part is stock minus this.
+  houseStock Int       @default(0)
   images     String[]  @default([])
   isActive   Boolean   @default(true)
   isDeleted  Boolean   @default(false)
