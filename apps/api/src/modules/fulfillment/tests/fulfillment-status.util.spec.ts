@@ -4,11 +4,11 @@ import {
   DeliveryStatus,
 } from '@prisma/client';
 import {
-  canHubCheckIn,
+  canNutsHouseCheckIn,
   isDeliveryDelayed,
   canVendorDropOff,
   dropOffDueAt,
-  HUB_DELIVERY_STEPS,
+  NUTS_HOUSE_DELIVERY_STEPS,
   isLate,
   orderStatusForDelivery,
   deliveryStatusFromDropOffs,
@@ -69,7 +69,7 @@ describe('deliveryStatusFromDropOffs', () => {
     ).toBe(DeliveryStatus.CANCELLED);
   });
 
-  it('steps back from ready to pack if a drop-off stops being accepted, but never moves a delivery the hub has taken on', () => {
+  it('steps back from ready to pack if a drop-off stops being accepted, but never moves a delivery NUTS House has taken on', () => {
     expect(
       deliveryStatusFromDropOffs(DeliveryStatus.READY_TO_PACK, [
         h(StoreDropOffStatus.ACCEPTED),
@@ -89,7 +89,7 @@ describe('deliveryStatusFromDropOffs', () => {
 });
 
 describe('orderStatusForDelivery', () => {
-  it('leaves the order alone until the delivery leaves the hub', () => {
+  it('leaves the order alone until the delivery leaves NUTS House', () => {
     for (const status of [
       DeliveryStatus.AWAITING_ITEMS,
       DeliveryStatus.READY_TO_PACK,
@@ -115,14 +115,16 @@ describe('orderStatusForDelivery', () => {
 });
 
 describe('drop-off rules', () => {
-  it('lets a vendor hand over only what is outstanding, and the hub check in only what was handed over', () => {
+  it('lets a vendor hand over only what is outstanding, and NUTS House check in only what was handed over', () => {
     expect(canVendorDropOff(StoreDropOffStatus.AWAITING_DROP_OFF)).toBe(true);
     expect(canVendorDropOff(StoreDropOffStatus.LATE)).toBe(true);
     expect(canVendorDropOff(StoreDropOffStatus.DROPPED_OFF)).toBe(false);
     expect(canVendorDropOff(StoreDropOffStatus.ACCEPTED)).toBe(false);
-    expect(canHubCheckIn(StoreDropOffStatus.DROPPED_OFF)).toBe(true);
-    expect(canHubCheckIn(StoreDropOffStatus.AWAITING_DROP_OFF)).toBe(false);
-    expect(canHubCheckIn(StoreDropOffStatus.ACCEPTED)).toBe(false);
+    expect(canNutsHouseCheckIn(StoreDropOffStatus.DROPPED_OFF)).toBe(true);
+    expect(canNutsHouseCheckIn(StoreDropOffStatus.AWAITING_DROP_OFF)).toBe(
+      false,
+    );
+    expect(canNutsHouseCheckIn(StoreDropOffStatus.ACCEPTED)).toBe(false);
   });
 
   it('marks a drop-off late only once it is past due and still awaiting', () => {
@@ -153,17 +155,19 @@ describe('drop-off rules', () => {
     );
   });
 
-  it('defines the hub steps in order', () => {
-    expect(HUB_DELIVERY_STEPS.pack.from).toEqual([
+  it('defines NUTS House steps in order', () => {
+    expect(NUTS_HOUSE_DELIVERY_STEPS.pack.from).toEqual([
       DeliveryStatus.READY_TO_PACK,
     ]);
-    expect(HUB_DELIVERY_STEPS.dispatch.from).toEqual([DeliveryStatus.PACKED]);
-    expect(HUB_DELIVERY_STEPS.deliver.to).toBe(DeliveryStatus.DELIVERED);
+    expect(NUTS_HOUSE_DELIVERY_STEPS.dispatch.from).toEqual([
+      DeliveryStatus.PACKED,
+    ]);
+    expect(NUTS_HOUSE_DELIVERY_STEPS.deliver.to).toBe(DeliveryStatus.DELIVERED);
   });
 });
 
 describe('isDeliveryDelayed', () => {
-  it('is true while a store is late or the hub rejected items', () => {
+  it('is true while a store is late or NUTS House rejected items', () => {
     for (const status of [
       StoreDropOffStatus.LATE,
       StoreDropOffStatus.REJECTED,
@@ -177,7 +181,7 @@ describe('isDeliveryDelayed', () => {
     }
   });
 
-  it('is false when everything is on time, or once the hub has taken over', () => {
+  it('is false when everything is on time, or once NUTS House has taken over', () => {
     expect(
       isDeliveryDelayed(DeliveryStatus.AWAITING_ITEMS, [
         { status: StoreDropOffStatus.AWAITING_DROP_OFF },

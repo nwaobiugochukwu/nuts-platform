@@ -14,7 +14,7 @@ import { PackageCheck } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 
-/** The items a vendor owes the hub: what to bring, by when, and a button to say it is there. */
+/** The items a vendor owes NUTS House: what to bring, by when, and a button to say it is there. */
 export function VendorDropOffTable() {
   const [status, setStatus] = useState<StoreDropOffStatus | "">("");
   const qc = useQueryClient();
@@ -29,7 +29,7 @@ export function VendorDropOffTable() {
   const markDroppedOff = useMutation({
     mutationFn: (id: string) => vendorFulfillmentService.markDroppedOff(id),
     onSuccess: () => {
-      toast.success("Recorded. The hub will check the items in.");
+      toast.success("Recorded. NUTS House will check the items in.");
       void qc.invalidateQueries({ queryKey: queryKey.vendor.dropOff });
     },
     onError: (error: unknown) => toast.error(getApiErrorMessage(error, "Could not record the drop-off")),
@@ -90,7 +90,7 @@ export function VendorDropOffTable() {
               className="h-8 rounded-xl px-2.5 text-xs"
             >
               <PackageCheck className="mr-1 h-3.5 w-3.5" />
-              Items are at the hub
+              Items are at NUTS House
             </Button>
           </div>
         ) : null,
@@ -109,7 +109,7 @@ export function VendorDropOffTable() {
         filters={[
           { value: "AWAITING_DROP_OFF", label: "Awaiting drop-off" },
           { value: "LATE", label: "Late" },
-          { value: "DROPPED_OFF", label: "At the hub, to be checked" },
+          { value: "DROPPED_OFF", label: "At NUTS House, to be checked" },
           { value: "ACCEPTED", label: "Accepted" },
           { value: "REJECTED", label: "Rejected" },
         ]}

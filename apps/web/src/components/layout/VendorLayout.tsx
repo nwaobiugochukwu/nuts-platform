@@ -20,7 +20,7 @@ const NAV_GROUPS: PanelNavigationGroup[] = [
       { href: "/vendor/analytic", label: "Analytics & Sales", icon: BarChart3 },
       { href: "/vendor/product", label: "Product Catalog", icon: Package },
       { href: "/vendor/order", label: "Customer Orders", icon: ShoppingBag },
-      { href: "/vendor/drop-off", label: "Hub Drop-offs", icon: PackageCheck },
+      { href: "/vendor/drop-off", label: "NUTS House Drop-offs", icon: PackageCheck },
       { href: "/vendor/wallet", label: "Wallet & Payouts", icon: Wallet },
       { href: "/vendor/discount", label: "Discount Coupons", icon: Tag },
       { href: "/vendor/setting", label: "Store Settings", icon: Settings },

@@ -178,8 +178,14 @@ export class AuthSessionService {
         const cached = await this.redis.get(stampKey);
         if (cached) {
           const stamp = JSON.parse(cached) as CachedAccountStamp;
-          // An admin stamp written before scopes existed has none: read the account again rather than guess.
-          if (role !== ROLE.ADMIN || stamp.scope) return stamp;
+          // An admin stamp with no scope, or one this code does not recognise (written before scopes existed
+          // or before a scope was renamed), is read again from the database rather than trusted or guessed.
+          if (
+            role !== ROLE.ADMIN ||
+            (stamp.scope && Object.values(AdminScope).includes(stamp.scope))
+          ) {
+            return stamp;
+          }
         }
       } catch (err) {
         this.logger.warn(`Redis stamp read error: ${(err as Error).message}`);

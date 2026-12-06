@@ -28,7 +28,7 @@ const getVendorNextStatus = (
   status: OrderStatus,
   isMultiVendor = false,
 ): OrderStatus | null => {
-  // On a multi-vendor order the platform hub, not one vendor, ships and delivers.
+  // On a multi-vendor order the platform NUTS House, not one vendor, ships and delivers.
   if (isMultiVendor) return null;
   if (status === "PROCESSING") return "SHIPPED";
   if (status === "SHIPPED") return "DELIVERED";

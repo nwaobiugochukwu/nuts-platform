@@ -55,7 +55,7 @@ export const STOCK_REASON_TEXT: Record<StockMovementReason, string> = {
   ORDER_CANCELLED: 'Stock returned: order cancelled',
   ORDER_EXPIRED: 'Stock returned: order expired unpaid',
   ORDER_REFUNDED: 'Stock returned: order refunded',
-  STOCK_IN: 'Stock counted in at the hub',
+  STOCK_IN: 'Stock counted in at NUTS House',
   COUNT_CORRECTION: 'Stock corrected after a count',
   DAMAGE: 'Stock written off as damaged',
   LOSS: 'Stock written off as lost',

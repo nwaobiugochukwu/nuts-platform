@@ -18,7 +18,7 @@ describe('AuthSessionService admin scope', () => {
 
   const base = {
     id: 'a1',
-    email: 'hub@nuts.dev',
+    email: 'NUTS House@nuts.dev',
     firstName: null,
     lastName: null,
     role: ROLE.ADMIN,
@@ -26,10 +26,10 @@ describe('AuthSessionService admin scope', () => {
     tokenVersion: 0,
   };
 
-  it('puts a hub-only admin’s scope on the request user', async () => {
-    const { service } = build({ ...base, scope: AdminScope.HUB });
+  it('puts a NUTS-House-only admin’s scope on the request user', async () => {
+    const { service } = build({ ...base, scope: AdminScope.NUTS_HOUSE });
     const user = await service.validateAccessToken(payload);
-    expect(user.adminScope).toBe(AdminScope.HUB);
+    expect(user.adminScope).toBe(AdminScope.NUTS_HOUSE);
   });
 
   it('gives a full admin the full scope', async () => {
@@ -41,22 +41,32 @@ describe('AuthSessionService admin scope', () => {
 
   it('reads the account again when a cached admin stamp has no scope, instead of guessing', async () => {
     const { service, prisma } = build(
-      { ...base, scope: AdminScope.HUB },
+      { ...base, scope: AdminScope.NUTS_HOUSE },
       { ...base },
     );
     const user = await service.validateAccessToken(payload);
     expect(prisma.admin.findUnique).toHaveBeenCalled();
-    expect(user.adminScope).toBe(AdminScope.HUB);
+    expect(user.adminScope).toBe(AdminScope.NUTS_HOUSE);
+  });
+
+  it('reads the account again when a cached stamp holds a scope this code no longer knows (a renamed scope), and never treats it as full access', async () => {
+    const { service, prisma } = build(
+      { ...base, scope: AdminScope.NUTS_HOUSE },
+      { ...base, scope: 'HUB' },
+    );
+    const user = await service.validateAccessToken(payload);
+    expect(prisma.admin.findUnique).toHaveBeenCalled();
+    expect(user.adminScope).toBe(AdminScope.NUTS_HOUSE);
   });
 
   it('uses a cached stamp that has a scope', async () => {
     const { service, prisma } = build(
       { ...base, scope: AdminScope.FULL },
-      { ...base, scope: AdminScope.HUB },
+      { ...base, scope: AdminScope.NUTS_HOUSE },
     );
     const user = await service.validateAccessToken(payload);
     expect(prisma.admin.findUnique).not.toHaveBeenCalled();
-    expect(user.adminScope).toBe(AdminScope.HUB);
+    expect(user.adminScope).toBe(AdminScope.NUTS_HOUSE);
   });
 
   it('adds no admin scope for customers or vendors', async () => {
@@ -66,13 +76,13 @@ describe('AuthSessionService admin scope', () => {
           findUnique: jest.fn().mockResolvedValue({ ...base, role: ROLE.USER }),
         },
       } as never,
-      undefined as never,
+      undefined,
     );
     const user = await service.validateAccessToken({
       sub: 'u1',
       role: ROLE.USER,
       tokenVersion: 0,
-    } as never);
+    });
     expect(user.adminScope).toBeUndefined();
   });
 });

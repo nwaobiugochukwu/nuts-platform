@@ -36,7 +36,7 @@ export class CreateAdminStaffDto {
     enum: AdminScope,
     default: AdminScope.FULL,
     description:
-      'HUB limits the account to the hub console (check in, pack, send out). FULL is every admin screen.',
+      'NUTS_HOUSE limits the account to NUTS House console (check in, pack, send out). FULL is every admin screen.',
   })
   @IsEnum(AdminScope)
   @IsOptional()

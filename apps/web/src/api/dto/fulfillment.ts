@@ -16,10 +16,10 @@ export type DeliveryStatus =
   | "ARRIVING"
   | "DELIVERED"
   | "DELIVERY_FAILED"
-  | "RETURNED_TO_HUB"
+  | "RETURNED_TO_NUTS_HOUSE"
   | "CANCELLED";
 
-/** One vendor's part of a delivery: what they owe the hub. */
+/** One vendor's part of a delivery: what they owe NUTS House. */
 export interface DropOffDto {
   id: string;
   status: StoreDropOffStatus;
@@ -35,7 +35,7 @@ export interface DropOffDto {
   items: { name: string; quantity: number }[];
 }
 
-export interface HubDeliveryDto {
+export interface NutsHouseDeliveryDto {
   id: string;
   status: DeliveryStatus;
   packedAt: string | null;
@@ -47,7 +47,7 @@ export interface HubDeliveryDto {
   vendors: string[];
 }
 
-export type HubDeliveryStage = "READY_TO_PACK" | "PACKED" | "OUT_FOR_DELIVERY";
+export type NutsHouseDeliveryStage = "READY_TO_PACK" | "PACKED" | "OUT_FOR_DELIVERY";
 
 /** What the customer sees of their order's delivery. */
 export interface OrderDeliveryDto {

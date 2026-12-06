@@ -186,7 +186,7 @@ describe('FulfillmentService', () => {
     });
   });
 
-  describe('hubCheckIn', () => {
+  describe('nutsHouseCheckIn', () => {
     const accepted = (
       statuses: StoreDropOffStatus[],
       deliveryStatus = DeliveryStatus.AWAITING_ITEMS,
@@ -218,7 +218,7 @@ describe('FulfillmentService', () => {
 
     it('makes the delivery ready to pack when the last drop-off is accepted', async () => {
       accepted([StoreDropOffStatus.ACCEPTED, StoreDropOffStatus.ACCEPTED]);
-      await service.hubCheckIn('h1', 'ACCEPTED', undefined);
+      await service.nutsHouseCheckIn('h1', 'ACCEPTED', undefined);
       expect(tx.delivery.update).toHaveBeenCalledWith({
         where: { id: 'p1' },
         data: { status: DeliveryStatus.READY_TO_PACK },
@@ -230,7 +230,7 @@ describe('FulfillmentService', () => {
         StoreDropOffStatus.ACCEPTED,
         StoreDropOffStatus.AWAITING_DROP_OFF,
       ]);
-      await service.hubCheckIn('h1', 'ACCEPTED', undefined);
+      await service.nutsHouseCheckIn('h1', 'ACCEPTED', undefined);
       expect(tx.delivery.update).not.toHaveBeenCalled();
     });
 
@@ -241,7 +241,7 @@ describe('FulfillmentService', () => {
         deliveryId: 'p1',
       });
       await expect(
-        service.hubCheckIn('h1', 'REJECTED', '  '),
+        service.nutsHouseCheckIn('h1', 'REJECTED', '  '),
       ).rejects.toBeInstanceOf(BadRequestException);
       expect(tx.storeDropOff.updateMany).not.toHaveBeenCalled();
     });
@@ -253,19 +253,19 @@ describe('FulfillmentService', () => {
         deliveryId: 'p1',
       });
       await expect(
-        service.hubCheckIn('h1', 'ACCEPTED', undefined),
+        service.nutsHouseCheckIn('h1', 'ACCEPTED', undefined),
       ).rejects.toBeInstanceOf(BadRequestException);
     });
   });
 
-  describe('hubStep', () => {
+  describe('nutsHouseStep', () => {
     it('packs a delivery that is ready, without touching the order', async () => {
       prisma.delivery.findUnique.mockResolvedValue({
         id: 'p1',
         status: DeliveryStatus.READY_TO_PACK,
         orderId: 'o1',
       });
-      await service.hubStep('p1', 'pack');
+      await service.nutsHouseStep('p1', 'pack');
       expect(prisma.delivery.updateMany).toHaveBeenCalledWith(
         expect.objectContaining({
           where: { id: 'p1', status: DeliveryStatus.READY_TO_PACK },
@@ -281,7 +281,7 @@ describe('FulfillmentService', () => {
         status: DeliveryStatus.PACKED,
         orderId: 'o1',
       });
-      await service.hubStep('p1', 'dispatch');
+      await service.nutsHouseStep('p1', 'dispatch');
       expect(orderStatus.transition).toHaveBeenLastCalledWith(
         expect.objectContaining({
           orderId: 'o1',
@@ -294,7 +294,7 @@ describe('FulfillmentService', () => {
         status: DeliveryStatus.OUT_FOR_DELIVERY,
         orderId: 'o1',
       });
-      await service.hubStep('p1', 'deliver');
+      await service.nutsHouseStep('p1', 'deliver');
       expect(orderStatus.transition).toHaveBeenLastCalledWith(
         expect.objectContaining({
           orderId: 'o1',
@@ -309,9 +309,9 @@ describe('FulfillmentService', () => {
         status: DeliveryStatus.AWAITING_ITEMS,
         orderId: 'o1',
       });
-      await expect(service.hubStep('p1', 'dispatch')).rejects.toBeInstanceOf(
-        BadRequestException,
-      );
+      await expect(
+        service.nutsHouseStep('p1', 'dispatch'),
+      ).rejects.toBeInstanceOf(BadRequestException);
       expect(prisma.delivery.updateMany).not.toHaveBeenCalled();
     });
 
@@ -321,7 +321,7 @@ describe('FulfillmentService', () => {
         status: DeliveryStatus.OUT_FOR_DELIVERY,
         orderId: 'o1',
       });
-      await service.hubStep('p1', 'dispatch');
+      await service.nutsHouseStep('p1', 'dispatch');
       expect(prisma.delivery.updateMany).not.toHaveBeenCalled();
       expect(orderStatus.transition).toHaveBeenCalledWith(
         expect.objectContaining({ nextStatus: OrderStatus.SHIPPED }),
@@ -335,7 +335,7 @@ describe('FulfillmentService', () => {
         orderId: 'o1',
       });
       prisma.delivery.updateMany.mockResolvedValue({ count: 0 });
-      await expect(service.hubStep('p1', 'pack')).rejects.toBeInstanceOf(
+      await expect(service.nutsHouseStep('p1', 'pack')).rejects.toBeInstanceOf(
         ConflictException,
       );
     });
@@ -360,7 +360,7 @@ describe('FulfillmentService', () => {
         deliveredAt: null,
         delayed: true,
       });
-      expect(JSON.stringify(view)).not.toMatch(/store|vendor|hub|drop/i);
+      expect(JSON.stringify(view)).not.toMatch(/store|vendor|NUTS House|drop/i);
     });
 
     it('does not show another customer\u2019s delivery', async () => {

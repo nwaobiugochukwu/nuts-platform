@@ -10,7 +10,7 @@ import { AdminScope, ROLE } from '@prisma/client';
 import { IS_PUBLIC_KEY } from '@api/common/decorators/public.decorator';
 import { IS_OPTIONAL_AUTH_KEY } from '@api/common/decorators/optional-auth.decorator';
 import { ROLES_KEY } from '@api/common/decorators/role.decorator';
-import { HUB_ACCESS_KEY } from '@api/common/decorators/hub-access.decorator';
+import { NUTS_HOUSE_ACCESS_KEY } from '@api/common/decorators/nuts-house-access.decorator';
 
 type AuthUser = {
   id: string;
@@ -59,19 +59,19 @@ export class RolesGuard implements CanActivate {
         );
       }
 
-      // Hub-only admins may use the routes marked @HubAccess() and nothing else.
-      if (user.adminScope === AdminScope.HUB) {
-        const hubAllowed = this.reflector.getAllAndOverride<boolean>(
-          HUB_ACCESS_KEY,
+      // NUTS-House-only admins may use the routes marked @NutsHouseAccess() and nothing else.
+      if (user.adminScope === AdminScope.NUTS_HOUSE) {
+        const nutsHouseAllowed = this.reflector.getAllAndOverride<boolean>(
+          NUTS_HOUSE_ACCESS_KEY,
           [context.getHandler(), context.getClass()],
         );
-        if (!hubAllowed) {
+        if (!nutsHouseAllowed) {
           this.logger.warn(
             { event: 'authorization_denied', adminScope: user.adminScope },
-            'Hub-only admin used a route outside the hub console',
+            'NUTS-House-only admin used a route outside NUTS House console',
           );
           throw new ForbiddenException(
-            'Access denied: your account can only use the hub console.',
+            'Access denied: your account can only use NUTS House console.',
           );
         }
       }

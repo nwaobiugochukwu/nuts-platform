@@ -25,7 +25,7 @@ export class CheckInDropOffDto {
   note?: string;
 }
 
-export class DeliverysQueryDto {
+export class DeliveriesQueryDto {
   @ApiProperty({ enum: ['READY_TO_PACK', 'PACKED', 'OUT_FOR_DELIVERY'] })
   @IsIn(['READY_TO_PACK', 'PACKED', 'OUT_FOR_DELIVERY'])
   status!: 'READY_TO_PACK' | 'PACKED' | 'OUT_FOR_DELIVERY';

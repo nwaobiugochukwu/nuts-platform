@@ -146,7 +146,7 @@ export function generateStatusNote(params: {
  * the only vendor on the order. On a multi-vendor order one vendor's action
  * would otherwise mark every other vendor's items shipped or delivered and
  * release their earnings, so only platform staff (admin) may do it until the
- * fulfillment module moves each vendor's items through the hub separately.
+ * fulfillment module moves each vendor's items through NUTS House separately.
  */
 export function vendorMayChangeOrderStatus(
   vendorIdsOnOrder: readonly string[],

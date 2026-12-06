@@ -298,7 +298,7 @@ export class AdminAuthService {
     email: string;
     firstName: string | null;
     lastName: string | null;
-    scope: 'FULL' | 'HUB';
+    scope: 'FULL' | 'NUTS_HOUSE';
   }): AdminAuthUserDto {
     return {
       id: admin.id,

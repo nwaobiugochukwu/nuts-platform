@@ -2,7 +2,7 @@
 
 import { adminFulfillmentService } from "@/api";
 import { getApiErrorMessage } from "@/api/core/error";
-import type { DropOffDto, HubDeliveryDto, HubDeliveryStage } from "@/api/dto/fulfillment";
+import type { DropOffDto, NutsHouseDeliveryDto, NutsHouseDeliveryStage } from "@/api/dto/fulfillment";
 import { DataTable, type Column } from "@/components/data/DataTable";
 import { DropOffStatusBadge } from "@/components/domain/fulfillment/DropOffStatusBadge";
 import { dueLabel } from "@/lib/drop-off-deadline";
@@ -12,7 +12,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { toast } from "sonner";
 
-type Tab = "inbound" | HubDeliveryStage;
+type Tab = "inbound" | NutsHouseDeliveryStage;
 
 const TABS: { id: Tab; label: string }[] = [
   { id: "inbound", label: "Inbound" },
@@ -21,25 +21,25 @@ const TABS: { id: Tab; label: string }[] = [
   { id: "OUT_FOR_DELIVERY", label: "Out for delivery" },
 ];
 
-/** The hub console: check in what vendors bring, pack deliveries, send them out and mark them delivered. */
-export function HubConsole() {
+/** NUTS House console: check in what vendors bring, pack deliveries, send them out and mark them delivered. */
+export function NutsHouseConsole() {
   const [tab, setTab] = useState<Tab>("inbound");
   const [rejecting, setRejecting] = useState<string | null>(null);
   const [reason, setReason] = useState("");
   const qc = useQueryClient();
-  const refresh = () => qc.invalidateQueries({ queryKey: queryKey.admin.hub });
+  const refresh = () => qc.invalidateQueries({ queryKey: queryKey.admin.nutsHouse });
 
   const inbound = useQuery({
-    queryKey: [...queryKey.admin.hub, "inbound"],
+    queryKey: [...queryKey.admin.nutsHouse, "inbound"],
     enabled: tab === "inbound",
     staleTime: 15_000,
     queryFn: async () => (await adminFulfillmentService.inbound()).data,
   });
   const deliveries = useQuery({
-    queryKey: [...queryKey.admin.hub, "deliveries", tab],
+    queryKey: [...queryKey.admin.nutsHouse, "deliveries", tab],
     enabled: tab !== "inbound",
     staleTime: 15_000,
-    queryFn: async () => (await adminFulfillmentService.deliveries(tab as HubDeliveryStage)).data,
+    queryFn: async () => (await adminFulfillmentService.deliveries(tab as NutsHouseDeliveryStage)).data,
   });
 
   const onError = (fallback: string) => (error: unknown) =>
@@ -134,13 +134,13 @@ export function HubConsole() {
     },
   ];
 
-  const ACTION: Record<HubDeliveryStage, { action: "pack" | "dispatch" | "deliver"; label: string }> = {
+  const ACTION: Record<NutsHouseDeliveryStage, { action: "pack" | "dispatch" | "deliver"; label: string }> = {
     READY_TO_PACK: { action: "pack", label: "Mark packed" },
     PACKED: { action: "dispatch", label: "Send out" },
     OUT_FOR_DELIVERY: { action: "deliver", label: "Mark delivered" },
   };
 
-  const deliveryColumns: Column<HubDeliveryDto>[] = [
+  const deliveryColumns: Column<NutsHouseDeliveryDto>[] = [
     { key: "order", header: "Order", render: (r) => <span className="font-mono text-xs font-semibold">#{r.orderNumber}</span> },
     { key: "vendors", header: "From", render: (r) => <span className="text-xs">{r.vendors.join(", ")}</span> },
     { key: "address", header: "Deliver to", render: (r) => <span className="line-clamp-2 text-xs text-muted-foreground">{r.shippingAddress ?? "No address on file"}</span> },
@@ -163,7 +163,7 @@ export function HubConsole() {
 
   return (
     <div className="space-y-5">
-      <div role="tablist" aria-label="Hub stages" className="flex flex-wrap gap-1.5">
+      <div role="tablist" aria-label="NUTS House stages" className="flex flex-wrap gap-1.5">
         {TABS.map((t) => (
           <button
             key={t.id}
@@ -186,7 +186,7 @@ export function HubConsole() {
           data={inbound.data ?? []}
           isLoading={inbound.isLoading}
           isFetching={inbound.isFetching}
-          emptyMessage="Nothing is waiting at the hub."
+          emptyMessage="Nothing is waiting at NUTS House."
         />
       ) : (
         <DataTable

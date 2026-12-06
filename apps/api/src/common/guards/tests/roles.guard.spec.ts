@@ -60,13 +60,13 @@ describe('RolesGuard', () => {
     ).toThrow(ForbiddenException);
   });
 
-  describe('hub-only admins', () => {
+  describe('NUTS-House-only admins', () => {
     const adminRoute = '/api/v1/admin/orders';
-    const guardFor = (hubAccess: boolean) =>
+    const guardFor = (nutsHouseAccess: boolean) =>
       new RolesGuard({
         getAllAndOverride: jest.fn((key: string) => {
           if (key === 'roles') return [ROLE.ADMIN];
-          if (key === 'hubAccess') return hubAccess;
+          if (key === 'nutsHouseAccess') return nutsHouseAccess;
           return false;
         }),
       } as unknown as Reflector);
@@ -75,19 +75,19 @@ describe('RolesGuard', () => {
       adminScope,
     });
 
-    it('refuses a hub-only admin on any admin route not marked for the hub', () => {
+    it('refuses a NUTS-House-only admin on any admin route not marked for NUTS House', () => {
       expect(() =>
         guardFor(false).canActivate(
-          createContext(admin(AdminScope.HUB), adminRoute),
+          createContext(admin(AdminScope.NUTS_HOUSE), adminRoute),
         ),
       ).toThrow(ForbiddenException);
     });
 
-    it('lets a hub-only admin use a route marked for the hub', () => {
+    it('lets a NUTS-House-only admin use a route marked for NUTS House', () => {
       expect(
         guardFor(true).canActivate(
           createContext(
-            admin(AdminScope.HUB),
+            admin(AdminScope.NUTS_HOUSE),
             '/api/v1/admin/fulfillment/inbound',
           ),
         ),
@@ -107,10 +107,10 @@ describe('RolesGuard', () => {
       ).toBe(true);
     });
 
-    it('does not let a hub-only admin reach staff management', () => {
+    it('does not let a NUTS-House-only admin reach staff management', () => {
       expect(() =>
         guardFor(false).canActivate(
-          createContext(admin(AdminScope.HUB), '/api/v1/admin/staff'),
+          createContext(admin(AdminScope.NUTS_HOUSE), '/api/v1/admin/staff'),
         ),
       ).toThrow(ForbiddenException);
     });

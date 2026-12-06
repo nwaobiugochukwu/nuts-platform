@@ -2,12 +2,12 @@ import { adminApi, userApi, vendorApi } from "@/api/core/client";
 import type {
   DropOffDto,
   StoreDropOffStatus,
-  HubDeliveryDto,
-  HubDeliveryStage,
+  NutsHouseDeliveryDto,
+  NutsHouseDeliveryStage,
   OrderDeliveryDto,
 } from "@/api/dto/fulfillment";
 
-/** What a vendor owes the hub. */
+/** What a vendor owes NUTS House. */
 export const vendorFulfillmentService = {
   list(status?: StoreDropOffStatus) {
     return vendorApi.get<DropOffDto[]>("/vendors/fulfillment/drop-offs", {
@@ -19,7 +19,7 @@ export const vendorFulfillmentService = {
   },
 };
 
-/** The hub console. */
+/** NUTS House console. */
 export const adminFulfillmentService = {
   inbound(status?: StoreDropOffStatus) {
     return adminApi.get<DropOffDto[]>("/admin/fulfillment/inbound", {
@@ -32,8 +32,8 @@ export const adminFulfillmentService = {
       ...(note ? { note } : {}),
     });
   },
-  deliveries(status: HubDeliveryStage) {
-    return adminApi.get<HubDeliveryDto[]>("/admin/fulfillment/deliveries", { params: { status } });
+  deliveries(status: NutsHouseDeliveryStage) {
+    return adminApi.get<NutsHouseDeliveryDto[]>("/admin/fulfillment/deliveries", { params: { status } });
   },
   pack(id: string) {
     return adminApi.post<{ id: string; status: string }>(`/admin/fulfillment/deliveries/${id}/pack`);

@@ -11,18 +11,18 @@ import { PrismaService } from '@api/infrastructure/database/prisma.service';
 import { TransactionRunnerService } from '@api/infrastructure/database/transaction-runner.service';
 import { OrderStatusService } from '@api/modules/orders/services/order-status.service';
 import {
-  canHubCheckIn,
+  canNutsHouseCheckIn,
   canVendorDropOff,
   dropOffDueAt,
-  HUB_DELIVERY_STEPS,
+  NUTS_HOUSE_DELIVERY_STEPS,
   isDeliveryDelayed,
   isLate,
   orderStatusForDelivery,
   deliveryStatusFromDropOffs,
-  type HubDeliveryStep,
+  type NutsHouseDeliveryStep,
 } from '../utils/fulfillment-status.util';
 
-/** What a drop-off looks like to the vendor and the hub. */
+/** What a drop-off looks like to the vendor and NUTS House. */
 const dropOffSelect = {
   id: true,
   status: true,
@@ -81,7 +81,7 @@ function toDropOffView(row: DropOffRow) {
 
 /**
  * Fulfillment: one delivery per paid order, one drop-off per vendor on it. Vendors hand their items to
- * the hub, the hub checks them in, packs, dispatches and delivers; the order status follows the delivery
+ * NUTS House, NUTS House checks them in, packs, dispatches and delivers; the order status follows the delivery
  * (see `fulfillment-status.util.ts`). Everything that changes a drop-off or a delivery is a conditional
  * update inside a transaction, so two people acting at once cannot both win.
  */
@@ -158,7 +158,7 @@ export class FulfillmentService {
     return rows.map(toDropOffView);
   }
 
-  /** The vendor says the items are at the hub. The hub still has to check them in. */
+  /** The vendor says the items are at NUTS House. NUTS House still has to check them in. */
   async vendorMarkDroppedOff(vendorId: string, dropOffId: string) {
     const dropOff = await this.prisma.storeDropOff.findFirst({
       where: { id: dropOffId, vendorId },
@@ -187,10 +187,10 @@ export class FulfillmentService {
   }
 
   // ---------------------------------------------------------------------------
-  // The hub
+  // NUTS House
   // ---------------------------------------------------------------------------
 
-  /** Everything the hub is waiting for or has to act on, oldest due first. */
+  /** Everything NUTS House is waiting for or has to act on, oldest due first. */
   async inbound(status?: StoreDropOffStatus) {
     const rows = await this.prisma.storeDropOff.findMany({
       where: {
@@ -211,7 +211,7 @@ export class FulfillmentService {
     return rows.map(toDropOffView);
   }
 
-  /** Deliverys the hub can pack, dispatch or deliver. */
+  /** Deliveries NUTS House can pack, dispatch or deliver. */
   async deliveries(status: DeliveryStatus) {
     const deliveries = await this.prisma.delivery.findMany({
       where: { status },
@@ -242,8 +242,8 @@ export class FulfillmentService {
     }));
   }
 
-  /** The hub looks at the items and accepts or rejects them. Everything accepted makes the delivery ready to pack. */
-  async hubCheckIn(
+  /** NUTS House looks at the items and accepts or rejects them. Everything accepted makes the delivery ready to pack. */
+  async nutsHouseCheckIn(
     dropOffId: string,
     result: 'ACCEPTED' | 'REJECTED',
     note: string | undefined,
@@ -255,7 +255,7 @@ export class FulfillmentService {
           select: { id: true, status: true, deliveryId: true },
         });
         if (!dropOff) throw new NotFoundException('Drop-off not found');
-        if (!canHubCheckIn(dropOff.status)) {
+        if (!canNutsHouseCheckIn(dropOff.status)) {
           throw new BadRequestException(
             'Only items the vendor has handed over can be checked in.',
           );
@@ -305,8 +305,8 @@ export class FulfillmentService {
    * Pack, dispatch or deliver a delivery. Idempotent: repeating a step that already happened only makes
    * sure the order status caught up, which is how a failed order update is recovered by retrying.
    */
-  async hubStep(deliveryId: string, step: HubDeliveryStep) {
-    const rule = HUB_DELIVERY_STEPS[step];
+  async nutsHouseStep(deliveryId: string, step: NutsHouseDeliveryStep) {
+    const rule = NUTS_HOUSE_DELIVERY_STEPS[step];
     const delivery = await this.prisma.delivery.findUnique({
       where: { id: deliveryId },
       select: { id: true, status: true, orderId: true },

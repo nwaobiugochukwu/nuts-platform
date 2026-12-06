@@ -45,7 +45,7 @@ const NAV_GROUPS: PanelNavigationGroup[] = [
       { href: "/admin/product", label: "Products", icon: Package },
       { href: "/admin/category", label: "Categories", icon: Layers },
       { href: "/admin/order", label: "Orders", icon: ShoppingCart },
-      { href: "/admin/hub", label: "Hub", icon: Warehouse },
+      { href: "/admin/nuts-house", label: "NUTS House", icon: Warehouse },
       { href: "/admin/discount", label: "Discounts", icon: Tag },
     ],
   },
@@ -58,33 +58,33 @@ const NAV_GROUPS: PanelNavigationGroup[] = [
   },
 ];
 
-/** What a hub-only account sees: the hub console and nothing else. */
-const HUB_ONLY_GROUPS: PanelNavigationGroup[] = [
-  { group: "Hub", items: [{ href: "/admin/hub", label: "Hub", icon: Warehouse }] },
+/** What a NUTS-House-only account sees: NUTS House console and nothing else. */
+const NUTS_HOUSE_ONLY_GROUPS: PanelNavigationGroup[] = [
+  { group: "NUTS House", items: [{ href: "/admin/nuts-house", label: "NUTS House", icon: Warehouse }] },
 ];
 
 export function AdminLayout({ children }: { children: ReactNode }) {
   const router = useRouter();
   const pathname = usePathname();
-  // The server refuses a hub-only account everywhere but the hub; this only keeps the screens in step.
+  // The server refuses a NUTS-House-only account everywhere but NUTS House; this only keeps the screens in step.
   const { data: me } = useQuery({
     queryKey: ["admin", "me"],
     staleTime: 5 * 60_000,
     queryFn: async () => (await adminAuthService.me()).data,
   });
-  const hubOnly = me?.scope === "HUB";
+  const nutsHouseOnly = me?.scope === "NUTS_HOUSE";
 
   useEffect(() => {
-    if (hubOnly && !pathname.startsWith("/admin/hub")) router.replace("/admin/hub");
-  }, [hubOnly, pathname, router]);
+    if (nutsHouseOnly && !pathname.startsWith("/admin/nuts-house")) router.replace("/admin/nuts-house");
+  }, [nutsHouseOnly, pathname, router]);
 
   return (
     <PanelShell
       kind="Admin"
-      subtitle={hubOnly ? "Hub console" : "Enterprise Command"}
-      homeHref={hubOnly ? "/admin/hub" : "/admin/analytic"}
+      subtitle={nutsHouseOnly ? "NUTS House console" : "Enterprise Command"}
+      homeHref={nutsHouseOnly ? "/admin/nuts-house" : "/admin/analytic"}
       navigationLabel="Admin sections"
-      groups={hubOnly ? HUB_ONLY_GROUPS : NAV_GROUPS}
+      groups={nutsHouseOnly ? NUTS_HOUSE_ONLY_GROUPS : NAV_GROUPS}
       header={(openNavigation, isNavigationOpen) => (
         <AdminHeader onMobileMenuClick={openNavigation} mobileMenuOpen={isNavigationOpen} />
       )}

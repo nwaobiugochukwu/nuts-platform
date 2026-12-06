@@ -2,7 +2,7 @@ import type { StoreDropOffStatus } from "@/api/dto/fulfillment";
 
 const LABEL: Record<StoreDropOffStatus, string> = {
   AWAITING_DROP_OFF: "Awaiting drop-off",
-  DROPPED_OFF: "At the hub, to be checked",
+  DROPPED_OFF: "At NUTS House, to be checked",
   ACCEPTED: "Accepted",
   REJECTED: "Rejected",
   LATE: "Late",

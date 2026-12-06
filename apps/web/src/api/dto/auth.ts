@@ -5,8 +5,8 @@ export interface AuthUserDto {
   email: string;
   firstName: string | null;
   lastName: string | null;
-  /** Admins only: FULL for every admin screen, HUB for the hub console alone. */
-  scope?: "FULL" | "HUB";
+  /** Admins only: FULL for every admin screen, NUTS_HOUSE for NUTS House console alone. */
+  scope?: "FULL" | "NUTS_HOUSE";
 }
 
 export interface UserCapabilities {

@@ -6,7 +6,7 @@ Last updated: 2026-12-04 (section 0 is current; sections 1 to 7 are history). Th
 
 **The rule behind every decision below: keep it simple and keep failures isolated.** Staging runs on Render as two services, as decided. Splitting into more services is a later step, recorded in section 6.
 
-Related: [how the system works](how-it-works.md), [how production teams run services](how-production-teams-run-services.md), [platform reliability plan](platform-reliability-plan.md) (design), [hub fulfillment and delivery plan](hub-fulfillment-and-delivery-plan.md) (the big operation's content), [Running and testing locally](../operations/local-development.md), [ADR 0004](adr/0004-operational-safety-and-environment-parity.md).
+Related: [how the system works](how-it-works.md), [how production teams run services](how-production-teams-run-services.md), [platform reliability plan](platform-reliability-plan.md) (design), [NUTS House fulfillment and delivery plan](hub-fulfillment-and-delivery-plan.md) (the big operation's content), [Running and testing locally](../operations/local-development.md), [ADR 0004](adr/0004-operational-safety-and-environment-parity.md).
 
 ## 0. Where things stand (4 December 2026) and what remains
 
@@ -37,7 +37,7 @@ This section is the current truth. Where it disagrees with sections 1 to 7 below
 | 7.7 | API deprecation: remove the legacy route aliases on a published date | First find the aliases and who still calls them | **Done 5 Dec: audited the live API (233 operations, no duplicate or deprecated routes, no route takes a list of paths); an architecture rule now keeps it that way.**
 | 7.8 | ADRs still missing: "local only", and "fully event-driven" as one record | ADRs 0001 to 0007 exist | **Done 5 Dec: ADR 0009 (local only) and ADR 0010 (fully event-driven).**
 | 8.4 | Fulfillment on Temporal | Needs phase 9 |
-| 9.1 to 9.4 | Delivery operation: deliveries and the hub, Lagos pricing and ETA, rider tracking, proof of delivery | The largest feature still to build ([delivery plan](hub-fulfillment-and-delivery-plan.md)) | **9.1 core built 5 Dec** (parcels, handovers, hub console, vendor list, customer progress, lateness schedule); 9.2 to 9.4 remain. See the plan status line for what 9.1 still lacks.
+| 9.1 to 9.4 | Delivery operation: deliveries and NUTS House, Lagos pricing and ETA, rider tracking, proof of delivery | The largest feature still to build ([delivery plan](hub-fulfillment-and-delivery-plan.md)) | **9.1 core built 5 Dec** (parcels, handovers, NUTS House console, vendor list, customer progress, lateness schedule); 9.2 to 9.4 remain. See the plan status line for what 9.1 still lacks.
 | 10.1 | The font mismatch | **you**: needs your screenshot or the page name |
 | 10.2 | Remaining backlog and any slow screens the metrics show | Feeds from phase O |
 | 1.14 | Branch hygiene on GitHub (merged remote branches) | **you** |
@@ -204,7 +204,7 @@ So the order of events is: render, load scripts, restore sign-in, fetch campaign
 16. The shopper activity log: one append-only `shopper_activity` table partitioned by month (retention by dropping partitions), with small derived tables for the hot reads (recent views, view counts); moved over by writing to both, backfilling, switching the readers behind one repository, then dropping the three old tables. Rider tracking (9.3) reuses the same partitioned pattern.
 
 **Delivery operation (the large feature)**
-17. 8.4 fulfillment on Temporal together with 9.1 deliveries and the hub; then 9.2 Lagos pricing and ETA; 9.3 rider tracking; 9.4 proof of delivery.
+17. 8.4 fulfillment on Temporal together with 9.1 deliveries and NUTS House; then 9.2 Lagos pricing and ETA; 9.3 rider tracking; 9.4 proof of delivery.
 
 **Testing (after the build phases, as you decided)**
 18. Browser end-to-end tests (Playwright or Cypress), starting with checkout, sign-in and orders, then the delivery flow. Playwright also records the requests each screen makes, which closes A6 and the home-shelf merge (A4).
@@ -425,7 +425,7 @@ Read-only audit of fault isolation, independent scaling, database connections, m
 
 | ID | Item | Status |
 |---|---|---|
-| 9.1 | Deliveries and the hub (see [Delivery and inventory design](delivery-and-inventory-design.md), approved 6 December 2026: its build order replaces the older phase list) | todo | **core done 5 Dec**
+| 9.1 | Deliveries and NUTS House (see [Delivery and inventory design](delivery-and-inventory-design.md), approved 6 December 2026: its build order replaces the older phase list) | todo | **core done 5 Dec**
 | 9.2 | Lagos pricing and ETA (phase 2) | todo |
 | 9.3 | Rider tracking (phase 3) | todo |
 | 9.4 | Proof of delivery (phase 4) | todo |

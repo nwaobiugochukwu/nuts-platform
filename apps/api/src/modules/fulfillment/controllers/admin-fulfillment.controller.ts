@@ -10,21 +10,21 @@ import {
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { ROLE } from '@prisma/client';
 import { Message } from '@api/common/decorators/message.decorator';
-import { HubAccess } from '@api/common/decorators/hub-access.decorator';
+import { NutsHouseAccess } from '@api/common/decorators/nuts-house-access.decorator';
 import { Roles } from '@api/common/decorators/role.decorator';
 import { Audit } from '@api/modules/audit/decorators/audit.decorator';
 import {
   CheckInDropOffDto,
   DropOffQueryDto,
-  DeliverysQueryDto,
+  DeliveriesQueryDto,
 } from '../dto/fulfillment.dto';
 import { FulfillmentService } from '../services/fulfillment.service';
 
-/** The hub console. Hub staff are admins for now; a narrower hub-staff permission is a follow-up. */
+/** NUTS House console. NUTS House staff are admins for now; a narrower NUTS House staff permission is a follow-up. */
 @ApiTags('ADMIN - FULFILLMENT')
 @Controller('admin/fulfillment')
 @Roles(ROLE.ADMIN)
-@HubAccess()
+@NutsHouseAccess()
 @ApiBearerAuth('JWT-auth')
 export class AdminFulfillmentController {
   constructor(private readonly fulfillment: FulfillmentService) {}
@@ -32,7 +32,7 @@ export class AdminFulfillmentController {
   @Get('inbound')
   @Message('Inbound drop-offs retrieved successfully')
   @ApiOperation({
-    summary: 'What the hub is waiting for or has to check in',
+    summary: 'What NUTS House is waiting for or has to check in',
     description: 'Oldest deadline first. Filter by drop-off status.',
   })
   inbound(@Query() query: DropOffQueryDto) {
@@ -51,16 +51,16 @@ export class AdminFulfillmentController {
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: CheckInDropOffDto,
   ) {
-    return this.fulfillment.hubCheckIn(id, dto.result, dto.note);
+    return this.fulfillment.nutsHouseCheckIn(id, dto.result, dto.note);
   }
 
   @Get('deliveries')
-  @Message('Deliverys retrieved successfully')
+  @Message('Deliveries retrieved successfully')
   @ApiOperation({
     summary:
-      'Deliverys at a stage of the hub: to pack, to send, or out for delivery',
+      'Deliveries at a stage of NUTS House: to pack, to send, or out for delivery',
   })
-  deliveries(@Query() query: DeliverysQueryDto) {
+  deliveries(@Query() query: DeliveriesQueryDto) {
     return this.fulfillment.deliveries(query.status);
   }
 
@@ -69,7 +69,7 @@ export class AdminFulfillmentController {
   @Audit({ action: 'DELIVERY_PACKED', entity: 'Delivery', entityId: 'id' })
   @ApiOperation({ summary: 'Mark a delivery packed' })
   pack(@Param('id', ParseUUIDPipe) id: string) {
-    return this.fulfillment.hubStep(id, 'pack');
+    return this.fulfillment.nutsHouseStep(id, 'pack');
   }
 
   @Post('deliveries/:id/dispatch')
@@ -79,7 +79,7 @@ export class AdminFulfillmentController {
     summary: 'Send a packed delivery out; the order becomes shipped',
   })
   dispatch(@Param('id', ParseUUIDPipe) id: string) {
-    return this.fulfillment.hubStep(id, 'dispatch');
+    return this.fulfillment.nutsHouseStep(id, 'dispatch');
   }
 
   @Post('deliveries/:id/deliver')
@@ -92,6 +92,6 @@ export class AdminFulfillmentController {
       'Proof of delivery (code and photo) replaces this manual step in a later phase.',
   })
   deliver(@Param('id', ParseUUIDPipe) id: string) {
-    return this.fulfillment.hubStep(id, 'deliver');
+    return this.fulfillment.nutsHouseStep(id, 'deliver');
   }
 }

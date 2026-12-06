@@ -79,7 +79,7 @@ export const queryKey = {
     product: ["admin", "product"] as const,
     category: ["admin", "category"] as const,
     order: ["admin", "order"] as const,
-    hub: ["admin", "hub"] as const,
+    nutsHouse: ["admin", "nuts-house"] as const,
     user: ["admin", "user"] as const,
     vendor: ["admin", "vendor"] as const,
     discount: ["admin", "discount"] as const,

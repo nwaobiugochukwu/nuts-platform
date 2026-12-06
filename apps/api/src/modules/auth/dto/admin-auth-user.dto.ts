@@ -28,9 +28,9 @@ export class AdminAuthUserDto {
   lastName!: string | null;
 
   @ApiProperty({
-    enum: ['FULL', 'HUB'],
+    enum: ['FULL', 'NUTS_HOUSE'],
     description:
-      'FULL can use every admin screen; HUB can only use the hub console.',
+      'FULL can use every admin screen; NUTS_HOUSE can only use NUTS House console.',
   })
-  scope!: 'FULL' | 'HUB';
+  scope!: 'FULL' | 'NUTS_HOUSE';
 }

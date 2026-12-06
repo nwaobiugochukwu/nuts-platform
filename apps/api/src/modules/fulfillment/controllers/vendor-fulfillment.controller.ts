@@ -25,7 +25,7 @@ export class VendorFulfillmentController {
   @Get()
   @Message('Drop-offs retrieved successfully')
   @ApiOperation({
-    summary: 'The items you owe the hub, with deadlines',
+    summary: 'The items you owe NUTS House, with deadlines',
     description:
       'One entry per paid order that includes your products, nearest deadline first.',
   })
@@ -34,13 +34,13 @@ export class VendorFulfillmentController {
   }
 
   @Post(':id/drop-off')
-  @Message('Drop-off recorded; the hub will check the items in')
+  @Message('Drop-off recorded; NUTS House will check the items in')
   @Audit({
     action: 'DROP_OFF_DROPPED_OFF',
     entity: 'StoreDropOff',
     entityId: 'id',
   })
-  @ApiOperation({ summary: 'Say the items are at the hub' })
+  @ApiOperation({ summary: 'Say the items are at NUTS House' })
   markDroppedOff(
     @GetVendor('id') vendorId: string,
     @Param('id', ParseUUIDPipe) id: string,

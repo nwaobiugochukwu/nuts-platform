@@ -77,7 +77,7 @@ describe('applyStockChange', () => {
       variantId: 'v1',
       quantity: 5,
       reason: StockMovementReason.STOCK_IN,
-      pool: StockPool.HUB,
+      pool: StockPool.NUTS_HOUSE,
       note: 'Counted in by Ada',
     });
 
@@ -89,7 +89,7 @@ describe('applyStockChange', () => {
     expect(tx.stockHistory.create.mock.calls[0][0].data).toMatchObject({
       productId: 'p1',
       variantId: 'v1',
-      pool: 'HUB',
+      pool: 'NUTS_HOUSE',
       description: 'Counted in by Ada',
     });
   });

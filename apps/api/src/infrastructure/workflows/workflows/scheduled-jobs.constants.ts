@@ -117,7 +117,7 @@ export const SCHEDULED_JOBS = [
     overlap: 'SKIP',
     timeoutMinutes: 5,
     description:
-      'Mark vendor drop-offs that are past their due time as late, so the hub and the vendor see them',
+      'Mark vendor drop-offs that are past their due time as late, so NUTS House and the vendor see them',
   },
   {
     name: 'product-affinity-rebuild',

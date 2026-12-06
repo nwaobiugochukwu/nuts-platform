@@ -76,7 +76,7 @@ export class AdminStaffController {
   @Patch(':id/scope')
   @ApiOperation({
     summary:
-      'Limit an admin account to the hub console, or give it full access',
+      'Limit an admin account to NUTS House console, or give it full access',
   })
   @Message('Admin staff scope updated successfully')
   async updateStaffScope(

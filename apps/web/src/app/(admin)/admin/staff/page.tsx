@@ -45,7 +45,7 @@ export default function AdminStaffPage() {
   const [newPassword, setNewPassword] = useState("");
   const [newFirstName, setNewFirstName] = useState("");
   const [newLastName, setNewLastName] = useState("");
-  const [newScope, setNewScope] = useState<"FULL" | "HUB">("FULL");
+  const [newScope, setNewScope] = useState<"FULL" | "NUTS_HOUSE">("FULL");
 
   const qc = useQueryClient();
   const debouncedSearch = useDebouncedValue(search.trim());
@@ -103,11 +103,11 @@ export default function AdminStaffPage() {
 
   // Change what an account may use
   const scopeMutation = useMutation({
-    mutationFn: ({ id, scope }: { id: string; scope: "FULL" | "HUB" }) =>
+    mutationFn: ({ id, scope }: { id: string; scope: "FULL" | "NUTS_HOUSE" }) =>
       adminGovernanceService.updateStaffScope(id, scope),
     onSuccess: (updated) => {
       toast.success(
-        `${updated.email} can now use ${updated.scope === "HUB" ? "the hub console only" : "every admin screen"}. They must sign in again.`,
+        `${updated.email} can now use ${updated.scope === "NUTS_HOUSE" ? "NUTS House console only" : "every admin screen"}. They must sign in again.`,
       );
       qc.invalidateQueries({ queryKey: queryKey.admin.staff });
     },
@@ -160,7 +160,7 @@ export default function AdminStaffPage() {
       header: "Access",
       render: (row) => (
         <Badge variant="outline" className="text-xs">
-          {row.scope === "HUB" ? "Hub console only" : "Full access"}
+          {row.scope === "NUTS_HOUSE" ? "NUTS House console only" : "Full access"}
         </Badge>
       ),
     },
@@ -197,11 +197,11 @@ export default function AdminStaffPage() {
             variant="outline"
             disabled={scopeMutation.isPending}
             onClick={() =>
-              scopeMutation.mutate({ id: row.id, scope: row.scope === "HUB" ? "FULL" : "HUB" })
+              scopeMutation.mutate({ id: row.id, scope: row.scope === "NUTS_HOUSE" ? "FULL" : "NUTS_HOUSE" })
             }
             className="text-xs h-8"
           >
-            {row.scope === "HUB" ? "Give full access" : "Limit to hub"}
+            {row.scope === "NUTS_HOUSE" ? "Give full access" : "Limit to NUTS House"}
           </Button>
           <Button
             size="sm"
@@ -453,11 +453,11 @@ export default function AdminStaffPage() {
               <select
                 id="staff-scope"
                 value={newScope}
-                onChange={(e) => setNewScope(e.target.value as "FULL" | "HUB")}
+                onChange={(e) => setNewScope(e.target.value as "FULL" | "NUTS_HOUSE")}
                 className="h-10 w-full rounded-md border border-border bg-card px-3 text-sm"
               >
                 <option value="FULL">Full access (every admin screen)</option>
-                <option value="HUB">Hub console only (check in, pack, send out)</option>
+                <option value="NUTS_HOUSE">NUTS House console only (check in, pack, send out)</option>
               </select>
             </div>
 

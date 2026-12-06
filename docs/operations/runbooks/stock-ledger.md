@@ -19,8 +19,8 @@ How stock numbers are kept honest, what the alerts mean and what to do about the
 
 `reason` is one of: `OPENING_BALANCE`, `LEGACY`, `PRODUCT_CREATED`, `VENDOR_SET`, `ADMIN_ADJUSTMENT`,
 `ORDER_PLACED`, `ORDER_CANCELLED`, `ORDER_EXPIRED`, `ORDER_REFUNDED`, `STOCK_IN`, `COUNT_CORRECTION`, `DAMAGE`,
-`LOSS`, `FOUND`, `RETURN_RESTOCK`. `pool` is `VENDOR` (stock still with the vendor) or `HUB` (counted at the hub);
-everything is `VENDOR` until hub stock-in exists. `orderId` names the order for order lines.
+`LOSS`, `FOUND`, `RETURN_RESTOCK`. `pool` is `VENDOR` (stock still with the vendor) or `NUTS_HOUSE` (counted at NUTS House);
+everything is `VENDOR` until NUTS House stock-in exists. `orderId` names the order for order lines.
 
 To read one product's history:
 

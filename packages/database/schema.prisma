@@ -105,16 +105,16 @@ enum StockMovementReason {
   RETURN_RESTOCK
 }
 
-/// Where stock physically is: still with the vendor, or counted at the NUTS hub.
+/// Where stock physically is: still with the vendor, or counted at NUTS House.
 enum StockPool {
   VENDOR
-  HUB
+  NUTS_HOUSE
 }
 
-/// What an admin account may do. FULL is every admin screen; HUB is the hub console only (check in, pack, send out).
+/// What an admin account may do. FULL is every admin screen; NUTS_HOUSE is NUTS House console only (check in, pack, send out).
 enum AdminScope {
   FULL
-  HUB
+  NUTS_HOUSE
 }
 
 enum DeliveryStatus {
@@ -127,7 +127,7 @@ enum DeliveryStatus {
   ARRIVING
   DELIVERED
   DELIVERY_FAILED
-  RETURNED_TO_HUB
+  RETURNED_TO_NUTS_HOUSE
   CANCELLED
 }
 
@@ -1088,7 +1088,7 @@ model StockHistory {
   @@map("stock_history")
 }
 
-/// One delivery per order: everything a customer bought, from every vendor, consolidated at the NUTS hub
+/// One delivery per order: everything a customer bought, from every vendor, consolidated at NUTS House
 /// and delivered once. The order keeps its own status; it is derived from the delivery (see the fulfillment module).
 model Delivery {
   id            String         @id @default(uuid())
@@ -1109,7 +1109,7 @@ model Delivery {
   @@map("deliveries")
 }
 
-/// What one vendor must bring to the hub for a delivery: their items, a due time, and what the hub found.
+/// What one vendor must bring to NUTS House for a delivery: their items, a due time, and what NUTS House found.
 model StoreDropOff {
   id           String             @id @default(uuid())
   deliveryId   String             @map("delivery_id")
@@ -1118,7 +1118,7 @@ model StoreDropOff {
   dueAt        DateTime           @map("due_at")
   droppedOffAt DateTime?          @map("dropped_off_at")
   checkedInAt  DateTime?          @map("checked_in_at")
-  /// Why the hub rejected the items, or any note from the check-in.
+  /// Why NUTS House rejected the items, or any note from the check-in.
   checkInNote  String?            @map("check_in_note")
   lateAt       DateTime?          @map("late_at")
   createdAt    DateTime           @default(now()) @map("created_at")

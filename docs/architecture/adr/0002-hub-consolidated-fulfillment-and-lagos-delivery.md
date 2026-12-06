@@ -1,5 +1,8 @@
 # ADR 0002: Hub-consolidated fulfillment with distance-priced, tracked delivery in Lagos
 
+> **Naming note (6 December 2026):** this record says "hub". The place is now called **NUTS House** (see [Delivery and inventory design](../delivery-and-inventory-design.md)); the old wording is kept here as written.
+
+
 - **Status:** Accepted (decisions below); implementation not started. See the [implementation plan](../hub-fulfillment-and-delivery-plan.md).
 - **Date:** 2026-11-24
 - **Owners:** Platform engineering, operations

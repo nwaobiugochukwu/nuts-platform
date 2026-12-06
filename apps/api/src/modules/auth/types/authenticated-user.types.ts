@@ -7,6 +7,6 @@ export type AuthenticatedUser = {
   firstName: string | null;
   lastName: string | null;
   sessionId?: string;
-  /** Admins only: FULL for every admin screen, HUB for the hub console alone. */
+  /** Admins only: FULL for every admin screen, NUTS_HOUSE for NUTS House console alone. */
   adminScope?: AdminScope;
 };

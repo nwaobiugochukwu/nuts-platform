@@ -1,4 +1,4 @@
-﻿import { HubAccess } from '@api/common/decorators/hub-access.decorator';
+﻿import { NutsHouseAccess } from '@api/common/decorators/nuts-house-access.decorator';
 import {
   Body,
   Controller,
@@ -52,8 +52,8 @@ import { UpdateAdminProfileDto } from '../dto/update-admin-profile.dto';
 import { Audit } from '@api/modules/audit/decorators/audit.decorator';
 
 @ApiTags('ADMIN - AUTH')
-// Every admin, hub-only ones included, signs in, refreshes, reads their profile and signs out here.
-@HubAccess()
+// Every admin, NUTS-House-only ones included, signs in, refreshes, reads their profile and signs out here.
+@NutsHouseAccess()
 @Controller('admin/auth')
 export class AdminAuthController {
   constructor(
