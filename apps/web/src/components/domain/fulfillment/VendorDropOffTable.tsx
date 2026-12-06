@@ -2,11 +2,11 @@
 
 import { vendorFulfillmentService } from "@/api";
 import { getApiErrorMessage } from "@/api/core/error";
-import type { HandoverDto, HandoverStatus } from "@/api/dto/fulfillment";
+import type { DropOffDto, StoreDropOffStatus } from "@/api/dto/fulfillment";
 import { DataTable, type Column } from "@/components/data/DataTable";
 import { ManagementToolbar } from "@/components/data/ManagementToolbar";
-import { HandoverStatusBadge } from "@/components/domain/fulfillment/HandoverStatusBadge";
-import { dueLabel } from "@/lib/handover-deadline";
+import { DropOffStatusBadge } from "@/components/domain/fulfillment/DropOffStatusBadge";
+import { dueLabel } from "@/lib/drop-off-deadline";
 import { Button } from "@/components/ui/button";
 import { queryKey } from "@/lib/query-key";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -15,27 +15,27 @@ import { useState } from "react";
 import { toast } from "sonner";
 
 /** The items a vendor owes the hub: what to bring, by when, and a button to say it is there. */
-export function VendorHandoverTable() {
-  const [status, setStatus] = useState<HandoverStatus | "">("");
+export function VendorDropOffTable() {
+  const [status, setStatus] = useState<StoreDropOffStatus | "">("");
   const qc = useQueryClient();
 
   const { data, isLoading, isFetching } = useQuery({
-    queryKey: [...queryKey.vendor.handover, status],
+    queryKey: [...queryKey.vendor.dropOff, status],
     staleTime: 30_000,
     placeholderData: (previous) => previous,
     queryFn: async () => (await vendorFulfillmentService.list(status || undefined)).data,
   });
 
-  const handOver = useMutation({
-    mutationFn: (id: string) => vendorFulfillmentService.handOver(id),
+  const markDroppedOff = useMutation({
+    mutationFn: (id: string) => vendorFulfillmentService.markDroppedOff(id),
     onSuccess: () => {
       toast.success("Recorded. The hub will check the items in.");
-      void qc.invalidateQueries({ queryKey: queryKey.vendor.handover });
+      void qc.invalidateQueries({ queryKey: queryKey.vendor.dropOff });
     },
-    onError: (error: unknown) => toast.error(getApiErrorMessage(error, "Could not record the handover")),
+    onError: (error: unknown) => toast.error(getApiErrorMessage(error, "Could not record the drop-off")),
   });
 
-  const columns: Column<HandoverDto>[] = [
+  const columns: Column<DropOffDto>[] = [
     {
       key: "order",
       header: "Order",
@@ -59,7 +59,7 @@ export function VendorHandoverTable() {
       header: "Status",
       render: (row) => (
         <div className="flex flex-col items-start gap-1">
-          <HandoverStatusBadge status={row.status} />
+          <DropOffStatusBadge status={row.status} />
           {row.status === "REJECTED" && row.note && (
             <span className="text-[11px] text-muted-foreground">{row.note}</span>
           )}
@@ -71,7 +71,7 @@ export function VendorHandoverTable() {
       header: "Deadline",
       render: (row) => (
         <span className="text-xs text-muted-foreground">
-          {row.status === "AWAITING_HANDOVER" || row.status === "LATE"
+          {row.status === "AWAITING_DROP_OFF" || row.status === "LATE"
             ? dueLabel(row.dueAt)
             : new Date(row.dueAt).toLocaleDateString()}
         </span>
@@ -81,12 +81,12 @@ export function VendorHandoverTable() {
       key: "actions",
       header: "",
       render: (row) =>
-        row.status === "AWAITING_HANDOVER" || row.status === "LATE" ? (
+        row.status === "AWAITING_DROP_OFF" || row.status === "LATE" ? (
           <div className="flex justify-end">
             <Button
               size="sm"
-              disabled={handOver.isPending}
-              onClick={() => handOver.mutate(row.id)}
+              disabled={markDroppedOff.isPending}
+              onClick={() => markDroppedOff.mutate(row.id)}
               className="h-8 rounded-xl px-2.5 text-xs"
             >
               <PackageCheck className="mr-1 h-3.5 w-3.5" />
@@ -105,15 +105,15 @@ export function VendorHandoverTable() {
         placeholder=""
         hideSearch
         filterValue={status}
-        onFilterChange={(value) => setStatus(value as HandoverStatus | "")}
+        onFilterChange={(value) => setStatus(value as StoreDropOffStatus | "")}
         filters={[
-          { value: "AWAITING_HANDOVER", label: "Awaiting handover" },
+          { value: "AWAITING_DROP_OFF", label: "Awaiting drop-off" },
           { value: "LATE", label: "Late" },
-          { value: "HANDED_OVER", label: "At the hub, to be checked" },
+          { value: "DROPPED_OFF", label: "At the hub, to be checked" },
           { value: "ACCEPTED", label: "Accepted" },
           { value: "REJECTED", label: "Rejected" },
         ]}
-        onRefresh={() => qc.invalidateQueries({ queryKey: queryKey.vendor.handover })}
+        onRefresh={() => qc.invalidateQueries({ queryKey: queryKey.vendor.dropOff })}
         isLoading={isLoading || isFetching}
       />
       <DataTable

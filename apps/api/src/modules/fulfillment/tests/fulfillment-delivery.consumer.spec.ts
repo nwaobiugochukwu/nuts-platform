@@ -5,9 +5,9 @@ import {
 } from '@api/infrastructure/messaging/rabbitmq/tests/consumer-harness-spec';
 import { RABBITMQ_QUEUES } from '@api/infrastructure/messaging/rabbitmq/rabbitmq.constants';
 import { PermanentConsumerError } from '@api/infrastructure/messaging/rabbitmq/consumer-retry.util';
-import { FulfillmentParcelConsumer } from '../consumers/fulfillment-parcel.consumer';
+import { FulfillmentDeliveryConsumer } from '../consumers/fulfillment-delivery.consumer';
 
-describe('FulfillmentParcelConsumer', () => {
+describe('FulfillmentDeliveryConsumer', () => {
   const event = (payload: object, eventId = 'e-1') =>
     buildEnvelope(
       {
@@ -22,19 +22,19 @@ describe('FulfillmentParcelConsumer', () => {
     const harness = fakeRabbit();
     const idempotency = fakeProcessed(handled);
     const fulfillment = { createForOrder: jest.fn().mockResolvedValue(true) };
-    const consumer = new FulfillmentParcelConsumer(
+    const consumer = new FulfillmentDeliveryConsumer(
       harness.rabbit,
       idempotency.processed,
       fulfillment as never,
     );
     const handle = async (raw: unknown) => {
       await consumer.onModuleInit();
-      return harness.handlerFor(RABBITMQ_QUEUES.FULFILLMENT_PARCEL)(raw);
+      return harness.handlerFor(RABBITMQ_QUEUES.FULFILLMENT_DELIVERY)(raw);
     };
     return { handle, fulfillment };
   };
 
-  it('creates the parcel for a paid order', async () => {
+  it('creates the delivery for a paid order', async () => {
     const { handle, fulfillment } = setup();
     await handle(event({ orderId: 'ord-1' }));
     expect(fulfillment.createForOrder).toHaveBeenCalledWith('ord-1');

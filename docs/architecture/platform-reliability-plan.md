@@ -177,7 +177,7 @@ The **outbox** stays as the reliable bridge: a relay consumer starts workflows f
 |---|---|---|---|---|
 | W1 | **OrderPayment** (per order) | `UnpaidOrdersCron` plus the payment-expiry path | Order created, then wait for the `paymentConfirmed` signal (from the webhook) with the checkout TTL timer. On timeout: ask Paystack for the real status first (covers a lost webhook), then confirm or cancel | Cancel order, restore stock, release voucher claim and referral hold |
 | W2 | **Refund** (per refund) | `reconcilePendingRefunds` (5-minute poll) and the refund pipeline | Request refund from Paystack, wait for webhook signal or poll with backoff, record, debit vendor pending, credit wallet if applicable, notify | Mark failed and alert for manual action; never double-refund (idempotency key) |
-| W3 | **ParcelFulfillment** and child **VendorHandover** (Delivery Phase 1) | New (replaces the vendor-sets-status flow) | Per-vendor SLA timers: reminders at 50% and 90%, mark late, open customer choice (signal), hard deadline at 72 h; hub check-in and pack signals; derive order status | Auto-cancel late item with partial refund (starts W2), restore stock |
+| W3 | **DeliveryFulfillment** and child **StoreDropOff** (Delivery Phase 1) | New (replaces the vendor-sets-status flow) | Per-vendor SLA timers: reminders at 50% and 90%, mark late, open customer choice (signal), hard deadline at 72 h; hub check-in and pack signals; derive order status | Auto-cancel late item with partial refund (starts W2), restore stock |
 | W4 | **VendorSettlement** (per vendor per order) | Current "settle everyone on DELIVERED" | Wait for delivery signal, then the 48 h dispute timer (a dispute signal cancels it), then settle that vendor only | Reverse on a late refund; hold on open dispute |
 | W5 | **Delivery** (Delivery Phase 3) | New | Request rider, assignment timeout and reassignment, out-for-delivery, code verification signal, failed-delivery retry or return to hub | Return to hub, refund rules for re-delivery |
 | W6 | **AnnouncementPublish** | `processScheduledAnnouncements` (every minute) and the PUBLISHING lease | Sleep until the scheduled time, then fan out recipients in chunks (child workflows), resumable and visible progress, cancel on archive | Stop remaining chunks; already-sent stay sent |
@@ -227,14 +227,14 @@ The **outbox** stays as the reliable bridge: a relay consumer starts workflows f
 | **P4. Audit pipeline** | `@Audit` decorator and interceptor, merged `AuditService`, `audit_events` table (additive migration), outbox path for critical events, `audit` consumer with batching and idempotency, shim for old call sites, migration of critical call sites | M | No request waits on an audit write; killing the broker mid-request loses no critical audit event; viewer shows old and new events |
 | **P5. Temporal foundation** | Temporal in compose (dev, staging), `WorkflowModule`, `workflow-worker` role, correlation interceptors, time-skipping test setup, outbox `workflow-start` consumer, RabbitMQ DLQ tooling | M | A sample workflow starts from an outbox event, survives a worker restart and is visible in the UI and metrics |
 | **P6. First workflows** | W1 OrderPayment, W2 Refund, W6 AnnouncementPublish, W7 AbandonedCartRecovery, W8 AccountDeletion (each behind a flag, run alongside the cron for a week, then the cron is removed) | L | Matching outcomes versus the crons; the unpaid-order, refund and announcement crons are gone; per-order process state is queryable |
-| **P7. Fulfillment on Temporal** | W3 ParcelFulfillment and VendorHandover, W4 VendorSettlement, W5 Delivery, W9, W10, W11 as the delivery plan's Phases 1-3 reach them | XL | Delivery Phase 1 exit criteria met with timers, reminders, auto-cancel and settlement driven by workflows |
+| **P7. Fulfillment on Temporal** | W3 DeliveryFulfillment and StoreDropOff, W4 VendorSettlement, W5 Delivery, W9, W10, W11 as the delivery plan's Phases 1-3 reach them | XL | Delivery Phase 1 exit criteria met with timers, reminders, auto-cancel and settlement driven by workflows |
 
 ### Recommended order with the other work
 
 1. Finish and merge the open Phase 0 PR (payout guard, scroll, personalisation).
 2. **P1** (transaction runner, small and used by everything after it), then **P2, P3, P4** (process isolation, observability, audit). They are independent of Temporal and make everything after them safer.
 3. **P5, P6** (Temporal foundation and first workflows).
-4. Delivery Phase 1 built directly on Temporal (**P7**), because parcel deadlines, reminders, auto-cancel and the dispute-window settlement are exactly what workflows are for. Doing Phase 1 first and migrating later would mean writing the SLA jobs twice.
+4. Delivery Phase 1 built directly on Temporal (**P7**), because delivery and drop-off deadlines, reminders, auto-cancel and the dispute-window settlement are exactly what workflows are for. Doing Phase 1 first and migrating later would mean writing the SLA jobs twice.
 5. Delivery Phases 2-4 continue as planned.
 
 ## 10. How we build and verify it

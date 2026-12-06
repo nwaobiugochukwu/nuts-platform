@@ -1,153 +1,193 @@
-import { HandoverStatus, OrderStatus, ParcelStatus } from '@prisma/client';
+import {
+  StoreDropOffStatus,
+  OrderStatus,
+  DeliveryStatus,
+} from '@prisma/client';
 import {
   canHubCheckIn,
-  canVendorHandOver,
-  handoverDueAt,
-  HUB_PARCEL_STEPS,
+  isDeliveryDelayed,
+  canVendorDropOff,
+  dropOffDueAt,
+  HUB_DELIVERY_STEPS,
   isLate,
-  orderStatusForParcel,
-  parcelStatusFromHandovers,
+  orderStatusForDelivery,
+  deliveryStatusFromDropOffs,
 } from '../utils/fulfillment-status.util';
 
-const h = (status: HandoverStatus) => ({ status });
+const h = (status: StoreDropOffStatus) => ({ status });
 
-describe('parcelStatusFromHandovers', () => {
-  it('waits while any handover that counts is not accepted', () => {
+describe('deliveryStatusFromDropOffs', () => {
+  it('waits while any drop-off that counts is not accepted', () => {
     expect(
-      parcelStatusFromHandovers(ParcelStatus.AWAITING_ITEMS, [
-        h(HandoverStatus.ACCEPTED),
-        h(HandoverStatus.AWAITING_HANDOVER),
+      deliveryStatusFromDropOffs(DeliveryStatus.AWAITING_ITEMS, [
+        h(StoreDropOffStatus.ACCEPTED),
+        h(StoreDropOffStatus.AWAITING_DROP_OFF),
       ]),
-    ).toBe(ParcelStatus.AWAITING_ITEMS);
+    ).toBe(DeliveryStatus.AWAITING_ITEMS);
     expect(
-      parcelStatusFromHandovers(ParcelStatus.AWAITING_ITEMS, [
-        h(HandoverStatus.ACCEPTED),
-        h(HandoverStatus.HANDED_OVER),
+      deliveryStatusFromDropOffs(DeliveryStatus.AWAITING_ITEMS, [
+        h(StoreDropOffStatus.ACCEPTED),
+        h(StoreDropOffStatus.DROPPED_OFF),
       ]),
-    ).toBe(ParcelStatus.AWAITING_ITEMS);
+    ).toBe(DeliveryStatus.AWAITING_ITEMS);
   });
 
-  it('is ready to pack once every counting handover is accepted, ignoring cancelled ones', () => {
+  it('is ready to pack once every counting drop-off is accepted, ignoring cancelled ones', () => {
     expect(
-      parcelStatusFromHandovers(ParcelStatus.AWAITING_ITEMS, [
-        h(HandoverStatus.ACCEPTED),
-        h(HandoverStatus.ACCEPTED),
+      deliveryStatusFromDropOffs(DeliveryStatus.AWAITING_ITEMS, [
+        h(StoreDropOffStatus.ACCEPTED),
+        h(StoreDropOffStatus.ACCEPTED),
       ]),
-    ).toBe(ParcelStatus.READY_TO_PACK);
+    ).toBe(DeliveryStatus.READY_TO_PACK);
     expect(
-      parcelStatusFromHandovers(ParcelStatus.AWAITING_ITEMS, [
-        h(HandoverStatus.ACCEPTED),
-        h(HandoverStatus.CANCELLED),
+      deliveryStatusFromDropOffs(DeliveryStatus.AWAITING_ITEMS, [
+        h(StoreDropOffStatus.ACCEPTED),
+        h(StoreDropOffStatus.CANCELLED),
       ]),
-    ).toBe(ParcelStatus.READY_TO_PACK);
+    ).toBe(DeliveryStatus.READY_TO_PACK);
   });
 
-  it('does not treat a rejected or late handover as done', () => {
-    for (const status of [HandoverStatus.REJECTED, HandoverStatus.LATE]) {
+  it('does not treat a rejected or late drop-off as done', () => {
+    for (const status of [
+      StoreDropOffStatus.REJECTED,
+      StoreDropOffStatus.LATE,
+    ]) {
       expect(
-        parcelStatusFromHandovers(ParcelStatus.AWAITING_ITEMS, [
-          h(HandoverStatus.ACCEPTED),
+        deliveryStatusFromDropOffs(DeliveryStatus.AWAITING_ITEMS, [
+          h(StoreDropOffStatus.ACCEPTED),
           h(status),
         ]),
-      ).toBe(ParcelStatus.AWAITING_ITEMS);
+      ).toBe(DeliveryStatus.AWAITING_ITEMS);
     }
   });
 
   it('is cancelled when nothing counts any more', () => {
     expect(
-      parcelStatusFromHandovers(ParcelStatus.AWAITING_ITEMS, [
-        h(HandoverStatus.CANCELLED),
+      deliveryStatusFromDropOffs(DeliveryStatus.AWAITING_ITEMS, [
+        h(StoreDropOffStatus.CANCELLED),
       ]),
-    ).toBe(ParcelStatus.CANCELLED);
+    ).toBe(DeliveryStatus.CANCELLED);
   });
 
-  it('steps back from ready to pack if a handover stops being accepted, but never moves a parcel the hub has taken on', () => {
+  it('steps back from ready to pack if a drop-off stops being accepted, but never moves a delivery the hub has taken on', () => {
     expect(
-      parcelStatusFromHandovers(ParcelStatus.READY_TO_PACK, [
-        h(HandoverStatus.ACCEPTED),
-        h(HandoverStatus.REJECTED),
+      deliveryStatusFromDropOffs(DeliveryStatus.READY_TO_PACK, [
+        h(StoreDropOffStatus.ACCEPTED),
+        h(StoreDropOffStatus.REJECTED),
       ]),
-    ).toBe(ParcelStatus.AWAITING_ITEMS);
+    ).toBe(DeliveryStatus.AWAITING_ITEMS);
     for (const status of [
-      ParcelStatus.PACKED,
-      ParcelStatus.OUT_FOR_DELIVERY,
-      ParcelStatus.DELIVERED,
+      DeliveryStatus.PACKED,
+      DeliveryStatus.OUT_FOR_DELIVERY,
+      DeliveryStatus.DELIVERED,
     ]) {
       expect(
-        parcelStatusFromHandovers(status, [h(HandoverStatus.REJECTED)]),
+        deliveryStatusFromDropOffs(status, [h(StoreDropOffStatus.REJECTED)]),
       ).toBe(status);
     }
   });
 });
 
-describe('orderStatusForParcel', () => {
-  it('leaves the order alone until the parcel leaves the hub', () => {
+describe('orderStatusForDelivery', () => {
+  it('leaves the order alone until the delivery leaves the hub', () => {
     for (const status of [
-      ParcelStatus.AWAITING_ITEMS,
-      ParcelStatus.READY_TO_PACK,
-      ParcelStatus.PACKED,
-      ParcelStatus.DISPATCH_REQUESTED,
-      ParcelStatus.RIDER_ASSIGNED,
+      DeliveryStatus.AWAITING_ITEMS,
+      DeliveryStatus.READY_TO_PACK,
+      DeliveryStatus.PACKED,
+      DeliveryStatus.DISPATCH_REQUESTED,
+      DeliveryStatus.RIDER_ASSIGNED,
     ]) {
-      expect(orderStatusForParcel(status)).toBeUndefined();
+      expect(orderStatusForDelivery(status)).toBeUndefined();
     }
   });
 
-  it('ships the order when the parcel is on its way and delivers it when it arrives', () => {
-    expect(orderStatusForParcel(ParcelStatus.OUT_FOR_DELIVERY)).toBe(
+  it('ships the order when the delivery is on its way and delivers it when it arrives', () => {
+    expect(orderStatusForDelivery(DeliveryStatus.OUT_FOR_DELIVERY)).toBe(
       OrderStatus.SHIPPED,
     );
-    expect(orderStatusForParcel(ParcelStatus.ARRIVING)).toBe(
+    expect(orderStatusForDelivery(DeliveryStatus.ARRIVING)).toBe(
       OrderStatus.SHIPPED,
     );
-    expect(orderStatusForParcel(ParcelStatus.DELIVERED)).toBe(
+    expect(orderStatusForDelivery(DeliveryStatus.DELIVERED)).toBe(
       OrderStatus.DELIVERED,
     );
   });
 });
 
-describe('handover rules', () => {
+describe('drop-off rules', () => {
   it('lets a vendor hand over only what is outstanding, and the hub check in only what was handed over', () => {
-    expect(canVendorHandOver(HandoverStatus.AWAITING_HANDOVER)).toBe(true);
-    expect(canVendorHandOver(HandoverStatus.LATE)).toBe(true);
-    expect(canVendorHandOver(HandoverStatus.HANDED_OVER)).toBe(false);
-    expect(canVendorHandOver(HandoverStatus.ACCEPTED)).toBe(false);
-    expect(canHubCheckIn(HandoverStatus.HANDED_OVER)).toBe(true);
-    expect(canHubCheckIn(HandoverStatus.AWAITING_HANDOVER)).toBe(false);
-    expect(canHubCheckIn(HandoverStatus.ACCEPTED)).toBe(false);
+    expect(canVendorDropOff(StoreDropOffStatus.AWAITING_DROP_OFF)).toBe(true);
+    expect(canVendorDropOff(StoreDropOffStatus.LATE)).toBe(true);
+    expect(canVendorDropOff(StoreDropOffStatus.DROPPED_OFF)).toBe(false);
+    expect(canVendorDropOff(StoreDropOffStatus.ACCEPTED)).toBe(false);
+    expect(canHubCheckIn(StoreDropOffStatus.DROPPED_OFF)).toBe(true);
+    expect(canHubCheckIn(StoreDropOffStatus.AWAITING_DROP_OFF)).toBe(false);
+    expect(canHubCheckIn(StoreDropOffStatus.ACCEPTED)).toBe(false);
   });
 
-  it('marks a handover late only once it is past due and still awaiting', () => {
+  it('marks a drop-off late only once it is past due and still awaiting', () => {
     const due = new Date('2026-12-05T10:00:00Z');
     expect(
       isLate(
-        { status: HandoverStatus.AWAITING_HANDOVER, dueAt: due },
+        { status: StoreDropOffStatus.AWAITING_DROP_OFF, dueAt: due },
         new Date('2026-12-05T10:00:01Z'),
       ),
     ).toBe(true);
     expect(
       isLate(
-        { status: HandoverStatus.AWAITING_HANDOVER, dueAt: due },
+        { status: StoreDropOffStatus.AWAITING_DROP_OFF, dueAt: due },
         new Date('2026-12-05T09:59:59Z'),
       ),
     ).toBe(false);
     expect(
       isLate(
-        { status: HandoverStatus.HANDED_OVER, dueAt: due },
+        { status: StoreDropOffStatus.DROPPED_OFF, dueAt: due },
         new Date('2026-12-06T10:00:00Z'),
       ),
     ).toBe(false);
   });
 
   it('gives a vendor 24 hours after payment', () => {
-    expect(handoverDueAt(new Date('2026-12-05T10:00:00Z')).toISOString()).toBe(
+    expect(dropOffDueAt(new Date('2026-12-05T10:00:00Z')).toISOString()).toBe(
       '2026-12-06T10:00:00.000Z',
     );
   });
 
   it('defines the hub steps in order', () => {
-    expect(HUB_PARCEL_STEPS.pack.from).toEqual([ParcelStatus.READY_TO_PACK]);
-    expect(HUB_PARCEL_STEPS.dispatch.from).toEqual([ParcelStatus.PACKED]);
-    expect(HUB_PARCEL_STEPS.deliver.to).toBe(ParcelStatus.DELIVERED);
+    expect(HUB_DELIVERY_STEPS.pack.from).toEqual([
+      DeliveryStatus.READY_TO_PACK,
+    ]);
+    expect(HUB_DELIVERY_STEPS.dispatch.from).toEqual([DeliveryStatus.PACKED]);
+    expect(HUB_DELIVERY_STEPS.deliver.to).toBe(DeliveryStatus.DELIVERED);
+  });
+});
+
+describe('isDeliveryDelayed', () => {
+  it('is true while a store is late or the hub rejected items', () => {
+    for (const status of [
+      StoreDropOffStatus.LATE,
+      StoreDropOffStatus.REJECTED,
+    ]) {
+      expect(
+        isDeliveryDelayed(DeliveryStatus.AWAITING_ITEMS, [
+          { status: StoreDropOffStatus.ACCEPTED },
+          { status },
+        ]),
+      ).toBe(true);
+    }
+  });
+
+  it('is false when everything is on time, or once the hub has taken over', () => {
+    expect(
+      isDeliveryDelayed(DeliveryStatus.AWAITING_ITEMS, [
+        { status: StoreDropOffStatus.AWAITING_DROP_OFF },
+        { status: StoreDropOffStatus.DROPPED_OFF },
+      ]),
+    ).toBe(false);
+    expect(
+      isDeliveryDelayed(DeliveryStatus.PACKED, [
+        { status: StoreDropOffStatus.LATE },
+      ]),
+    ).toBe(false);
   });
 });

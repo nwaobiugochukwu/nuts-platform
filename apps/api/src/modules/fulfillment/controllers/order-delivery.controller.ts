@@ -10,11 +10,11 @@ import { FulfillmentService } from '../services/fulfillment.service';
 @Controller('orders')
 @Roles(ROLE.USER)
 @ApiBearerAuth('JWT-auth')
-export class OrderParcelController {
+export class OrderDeliveryController {
   constructor(private readonly fulfillment: FulfillmentService) {}
 
-  @Get(':orderId/parcel')
-  @Message('Parcel retrieved successfully')
+  @Get(':orderId/delivery')
+  @Message('Delivery retrieved successfully')
   @ApiOperation({
     summary:
       'Where the order is on its way to you, and what each store has done',

@@ -57,9 +57,9 @@ export const SCHEDULED_JOB_HANDLERS = {
     provider: VoucherClaimCleanupJob,
     method: 'purge',
   },
-  'fulfillment-late-handovers': {
+  'fulfillment-late-drop-offs': {
     provider: FulfillmentService,
-    method: 'markLateHandovers',
+    method: 'markLateDropOffs',
   },
   'product-affinity-rebuild': {
     provider: ProductAffinityService,

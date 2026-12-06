@@ -1,5 +1,5 @@
 import { Module } from '@nestjs/common';
-import { FulfillmentParcelConsumer } from './consumers/fulfillment-parcel.consumer';
+import { FulfillmentDeliveryConsumer } from './consumers/fulfillment-delivery.consumer';
 import { FulfillmentModule } from './fulfillment.module';
 
 /**
@@ -8,6 +8,6 @@ import { FulfillmentModule } from './fulfillment.module';
  */
 @Module({
   imports: [FulfillmentModule],
-  providers: [FulfillmentParcelConsumer],
+  providers: [FulfillmentDeliveryConsumer],
 })
 export class FulfillmentConsumersModule {}

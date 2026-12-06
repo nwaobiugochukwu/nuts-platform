@@ -2,17 +2,17 @@
 
 import { adminFulfillmentService } from "@/api";
 import { getApiErrorMessage } from "@/api/core/error";
-import type { HandoverDto, HubParcelDto, HubParcelStage } from "@/api/dto/fulfillment";
+import type { DropOffDto, HubDeliveryDto, HubDeliveryStage } from "@/api/dto/fulfillment";
 import { DataTable, type Column } from "@/components/data/DataTable";
-import { HandoverStatusBadge } from "@/components/domain/fulfillment/HandoverStatusBadge";
-import { dueLabel } from "@/lib/handover-deadline";
+import { DropOffStatusBadge } from "@/components/domain/fulfillment/DropOffStatusBadge";
+import { dueLabel } from "@/lib/drop-off-deadline";
 import { Button } from "@/components/ui/button";
 import { queryKey } from "@/lib/query-key";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { toast } from "sonner";
 
-type Tab = "inbound" | HubParcelStage;
+type Tab = "inbound" | HubDeliveryStage;
 
 const TABS: { id: Tab; label: string }[] = [
   { id: "inbound", label: "Inbound" },
@@ -21,7 +21,7 @@ const TABS: { id: Tab; label: string }[] = [
   { id: "OUT_FOR_DELIVERY", label: "Out for delivery" },
 ];
 
-/** The hub console: check in what vendors bring, pack parcels, send them out and mark them delivered. */
+/** The hub console: check in what vendors bring, pack deliveries, send them out and mark them delivered. */
 export function HubConsole() {
   const [tab, setTab] = useState<Tab>("inbound");
   const [rejecting, setRejecting] = useState<string | null>(null);
@@ -35,11 +35,11 @@ export function HubConsole() {
     staleTime: 15_000,
     queryFn: async () => (await adminFulfillmentService.inbound()).data,
   });
-  const parcels = useQuery({
-    queryKey: [...queryKey.admin.hub, "parcels", tab],
+  const deliveries = useQuery({
+    queryKey: [...queryKey.admin.hub, "deliveries", tab],
     enabled: tab !== "inbound",
     staleTime: 15_000,
-    queryFn: async () => (await adminFulfillmentService.parcels(tab as HubParcelStage)).data,
+    queryFn: async () => (await adminFulfillmentService.deliveries(tab as HubDeliveryStage)).data,
   });
 
   const onError = (fallback: string) => (error: unknown) =>
@@ -59,10 +59,10 @@ export function HubConsole() {
     mutationFn: (v: { id: string; action: "pack" | "dispatch" | "deliver" }) =>
       adminFulfillmentService[v.action](v.id),
     onSuccess: () => void refresh(),
-    onError: onError("Could not update the parcel"),
+    onError: onError("Could not update the delivery"),
   });
 
-  const inboundColumns: Column<HandoverDto>[] = [
+  const inboundColumns: Column<DropOffDto>[] = [
     { key: "order", header: "Order", render: (r) => <span className="font-mono text-xs font-semibold">#{r.orderNumber}</span> },
     { key: "vendor", header: "Store", render: (r) => <span className="text-xs">{r.vendor.storeName}</span> },
     {
@@ -83,7 +83,7 @@ export function HubConsole() {
       header: "Status",
       render: (r) => (
         <div className="flex flex-col items-start gap-1">
-          <HandoverStatusBadge status={r.status} />
+          <DropOffStatusBadge status={r.status} />
           <span className="text-[11px] text-muted-foreground">{dueLabel(r.dueAt)}</span>
         </div>
       ),
@@ -92,7 +92,7 @@ export function HubConsole() {
       key: "actions",
       header: "",
       render: (r) =>
-        r.status === "HANDED_OVER" ? (
+        r.status === "DROPPED_OFF" ? (
           rejecting === r.id ? (
             <div className="flex items-center justify-end gap-1.5">
               <input
@@ -134,13 +134,13 @@ export function HubConsole() {
     },
   ];
 
-  const ACTION: Record<HubParcelStage, { action: "pack" | "dispatch" | "deliver"; label: string }> = {
+  const ACTION: Record<HubDeliveryStage, { action: "pack" | "dispatch" | "deliver"; label: string }> = {
     READY_TO_PACK: { action: "pack", label: "Mark packed" },
     PACKED: { action: "dispatch", label: "Send out" },
     OUT_FOR_DELIVERY: { action: "deliver", label: "Mark delivered" },
   };
 
-  const parcelColumns: Column<HubParcelDto>[] = [
+  const deliveryColumns: Column<HubDeliveryDto>[] = [
     { key: "order", header: "Order", render: (r) => <span className="font-mono text-xs font-semibold">#{r.orderNumber}</span> },
     { key: "vendors", header: "From", render: (r) => <span className="text-xs">{r.vendors.join(", ")}</span> },
     { key: "address", header: "Deliver to", render: (r) => <span className="line-clamp-2 text-xs text-muted-foreground">{r.shippingAddress ?? "No address on file"}</span> },
@@ -190,11 +190,11 @@ export function HubConsole() {
         />
       ) : (
         <DataTable
-          columns={parcelColumns}
-          data={parcels.data ?? []}
-          isLoading={parcels.isLoading}
-          isFetching={parcels.isFetching}
-          emptyMessage="No parcels at this stage."
+          columns={deliveryColumns}
+          data={deliveries.data ?? []}
+          isLoading={deliveries.isLoading}
+          isFetching={deliveries.isFetching}
+          emptyMessage="No deliveries at this stage."
         />
       )}
     </div>

@@ -144,6 +144,7 @@ The Redis/RabbitMQ path applies to product views; other event types can write di
 - [Money and stock idempotency](money-and-stock-idempotency.md) (what happens when a payment, order, refund or stock write repeats)
 - [Isolation and scale audit](isolation-and-scale-audit.md) (fault isolation, independent scaling, capacity formulas)
 - [Master roadmap](master-roadmap.md) (the final plan, batches and future directions considered)
+- [Delivery and inventory design](delivery-and-inventory-design.md) (approved 6 December 2026: one delivery from the hub, two stock pools, a stock ledger, fees and arrival time, refunds and returns)
 - [API latency budgets](api-latency-budgets.md) (what each kind of read may cost and the 5 December 2026 findings)
 - [How offers are fetched and drawn](offers-rendering.md) (deals and campaigns: the one route, where each screen loads them, who sees what)
 - [Platform reliability plan](platform-reliability-plan.md) (proposed)

@@ -27,7 +27,7 @@ This index separates product behavior, code navigation, shared engineering conce
 - [Isolation and scale audit](architecture/isolation-and-scale-audit.md) — can each role fail and scale on its own: findings I1 to I16, connection budget formulas, fault-injection design.
 - [Master roadmap](architecture/master-roadmap.md) — the final plan: decisions, the ordered batches (what is done and what is next, who does what), quick rollback switches, and the future directions considered.
 - [Platform reliability plan](architecture/platform-reliability-plan.md) — proposed plan for PM2-supervised independent processes, observability, an asynchronous audit pipeline and Temporal workflows (not built yet).
-- [Hub fulfillment and delivery plan](architecture/hub-fulfillment-and-delivery-plan.md) — proposed plan for consolidated parcels, Lagos distance pricing, live tracking and per-vendor payouts (not built yet).
+- [Hub fulfillment and delivery plan](architecture/hub-fulfillment-and-delivery-plan.md) — background plan for consolidated deliveries, Lagos distance pricing, live tracking and per-vendor payouts (not built yet).
 - [Architecture decision records](architecture/adr/README.md) — decision log and template.
 - [NUTS Engineering & Distributed Systems Field Manual](engineering/field-manual/README.md) — engineering concepts, concise definitions, NUTS implementation, failure behavior, and trade-offs.
 - [Field Manual glossary](engineering/field-manual/glossary.md) — quick definitions with current/proposed NUTS status.

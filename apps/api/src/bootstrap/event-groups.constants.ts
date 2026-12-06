@@ -34,7 +34,7 @@ export type ConsumerDomain = (typeof CONSUMER_DOMAINS)[number];
 export const EVENT_GROUPS = {
   /** payment-webhook, order-confirmation-email, refund-events, wallet-ledger, refund-reconcile and payment-verification triggers. */
   payments: ['payments', 'wallets'],
-  /** order lifecycle: stock-release, voucher-release, order-payment-expiry trigger, referral-reward, fulfillment-parcel. */
+  /** order lifecycle: stock-release, voucher-release, order-payment-expiry trigger, referral-reward, fulfillment-delivery. */
   orders: ['orders', 'referrals', 'fulfillment'],
   /** emails, in-app and push notifications, announcement fan-out, security alerts. */
   notifications: ['notifications'],

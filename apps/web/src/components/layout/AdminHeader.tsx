@@ -22,7 +22,7 @@ const ROUTE_NAMES: Record<string, { title: string; subtitle: string }> = {
   "/admin/product": { title: "Product Inventory", subtitle: "Manage multi-vendor catalog, pricing, and stock" },
   "/admin/category": { title: "Category Taxonomies", subtitle: "Multi-level hierarchy tree and breadcrumb paths" },
   "/admin/order": { title: "Customer Orders", subtitle: "Process transactions, fulfillment, and status transitions" },
-  "/admin/hub": { title: "Hub", subtitle: "Check in vendor items, pack parcels and send them out" },
+  "/admin/hub": { title: "Hub", subtitle: "Check in vendor items, pack deliveries and send them out" },
   "/admin/user": { title: "Customer & Staff Directory", subtitle: "Manage accounts, permissions, and security bans" },
   "/admin/vendor": { title: "Vendor Stores", subtitle: "Store approvals, verification badges, and accounts" },
   "/admin/discount": { title: "Promotions & Vouchers", subtitle: "Platform and merchant coupon campaign codes" },

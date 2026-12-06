@@ -1,4 +1,4 @@
-/** How a handover deadline reads next to its status: "due in 5 h", "2 h late", "3 days late". */
+/** How a drop-off deadline reads next to its status: "due in 5 h", "2 h late", "3 days late". */
 export function dueLabel(dueAt: string, now = Date.now()): string {
   const ms = new Date(dueAt).getTime() - now;
   const hours = Math.round(Math.abs(ms) / 3_600_000);

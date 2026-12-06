@@ -86,7 +86,7 @@ enum DiscountClaimStatus {
   RELEASED
 }
 
-enum ParcelStatus {
+enum DeliveryStatus {
   AWAITING_ITEMS
   READY_TO_PACK
   PACKED
@@ -100,9 +100,9 @@ enum ParcelStatus {
   CANCELLED
 }
 
-enum HandoverStatus {
-  AWAITING_HANDOVER
-  HANDED_OVER
+enum StoreDropOffStatus {
+  AWAITING_DROP_OFF
+  DROPPED_OFF
   ACCEPTED
   REJECTED
   LATE
@@ -285,7 +285,7 @@ model Vendor {
   vendorWallet         VendorWallet?
   discountCodes        DiscountCode[]        @relation("VendorDiscountCodes")
   orderItems           OrderItem[]           @relation("VendorOrderItems")
-  parcelHandovers      ParcelHandover[]
+  storeDropOffs        StoreDropOff[]
   orderStatusChanges   OrderStatusHistory[]
   products             Product[]
   follows              VendorFollow[]
@@ -366,8 +366,8 @@ model Product {
   reviews              Review[]
   stockHistory         StockHistory[]
   wishlistItems        WishlistItem[]
-  affinityFrom         ProductAffinity[] @relation("AffinitySource")
-  affinityTo           ProductAffinity[] @relation("AffinityTarget")
+  affinityFrom         ProductAffinity[]     @relation("AffinitySource")
+  affinityTo           ProductAffinity[]     @relation("AffinityTarget")
 
   @@unique([categoryId, slug])
   @@index([slug, isActive, isDeleted])
@@ -502,7 +502,7 @@ model Order {
   shippingAddressRecord ShippingAddress?     @relation(fields: [shippingAddressId], references: [id])
   user                  User?                @relation(fields: [userId], references: [id], onDelete: SetNull)
   payment               Payment?
-  parcel                Parcel?
+  delivery              Delivery?
 
   // Used by GET /orders where we filter by user and sort by newest first.
   @@index([userId, createdAt])
@@ -1046,49 +1046,49 @@ model StockHistory {
   @@map("stock_history")
 }
 
-/// One parcel per order: everything a customer bought, from every vendor, consolidated at the NUTS hub
-/// and delivered once. The order keeps its own status; it is derived from the parcel (see the fulfillment module).
-model Parcel {
-  id            String       @id @default(uuid())
-  orderId       String       @unique @map("order_id")
-  status        ParcelStatus @default(AWAITING_ITEMS)
-  /// Random, unguessable: the public tracking link uses this, never the order id.
-  trackingToken String       @unique @map("tracking_token")
-  packedAt      DateTime?    @map("packed_at")
-  dispatchedAt  DateTime?    @map("dispatched_at")
-  deliveredAt   DateTime?    @map("delivered_at")
-  createdAt     DateTime     @default(now()) @map("created_at")
-  updatedAt     DateTime     @updatedAt @map("updated_at")
-
-  order     Order            @relation(fields: [orderId], references: [id], onDelete: Cascade)
-  handovers ParcelHandover[]
-
-  @@index([status, createdAt])
-  @@map("parcels")
-}
-
-/// What one vendor must bring to the hub for a parcel: their items, a due time, and what the hub found.
-model ParcelHandover {
+/// One delivery per order: everything a customer bought, from every vendor, consolidated at the NUTS hub
+/// and delivered once. The order keeps its own status; it is derived from the delivery (see the fulfillment module).
+model Delivery {
   id            String         @id @default(uuid())
-  parcelId      String         @map("parcel_id")
-  vendorId      String         @map("vendor_id")
-  status        HandoverStatus @default(AWAITING_HANDOVER)
-  dueAt         DateTime       @map("due_at")
-  handedOverAt  DateTime?      @map("handed_over_at")
-  checkedInAt   DateTime?      @map("checked_in_at")
-  /// Why the hub rejected the items, or any note from the check-in.
-  checkInNote   String?        @map("check_in_note")
-  lateAt        DateTime?      @map("late_at")
+  orderId       String         @unique @map("order_id")
+  status        DeliveryStatus @default(AWAITING_ITEMS)
+  /// Random, unguessable: the public tracking link uses this, never the order id.
+  trackingToken String         @unique @map("tracking_token")
+  packedAt      DateTime?      @map("packed_at")
+  dispatchedAt  DateTime?      @map("dispatched_at")
+  deliveredAt   DateTime?      @map("delivered_at")
   createdAt     DateTime       @default(now()) @map("created_at")
   updatedAt     DateTime       @updatedAt @map("updated_at")
 
-  parcel Parcel @relation(fields: [parcelId], references: [id], onDelete: Cascade)
-  vendor Vendor @relation(fields: [vendorId], references: [id], onDelete: Restrict)
+  order    Order          @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  dropOffs StoreDropOff[]
 
-  @@unique([parcelId, vendorId])
+  @@index([status, createdAt])
+  @@map("deliveries")
+}
+
+/// What one vendor must bring to the hub for a delivery: their items, a due time, and what the hub found.
+model StoreDropOff {
+  id           String             @id @default(uuid())
+  deliveryId   String             @map("delivery_id")
+  vendorId     String             @map("vendor_id")
+  status       StoreDropOffStatus @default(AWAITING_DROP_OFF)
+  dueAt        DateTime           @map("due_at")
+  droppedOffAt DateTime?          @map("dropped_off_at")
+  checkedInAt  DateTime?          @map("checked_in_at")
+  /// Why the hub rejected the items, or any note from the check-in.
+  checkInNote  String?            @map("check_in_note")
+  lateAt       DateTime?          @map("late_at")
+  createdAt    DateTime           @default(now()) @map("created_at")
+  updatedAt    DateTime           @updatedAt @map("updated_at")
+
+  delivery Delivery @relation(fields: [deliveryId], references: [id], onDelete: Cascade)
+  vendor   Vendor   @relation(fields: [vendorId], references: [id], onDelete: Restrict)
+
+  @@unique([deliveryId, vendorId])
   @@index([vendorId, status, dueAt])
   @@index([status, dueAt])
-  @@map("parcel_handovers")
+  @@map("store_drop_offs")
 }
 
 model ProductView {

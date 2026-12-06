@@ -12,12 +12,12 @@ interface OrderPaidFields {
 }
 
 /**
- * When an order is paid it gets its parcel and one handover for each vendor on it. It reacts to the
+ * When an order is paid it gets its delivery and one drop-off for each vendor on it. It reacts to the
  * `order.paid` fact instead of being called by payment confirmation, so payment code never waits on
- * fulfillment and a crash cannot skip it; redelivery is harmless because an order has one parcel.
+ * fulfillment and a crash cannot skip it; redelivery is harmless because an order has one delivery.
  */
 @Injectable()
-export class FulfillmentParcelConsumer implements OnModuleInit {
+export class FulfillmentDeliveryConsumer implements OnModuleInit {
   constructor(
     private readonly rabbitmq: RabbitMQService,
     private readonly processed: ProcessedEventService,
@@ -26,7 +26,7 @@ export class FulfillmentParcelConsumer implements OnModuleInit {
 
   async onModuleInit(): Promise<void> {
     await this.rabbitmq.consume<unknown>(
-      RABBITMQ_QUEUES.FULFILLMENT_PARCEL,
+      RABBITMQ_QUEUES.FULFILLMENT_DELIVERY,
       async (raw) => {
         const event = parseEnvelope<OrderPaidFields>(raw, {
           type: [DomainEvents.ORDER_PAID],
@@ -35,8 +35,10 @@ export class FulfillmentParcelConsumer implements OnModuleInit {
         const { orderId } = event.payload;
         if (!orderId)
           throw new PermanentConsumerError('order.paid has no orderId');
-        await this.processed.runOnce('fulfillment-parcel', event.eventId, () =>
-          this.fulfillment.createForOrder(orderId).then(() => undefined),
+        await this.processed.runOnce(
+          'fulfillment-delivery',
+          event.eventId,
+          () => this.fulfillment.createForOrder(orderId).then(() => undefined),
         );
       },
     );

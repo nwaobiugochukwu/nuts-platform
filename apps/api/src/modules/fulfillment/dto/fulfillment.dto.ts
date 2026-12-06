@@ -1,15 +1,15 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { HandoverStatus } from '@prisma/client';
+import { StoreDropOffStatus } from '@prisma/client';
 import { IsEnum, IsIn, IsOptional, IsString, MaxLength } from 'class-validator';
 
-export class HandoverQueryDto {
-  @ApiPropertyOptional({ enum: HandoverStatus })
+export class DropOffQueryDto {
+  @ApiPropertyOptional({ enum: StoreDropOffStatus })
   @IsOptional()
-  @IsEnum(HandoverStatus)
-  status?: HandoverStatus;
+  @IsEnum(StoreDropOffStatus)
+  status?: StoreDropOffStatus;
 }
 
-export class CheckInHandoverDto {
+export class CheckInDropOffDto {
   @ApiProperty({ enum: ['ACCEPTED', 'REJECTED'] })
   @IsIn(['ACCEPTED', 'REJECTED'])
   result!: 'ACCEPTED' | 'REJECTED';
@@ -25,7 +25,7 @@ export class CheckInHandoverDto {
   note?: string;
 }
 
-export class ParcelsQueryDto {
+export class DeliverysQueryDto {
   @ApiProperty({ enum: ['READY_TO_PACK', 'PACKED', 'OUT_FOR_DELIVERY'] })
   @IsIn(['READY_TO_PACK', 'PACKED', 'OUT_FOR_DELIVERY'])
   status!: 'READY_TO_PACK' | 'PACKED' | 'OUT_FOR_DELIVERY';

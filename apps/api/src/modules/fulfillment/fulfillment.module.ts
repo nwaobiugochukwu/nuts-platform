@@ -2,7 +2,7 @@ import { Module } from '@nestjs/common';
 import { PrismaModule } from '@api/infrastructure/database/prisma.module';
 import { OrdersModule } from '@api/modules/orders/orders.module';
 import { AdminFulfillmentController } from './controllers/admin-fulfillment.controller';
-import { OrderParcelController } from './controllers/order-parcel.controller';
+import { OrderDeliveryController } from './controllers/order-delivery.controller';
 import { VendorFulfillmentController } from './controllers/vendor-fulfillment.controller';
 import { FulfillmentService } from './services/fulfillment.service';
 
@@ -11,7 +11,7 @@ import { FulfillmentService } from './services/fulfillment.service';
   controllers: [
     VendorFulfillmentController,
     AdminFulfillmentController,
-    OrderParcelController,
+    OrderDeliveryController,
   ],
   providers: [FulfillmentService],
   exports: [FulfillmentService],

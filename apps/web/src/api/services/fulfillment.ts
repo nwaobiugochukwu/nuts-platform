@@ -1,53 +1,53 @@
 import { adminApi, userApi, vendorApi } from "@/api/core/client";
 import type {
-  HandoverDto,
-  HandoverStatus,
-  HubParcelDto,
-  HubParcelStage,
-  OrderParcelDto,
+  DropOffDto,
+  StoreDropOffStatus,
+  HubDeliveryDto,
+  HubDeliveryStage,
+  OrderDeliveryDto,
 } from "@/api/dto/fulfillment";
 
 /** What a vendor owes the hub. */
 export const vendorFulfillmentService = {
-  list(status?: HandoverStatus) {
-    return vendorApi.get<HandoverDto[]>("/vendors/fulfillment/handovers", {
+  list(status?: StoreDropOffStatus) {
+    return vendorApi.get<DropOffDto[]>("/vendors/fulfillment/drop-offs", {
       params: status ? { status } : undefined,
     });
   },
-  handOver(id: string) {
-    return vendorApi.post<HandoverDto>(`/vendors/fulfillment/handovers/${id}/hand-over`);
+  markDroppedOff(id: string) {
+    return vendorApi.post<DropOffDto>(`/vendors/fulfillment/drop-offs/${id}/drop-off`);
   },
 };
 
 /** The hub console. */
 export const adminFulfillmentService = {
-  inbound(status?: HandoverStatus) {
-    return adminApi.get<HandoverDto[]>("/admin/fulfillment/inbound", {
+  inbound(status?: StoreDropOffStatus) {
+    return adminApi.get<DropOffDto[]>("/admin/fulfillment/inbound", {
       params: status ? { status } : undefined,
     });
   },
   checkIn(id: string, result: "ACCEPTED" | "REJECTED", note?: string) {
-    return adminApi.post<HandoverDto>(`/admin/fulfillment/handovers/${id}/check-in`, {
+    return adminApi.post<DropOffDto>(`/admin/fulfillment/drop-offs/${id}/check-in`, {
       result,
       ...(note ? { note } : {}),
     });
   },
-  parcels(status: HubParcelStage) {
-    return adminApi.get<HubParcelDto[]>("/admin/fulfillment/parcels", { params: { status } });
+  deliveries(status: HubDeliveryStage) {
+    return adminApi.get<HubDeliveryDto[]>("/admin/fulfillment/deliveries", { params: { status } });
   },
   pack(id: string) {
-    return adminApi.post<{ id: string; status: string }>(`/admin/fulfillment/parcels/${id}/pack`);
+    return adminApi.post<{ id: string; status: string }>(`/admin/fulfillment/deliveries/${id}/pack`);
   },
   dispatch(id: string) {
-    return adminApi.post<{ id: string; status: string }>(`/admin/fulfillment/parcels/${id}/dispatch`);
+    return adminApi.post<{ id: string; status: string }>(`/admin/fulfillment/deliveries/${id}/dispatch`);
   },
   deliver(id: string) {
-    return adminApi.post<{ id: string; status: string }>(`/admin/fulfillment/parcels/${id}/deliver`);
+    return adminApi.post<{ id: string; status: string }>(`/admin/fulfillment/deliveries/${id}/deliver`);
   },
 };
 
-export const orderParcelService = {
+export const orderDeliveryService = {
   get(orderId: string) {
-    return userApi.get<OrderParcelDto>(`/orders/${orderId}/parcel`);
+    return userApi.get<OrderDeliveryDto>(`/orders/${orderId}/delivery`);
   },
 };

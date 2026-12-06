@@ -21,7 +21,7 @@ export const RABBITMQ_QUEUES = {
   WORKFLOWS: 'q.nuts.workflows',
   REFUND_EVENTS: 'q.nuts.refund-events',
   STOCK_RELEASE: 'q.nuts.stock-release',
-  FULFILLMENT_PARCEL: 'q.nuts.fulfillment-parcel',
+  FULFILLMENT_DELIVERY: 'q.nuts.fulfillment-delivery',
   VOUCHER_RELEASE: 'q.nuts.voucher-release',
   WALLET_LEDGER: 'q.nuts.wallet-ledger',
   WALLET_EVENTS: 'q.nuts.wallet-events',
@@ -141,8 +141,8 @@ export const QUEUE_BINDINGS: Record<
     DomainEvents.PAYMENT_REFUND_FAILED,
     DomainEvents.PAYMENT_RECONCILIATION_NEEDED,
   ],
-  // A paid order gets its parcel and one handover per vendor (idempotent per order).
-  [RABBITMQ_QUEUES.FULFILLMENT_PARCEL]: [DomainEvents.ORDER_PAID],
+  // A paid order gets its delivery and one drop-off per vendor (idempotent per order).
+  [RABBITMQ_QUEUES.FULFILLMENT_DELIVERY]: [DomainEvents.ORDER_PAID],
   // Stock goes back on the shelf when an order ends without being fulfilled (idempotent per order).
   [RABBITMQ_QUEUES.STOCK_RELEASE]: [
     DomainEvents.ORDER_CANCELLED,

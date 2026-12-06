@@ -1,12 +1,12 @@
-export type HandoverStatus =
-  | "AWAITING_HANDOVER"
-  | "HANDED_OVER"
+export type StoreDropOffStatus =
+  | "AWAITING_DROP_OFF"
+  | "DROPPED_OFF"
   | "ACCEPTED"
   | "REJECTED"
   | "LATE"
   | "CANCELLED";
 
-export type ParcelStatus =
+export type DeliveryStatus =
   | "AWAITING_ITEMS"
   | "READY_TO_PACK"
   | "PACKED"
@@ -19,25 +19,25 @@ export type ParcelStatus =
   | "RETURNED_TO_HUB"
   | "CANCELLED";
 
-/** One vendor's part of a parcel: what they owe the hub. */
-export interface HandoverDto {
+/** One vendor's part of a delivery: what they owe the hub. */
+export interface DropOffDto {
   id: string;
-  status: HandoverStatus;
+  status: StoreDropOffStatus;
   dueAt: string;
-  handedOverAt: string | null;
+  droppedOffAt: string | null;
   checkedInAt: string | null;
   note: string | null;
   vendor: { id: string; storeName: string };
-  parcelId: string;
-  parcelStatus: ParcelStatus;
+  deliveryId: string;
+  deliveryStatus: DeliveryStatus;
   orderId: string;
   orderNumber: string;
   items: { name: string; quantity: number }[];
 }
 
-export interface HubParcelDto {
+export interface HubDeliveryDto {
   id: string;
-  status: ParcelStatus;
+  status: DeliveryStatus;
   packedAt: string | null;
   dispatchedAt: string | null;
   deliveredAt: string | null;
@@ -47,18 +47,14 @@ export interface HubParcelDto {
   vendors: string[];
 }
 
-export type HubParcelStage = "READY_TO_PACK" | "PACKED" | "OUT_FOR_DELIVERY";
+export type HubDeliveryStage = "READY_TO_PACK" | "PACKED" | "OUT_FOR_DELIVERY";
 
-/** What the customer sees of their order's parcel. */
-export interface OrderParcelDto {
-  status: ParcelStatus;
+/** What the customer sees of their order's delivery. */
+export interface OrderDeliveryDto {
+  status: DeliveryStatus;
   packedAt: string | null;
   dispatchedAt: string | null;
   deliveredAt: string | null;
-  vendors: {
-    storeName: string;
-    status: HandoverStatus;
-    dueAt: string;
-    atHubAt: string | null;
-  }[];
+  /** True when the delivery is taking longer than expected. The reason is never sent to customers. */
+  delayed: boolean;
 }

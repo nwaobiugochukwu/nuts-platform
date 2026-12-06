@@ -1,101 +1,121 @@
-import { HandoverStatus, OrderStatus, ParcelStatus } from '@prisma/client';
+import {
+  StoreDropOffStatus,
+  OrderStatus,
+  DeliveryStatus,
+} from '@prisma/client';
 
 /**
- * The rules that connect handovers, the parcel and the order. They are plain functions so every
+ * The rules that connect drop-offs, the delivery and the order. They are plain functions so every
  * combination can be tested; the service only applies what they say.
  *
- * - A handover is one vendor's part of a parcel. It starts `AWAITING_HANDOVER`; the vendor marks it
- *   `HANDED_OVER` when the items reach the hub; the hub then `ACCEPTED` or `REJECTED` them. `LATE` is a
- *   handover past its due time; `CANCELLED` is one that no longer counts (its items were cancelled).
- * - The parcel is `AWAITING_ITEMS` until every handover that still counts is accepted, then
+ * - A drop-off is one vendor's part of a delivery. It starts `AWAITING_DROP_OFF`; the vendor marks it
+ *   `DROPPED_OFF` when the items reach the hub; the hub then `ACCEPTED` or `REJECTED` them. `LATE` is a
+ *   drop-off past its due time; `CANCELLED` is one that no longer counts (its items were cancelled).
+ * - The delivery is `AWAITING_ITEMS` until every drop-off that still counts is accepted, then
  *   `READY_TO_PACK`. Packing, dispatch and delivery are steps the hub takes after that.
  * - The order stays on its existing statuses. Payment moves it to `PROCESSING`; it stays there until
- *   the parcel leaves the hub (`SHIPPED`) and arrives (`DELIVERED`).
+ *   the delivery leaves the hub (`SHIPPED`) and arrives (`DELIVERED`).
  */
 
-/** Handover states in which the vendor still owes the hub something. */
-const OUTSTANDING: ReadonlySet<HandoverStatus> = new Set([
-  HandoverStatus.AWAITING_HANDOVER,
-  HandoverStatus.LATE,
+/** Drop-off states in which the vendor still owes the hub something. */
+const OUTSTANDING: ReadonlySet<StoreDropOffStatus> = new Set([
+  StoreDropOffStatus.AWAITING_DROP_OFF,
+  StoreDropOffStatus.LATE,
 ]);
 
-/** Where the parcel is once the hub has accepted everything, or is still waiting for something. */
-export function parcelStatusFromHandovers(
-  current: ParcelStatus,
-  handovers: readonly { status: HandoverStatus }[],
-): ParcelStatus {
-  // Past the hub's own steps the handovers no longer decide anything.
+/** Where the delivery is once the hub has accepted everything, or is still waiting for something. */
+export function deliveryStatusFromDropOffs(
+  current: DeliveryStatus,
+  dropOffs: readonly { status: StoreDropOffStatus }[],
+): DeliveryStatus {
+  // Past the hub's own steps the drop-offs no longer decide anything.
   if (
-    current !== ParcelStatus.AWAITING_ITEMS &&
-    current !== ParcelStatus.READY_TO_PACK
+    current !== DeliveryStatus.AWAITING_ITEMS &&
+    current !== DeliveryStatus.READY_TO_PACK
   ) {
     return current;
   }
-  const counting = handovers.filter(
-    (h) => h.status !== HandoverStatus.CANCELLED,
+  const counting = dropOffs.filter(
+    (h) => h.status !== StoreDropOffStatus.CANCELLED,
   );
-  if (counting.length === 0) return ParcelStatus.CANCELLED;
-  return counting.every((h) => h.status === HandoverStatus.ACCEPTED)
-    ? ParcelStatus.READY_TO_PACK
-    : ParcelStatus.AWAITING_ITEMS;
+  if (counting.length === 0) return DeliveryStatus.CANCELLED;
+  return counting.every((h) => h.status === StoreDropOffStatus.ACCEPTED)
+    ? DeliveryStatus.READY_TO_PACK
+    : DeliveryStatus.AWAITING_ITEMS;
 }
 
-/** The order status a parcel status stands for; undefined means "leave the order as it is". */
-export function orderStatusForParcel(
-  parcel: ParcelStatus,
+/** The order status a delivery status stands for; undefined means "leave the order as it is". */
+export function orderStatusForDelivery(
+  delivery: DeliveryStatus,
 ): OrderStatus | undefined {
-  switch (parcel) {
-    case ParcelStatus.OUT_FOR_DELIVERY:
-    case ParcelStatus.ARRIVING:
+  switch (delivery) {
+    case DeliveryStatus.OUT_FOR_DELIVERY:
+    case DeliveryStatus.ARRIVING:
       return OrderStatus.SHIPPED;
-    case ParcelStatus.DELIVERED:
+    case DeliveryStatus.DELIVERED:
       return OrderStatus.DELIVERED;
     default:
       return undefined;
   }
 }
 
-/** The steps the hub can take on a parcel, and the status each needs and leads to. */
-export const HUB_PARCEL_STEPS = {
-  pack: { from: [ParcelStatus.READY_TO_PACK], to: ParcelStatus.PACKED },
+/** The steps the hub can take on a delivery, and the status each needs and leads to. */
+export const HUB_DELIVERY_STEPS = {
+  pack: { from: [DeliveryStatus.READY_TO_PACK], to: DeliveryStatus.PACKED },
   dispatch: {
-    from: [ParcelStatus.PACKED],
-    to: ParcelStatus.OUT_FOR_DELIVERY,
+    from: [DeliveryStatus.PACKED],
+    to: DeliveryStatus.OUT_FOR_DELIVERY,
   },
   deliver: {
-    from: [ParcelStatus.OUT_FOR_DELIVERY, ParcelStatus.ARRIVING],
-    to: ParcelStatus.DELIVERED,
+    from: [DeliveryStatus.OUT_FOR_DELIVERY, DeliveryStatus.ARRIVING],
+    to: DeliveryStatus.DELIVERED,
   },
 } as const satisfies Record<
   string,
-  { from: readonly ParcelStatus[]; to: ParcelStatus }
+  { from: readonly DeliveryStatus[]; to: DeliveryStatus }
 >;
 
-export type HubParcelStep = keyof typeof HUB_PARCEL_STEPS;
+export type HubDeliveryStep = keyof typeof HUB_DELIVERY_STEPS;
 
-/** Handover transitions: who may do what from which state. */
-export function canVendorHandOver(status: HandoverStatus): boolean {
+/** Drop-off transitions: who may do what from which state. */
+export function canVendorDropOff(status: StoreDropOffStatus): boolean {
   return OUTSTANDING.has(status);
 }
 
-export function canHubCheckIn(status: HandoverStatus): boolean {
-  return status === HandoverStatus.HANDED_OVER;
+export function canHubCheckIn(status: StoreDropOffStatus): boolean {
+  return status === StoreDropOffStatus.DROPPED_OFF;
 }
 
-/** A handover past its due time that has not been handed over is late. */
+/** A drop-off past its due time that has not been handed over is late. */
 export function isLate(
-  handover: { status: HandoverStatus; dueAt: Date },
+  dropOff: { status: StoreDropOffStatus; dueAt: Date },
   now: Date,
 ): boolean {
   return (
-    handover.status === HandoverStatus.AWAITING_HANDOVER &&
-    handover.dueAt.getTime() < now.getTime()
+    dropOff.status === StoreDropOffStatus.AWAITING_DROP_OFF &&
+    dropOff.dueAt.getTime() < now.getTime()
+  );
+}
+
+/**
+ * Whether the customer should be told the delivery is taking longer than expected: a store has not
+ * brought its items in time, or the hub rejected some. The customer is never told which store or why.
+ */
+export function isDeliveryDelayed(
+  status: DeliveryStatus,
+  dropOffs: readonly { status: StoreDropOffStatus }[],
+): boolean {
+  if (status !== DeliveryStatus.AWAITING_ITEMS) return false;
+  return dropOffs.some(
+    (d) =>
+      d.status === StoreDropOffStatus.LATE ||
+      d.status === StoreDropOffStatus.REJECTED,
   );
 }
 
 /** How long a vendor has to bring their items to the hub after payment. */
-export const HANDOVER_SLA_HOURS = 24;
+export const DROP_OFF_SLA_HOURS = 24;
 
-export function handoverDueAt(paidAt: Date): Date {
-  return new Date(paidAt.getTime() + HANDOVER_SLA_HOURS * 60 * 60 * 1000);
+export function dropOffDueAt(paidAt: Date): Date {
+  return new Date(paidAt.getTime() + DROP_OFF_SLA_HOURS * 60 * 60 * 1000);
 }

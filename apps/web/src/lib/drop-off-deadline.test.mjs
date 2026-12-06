@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { dueLabel } from "./handover-deadline.ts";
+import { dueLabel } from "./drop-off-deadline.ts";
 
 const now = Date.parse("2026-12-05T12:00:00Z");
 

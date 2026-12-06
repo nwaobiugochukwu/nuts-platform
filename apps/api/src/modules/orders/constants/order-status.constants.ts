@@ -28,7 +28,7 @@ export const STOCK_RESTORE_FROM_STATUSES: OrderStatus[] = [
 
 /**
  * Statuses where the customer may still change the delivery address. Once the order ships (and
- * after it is delivered, cancelled, or in a refund) the parcel and the money have moved on.
+ * after it is delivered, cancelled, or in a refund) the delivery and the money have moved on.
  */
 export const SHIPPING_ADDRESS_EDITABLE_STATUSES: OrderStatus[] = [
   OrderStatus.PENDING,

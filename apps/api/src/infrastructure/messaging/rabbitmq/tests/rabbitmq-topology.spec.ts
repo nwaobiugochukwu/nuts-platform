@@ -141,7 +141,7 @@ describe('queue bindings as a design rule', () => {
       [DomainEvents.USER_LOGIN_FROM_NEW_DEVICE]: [Q.USER_EMAILS],
       [DomainEvents.ORDER_PAID]: [
         Q.CACHE_INVALIDATION,
-        Q.FULFILLMENT_PARCEL,
+        Q.FULFILLMENT_DELIVERY,
         Q.ORDER_EVENTS,
         Q.WALLET_LEDGER,
         Q.WF_ORDER_PAYMENT,

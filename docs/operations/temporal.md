@@ -1,6 +1,6 @@
 # Temporal (durable workflows)
 
-Temporal runs the multi-step, long-running business processes (payment expiry, refunds, announcements, parcel deadlines, payouts). RabbitMQ stays for fire-and-forget fan-out. Design: [ADR 0003](../architecture/adr/0003-process-model-audit-pipeline-and-durable-workflows.md); workflow catalogue: [platform reliability plan](../architecture/platform-reliability-plan.md#63-workflow-catalogue-from-the-scan).
+Temporal runs the multi-step, long-running business processes (payment expiry, refunds, announcements, delivery and store drop-off deadlines, payouts). RabbitMQ stays for fire-and-forget fan-out. Design: [ADR 0003](../architecture/adr/0003-process-model-audit-pipeline-and-durable-workflows.md); workflow catalogue: [platform reliability plan](../architecture/platform-reliability-plan.md#63-workflow-catalogue-from-the-scan).
 
 **Status: required.** Since Stage 4a Temporal is not optional (there is no on/off flag). Five business workflows run (order payment expiry, refund reconciliation, announcement publishing, cart recovery, account deletion). They are started, signalled and cancelled by trigger consumers in the `events` role that react to events; no service calls Temporal. See [the event-driven design](../architecture/event-driven-design.md#workflow-trigger-consumers-stage-4a).
 
